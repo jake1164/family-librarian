@@ -14,7 +14,7 @@ New family members are walked through their own settings the first time they sig
 - A **setup guide** covers format preferences, Kindle delivery and messaging. It opens once from the home page, every step can be skipped, and only what is set up is offered. **Setup guide** in the settings menu reopens it.
 - Existing members, and anyone when Kindle delivery or messaging is turned on later, get a reminder they can dismiss. Format preferences get no reminder.
 - Kindle steps show the sender address to approve, with a copy button, and open your Amazon store. **Ebook delivery** shows the same instructions and questions an address that doesn't look like a Kindle's.
-- Messaging steps offer Element with store buttons on phones and a QR code on computers, show your own sign-in instructions, and ask only for a username.
+- Messaging steps offer Element with store buttons on phones and, on computers, a QR code and the Mac and Windows download, with any web app listed last. They show your own sign-in instructions and ask only for a username.
 - Two new administrator cards hold this help: **Publishing → Kindle setup help for family members** and **Communications → Message the Librarian: help for family members**. Settings backup includes them.
 
 ### Changed

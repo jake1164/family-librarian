@@ -48,8 +48,10 @@ public sealed class SetupWizardBrowserTests
 
         await Assertions.Expect(page.GetByText("Step 2 of 3")).ToBeVisibleAsync();
         await Assertions.Expect(page.GetByText(Sender, new() { Exact = true })).ToBeVisibleAsync();
-        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Open my Amazon settings" }))
-            .ToHaveAttributeAsync("href", "https://www.amazon.co.uk/hz/mycd/myx");
+        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Open my Amazon devices" }))
+            .ToHaveAttributeAsync("href", "https://www.amazon.co.uk/hz/mycd/digital-console/alldevices");
+        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Open my Amazon preferences" }))
+            .ToHaveAttributeAsync("href", "https://www.amazon.co.uk/hz/mycd/preferences/myx#/home/settings/payment");
         var address = page.GetByLabel("Kindle email address", new() { Exact = true });
         await address.FillAsync("reader@mail.example");
         await Assertions.Expect(page.GetByText("Kindle addresses usually end in @kindle.com", new() { Exact = false }).Last)
@@ -63,6 +65,7 @@ public sealed class SetupWizardBrowserTests
         await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Open Element", Exact = true }))
             .ToHaveAttributeAsync("href", "https://mobile.element.io/element/?account_provider=example.test");
         await Assertions.Expect(page.Locator("svg[aria-label^='QR code']")).ToBeHiddenAsync();
+        await Assertions.Expect(page.Locator("a[href='https://element.io/download']")).ToBeHiddenAsync();
         await Assertions.Expect(page.GetByLabel("Element username", new() { Exact = true })).ToHaveCountAsync(0);
         await app.ClickButtonAsync("I've signed in");
         await page.GetByLabel("Element username", new() { Exact = true }).FillAsync("Reader");
@@ -152,10 +155,17 @@ public sealed class SetupWizardBrowserTests
         await app.ClickButtonAsync("Get started");
         await app.ClickButtonAsync("Skip this step");
         await app.ClickButtonAsync("Skip this step");
-        // A computer gets the code to scan with a phone.
-        await Assertions.Expect(page.Locator("svg[aria-label^='QR code']")).ToBeVisibleAsync();
-        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Open Element", Exact = true }))
-            .ToBeHiddenAsync();
+        // A computer gets the code to scan with a phone, even in a window half the width of a laptop screen.
+        foreach (var width in new[] { Desktop.Width, 720 })
+        {
+            await page.SetViewportSizeAsync(width, Desktop.Height);
+            await Assertions.Expect(page.Locator("svg[aria-label^='QR code']")).ToBeVisibleAsync();
+            await Assertions.Expect(page.Locator("a[href='https://element.io/download']")).ToBeVisibleAsync();
+            await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Open Element", Exact = true }))
+                .ToBeHiddenAsync();
+        }
+
+        await app.AssertNoSidewaysScrollAsync("half-width messaging step");
         await app.ClickButtonAsync("Skip this step");
         await Assertions.Expect(page.Locator(".mud-list")).ToContainTextAsync("Kindle delivery: skipped");
     }
@@ -194,8 +204,40 @@ public sealed class SetupWizardBrowserTests
         await Assertions.Expect(page.GetByLabel("Messaging username", new() { Exact = true })).ToBeVisibleAsync();
 
         await page.GotoAsync(app.Url("/settings/ebook-delivery"));
-        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Open my Amazon settings" }))
-            .ToHaveAttributeAsync("href", "https://www.amazon.de/hz/mycd/myx");
+        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Open my Amazon devices" }))
+            .ToHaveAttributeAsync("href", "https://www.amazon.de/hz/mycd/digital-console/alldevices");
+        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Open my Amazon preferences" }))
+            .ToHaveAttributeAsync("href", "https://www.amazon.de/hz/mycd/preferences/myx#/home/settings/payment");
+    }
+
+    /// <summary>A home server is often reached over plain http, where browsers withhold their clipboard API.</summary>
+    [TestMethod]
+    public async Task TheCopyButtonWorksOverPlainHttp()
+    {
+        await using var app = await RunningApp.StartAsync(Desktop);
+        var page = app.Page;
+        // A name other than localhost, which browsers treat as secure even without https.
+        string Url(string path) =>
+            new UriBuilder(app.Url(path)) { Host = RunningApp.PlainHttpHost }.Uri.ToString();
+
+        await page.GotoAsync(Url("/login"));
+        await app.FillSignInAsync(WebTestFixture.UserEmail, WebTestFixture.UserPassword);
+        await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/welcome");
+        await page.GotoAsync(Url("/settings/ebook-delivery"));
+
+        var copy = page.GetByRole(AriaRole.Button, new() { Name = "Copy sender address" });
+        await Assertions.Expect(copy).ToBeVisibleAsync();
+        Assert.IsFalse(await page.EvaluateAsync<bool>("() => window.isSecureContext"));
+        Assert.IsFalse(await page.EvaluateAsync<bool>("() => !!navigator.clipboard"));
+        await copy.ClickAsync();
+        await Assertions.Expect(page.GetByText("Copied.", new() { Exact = true })).ToBeVisibleAsync();
+        await Assertions.Expect(copy).ToBeFocusedAsync();
+
+        // "Copied" is only worth saying if pasting gives the address back.
+        var address = page.GetByLabel("Kindle email address", new() { Exact = true });
+        await address.FocusAsync();
+        await page.Keyboard.PressAsync("ControlOrMeta+V");
+        await Assertions.Expect(address).ToHaveValueAsync(Sender);
     }
 
     [TestMethod]
@@ -459,6 +501,9 @@ public sealed class SetupWizardBrowserTests
         private IPlaywright playwright = null!;
         private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<global::Program> factory = null!;
 
+        /// <summary>Resolves to this machine in the test browser, which does not treat it as localhost.</summary>
+        public const string PlainHttpHost = "library.test";
+
         public IPage Page { get; private set; } = null!;
 
         public StandInMatrixClient Messaging { get; } = new();
@@ -494,6 +539,7 @@ public sealed class SetupWizardBrowserTests
             var browser = await app.playwright.Chromium.LaunchAsync(new()
             {
                 Headless = true,
+                Args = [$"--host-resolver-rules=MAP {PlainHttpHost} 127.0.0.1"],
                 ExecutablePath = Environment.GetEnvironmentVariable("FAMILY_LIBRARIAN_E2E_CHROMIUM_EXECUTABLE")
             });
             app.disposables.AddRange([browser, app.factory, original, available]);

@@ -80,7 +80,8 @@ public sealed class UserSetupService(
                 ? new KindleGuidance(
                     guidance?.KindleSenderAddress,
                     AmazonStore.FindAddressUrl(guidance?.AmazonStoreDomain),
-                    AmazonStore.ManageContentUrl(guidance?.AmazonStoreDomain))
+                    AmazonStore.DevicesUrl(guidance?.AmazonStoreDomain),
+                    AmazonStore.PreferencesUrl(guidance?.AmazonStoreDomain))
                 : null,
             link?.IsAvailable == true ? await MessagingGuidanceAsync(guidance, cancellationToken) : null);
     }
@@ -152,7 +153,8 @@ public sealed record UserSetupOverview(
         Steps.Where(step => step.IsPending && step.Step != SetupSteps.Formats).Select(step => step.Step).ToArray();
 }
 
-public sealed record KindleGuidance(string? SenderAddress, string FindAddressUrl, string ManageContentUrl);
+public sealed record KindleGuidance(
+    string? SenderAddress, string FindAddressUrl, string DevicesUrl, string PreferencesUrl);
 
 /// <param name="ChatEnabled">Whether people can ask for books by message, not only receive updates.</param>
 public sealed record MessagingGuidance(

@@ -5,14 +5,14 @@
     <li class="mb-4">
         <MudText Typo="Typo.subtitle1"><strong>Find your Kindle's email address</strong></MudText>
         <MudText Typo="Typo.body2" Class="mb-2">
-            In your Amazon account, open <em>Manage Your Content and Devices</em>, then <em>Preferences</em>, then
-            <em>Personal Document Settings</em>. Each Kindle or Kindle app has its own address, usually ending in
-            @@kindle.com.
+            On your Amazon Devices page, choose <em>Kindle</em>, then your device, to see its email address. It
+            usually ends in @@kindle.com, and each Kindle or Kindle app has its own. If you don't see it there, the
+            preferences page in step 2 lists them all under <em>Send-to-Kindle E-Mail Settings</em>.
         </MudText>
         <div class="d-flex flex-wrap" style="gap: 0.5rem;">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@Guidance.ManageContentUrl"
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@Guidance.DevicesUrl"
                        Target="_blank" rel="noopener noreferrer" EndIcon="@Icons.Material.Filled.OpenInNew">
-                Open my Amazon settings
+                Open my Amazon devices
             </MudButton>
             <MudButton Variant="Variant.Text" Color="Color.Primary" Href="@Guidance.FindAddressUrl"
                        Target="_blank" rel="noopener noreferrer" EndIcon="@Icons.Material.Filled.OpenInNew">
@@ -37,12 +37,16 @@
         else
         {
             <MudText Typo="Typo.body2">
-                On the same Amazon page, under <em>Approved Personal Document E-mail List</em>, choose
-                <em>Add a new approved e-mail address</em> and add:
+                On your Amazon preferences page, open <em>Personal Document Settings</em> if it's closed. Under
+                <em>Approved Personal Document E-mail List</em>, choose <em>Add a new e-mail address</em> and add:
             </MudText>
             <CopyableValue Value="@Guidance.SenderAddress" Name="sender address" />
             <MudText Typo="Typo.body2">Without this, Amazon rejects the books.</MudText>
         }
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@Guidance.PreferencesUrl" Class="mt-2"
+                   Target="_blank" rel="noopener noreferrer" EndIcon="@Icons.Material.Filled.OpenInNew">
+            Open my Amazon preferences
+        </MudButton>
     </li>
     <li>
         <MudText Typo="Typo.subtitle1"><strong>Enter your Kindle's address here</strong></MudText>

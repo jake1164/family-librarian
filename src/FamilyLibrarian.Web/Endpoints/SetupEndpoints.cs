@@ -113,7 +113,8 @@ internal static class SetupEndpoints
             step.Step.ToString(), step.IsAvailable, step.IsSet, step.IsCompleted, step.IsSkipped)).ToArray(),
         overview.ReminderSteps.Select(step => step.ToString()).ToArray(),
         overview.Kindle is { } kindle
-            ? new KindleGuidanceResponse(kindle.SenderAddress, kindle.FindAddressUrl, kindle.ManageContentUrl)
+            ? new KindleGuidanceResponse(
+                kindle.SenderAddress, kindle.FindAddressUrl, kindle.DevicesUrl, kindle.PreferencesUrl)
             : null,
         overview.Messaging is { } messaging
             ? new MessagingGuidanceResponse(
@@ -126,7 +127,8 @@ internal static class SetupEndpoints
         status.AmazonStoreDomain,
         status.EffectiveAmazonStoreDomain,
         status.FindKindleAddressUrl,
-        status.ManageContentUrl,
+        status.DevicesUrl,
+        status.PreferencesUrl,
         status.MessagingServerName,
         status.SuggestedServerName,
         status.MessagingSignInInstructions,

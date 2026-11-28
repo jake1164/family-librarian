@@ -23,7 +23,8 @@ public sealed record UserSetupResponse(
 public sealed record UserSetupStepResponse(
     string Step, bool IsAvailable, bool IsSet, bool IsCompleted, bool IsSkipped);
 
-public sealed record KindleGuidanceResponse(string? SenderAddress, string FindAddressUrl, string ManageContentUrl);
+public sealed record KindleGuidanceResponse(
+    string? SenderAddress, string FindAddressUrl, string DevicesUrl, string PreferencesUrl);
 
 public sealed record MessagingGuidanceResponse(
     string? ServerName,
@@ -41,7 +42,8 @@ public sealed record SetupGuidanceSettingsResponse(
     string? AmazonStoreDomain,
     string EffectiveAmazonStoreDomain,
     string FindKindleAddressUrl,
-    string ManageContentUrl,
+    string DevicesUrl,
+    string PreferencesUrl,
     string? MessagingServerName,
     string? SuggestedServerName,
     string? MessagingSignInInstructions,

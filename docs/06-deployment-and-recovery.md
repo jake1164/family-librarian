@@ -320,7 +320,7 @@ changes how books are sent or messages delivered.
   administrator.
 - **Amazon store:** a domain such as `amazon.co.uk`, or any pasted link from the
   store; blank means `amazon.com`. Only the form of the address is checked, not
-  whether Amazon runs that domain, so open the two links shown under the field
+  whether Amazon runs that domain, so open the links shown under the field
   after saving. Amazon can also move its account pages.
 
 **Settings → Communications → Message the Librarian: help for family members**
@@ -332,12 +332,14 @@ changes how books are sent or messages delivered.
 - **Messaging server name:** the part after the colon in members' IDs. Blank uses
   the bot ID's. Members then type only their username. This is not the homeserver
   URL above, which only has to work from the container and is never shown.
-- **Web app address:** an optional browser client to offer.
-- **Walk people through installing Element X:** on by default. It adds app store
-  buttons and, on wider screens, a QR code. The code and **Open Element** button
-  use Element's `mobile.element.io` link, which sends your server name to that
-  site. Turn it off if your server cannot be used with Element X, which needs
-  Simplified Sliding Sync.
+- **Web app address:** an optional browser client to offer. With the setting
+  below on, it is listed last, for people who would rather not install anything.
+- **Walk people through installing Element X:** on by default. Phones get open
+  and app store buttons. Wider screens get a QR code to scan with a phone, app
+  store links and a link to Element's Mac and Windows download. The code and
+  **Open Element** button use Element's `mobile.element.io` link, which sends
+  your server name to that site. Turn it off if your server cannot be used with
+  Element X, which needs Simplified Sliding Sync.
 
 Before inviting the family, walk through the guide once yourself with a new test
 account on a real phone.

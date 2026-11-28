@@ -4,13 +4,15 @@
    works for any way of handing out accounts. Used by the setup wizard and Message the Librarian. *@
 @if (Guidance.ShowElementHelp)
 {
-    <MudText Typo="Typo.subtitle1"><strong>Get Element</strong></MudText>
+    <MudText Typo="Typo.subtitle1"><strong>Get Element on your phone</strong></MudText>
     <MudText Typo="Typo.body2" Class="mb-2">
-        Element is the app that receives your messages. If you already have it, skip to signing in.
+        Element is the app that receives your messages, on iPhone or Android. If you already have it, skip to
+        signing in.
     </MudText>
 
-    @* Narrow screens are phones: open or install directly. *@
-    <div class="d-flex d-md-none flex-column mb-3" style="gap: 0.5rem;">
+    @* A phone cannot scan its own screen, so it opens or installs directly. The limit is phone width, so that a
+       computer keeps the code in a half-width window. *@
+    <div class="d-flex d-sm-none flex-column mb-3" style="gap: 0.5rem;">
         @if (ElementLink is not null)
         {
             <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@ElementLink" Target="_blank"
@@ -23,7 +25,7 @@
     </div>
 
     @* Wider screens are usually computers: hand the phone a code to scan. *@
-    <div class="d-none d-md-flex align-center flex-wrap mb-3" style="gap: 1.5rem;">
+    <div class="d-none d-sm-flex align-center flex-wrap mb-3" style="gap: 1.5rem;">
         @if (ElementLink is not null)
         {
             <QrCodeImage Text="@ElementLink" Pixels="180"
@@ -33,8 +35,9 @@
             @if (ElementLink is not null)
             {
                 <MudText Typo="Typo.body2" Class="mb-2">
-                    <strong>On your phone?</strong> Point its camera at this code. If you have to install Element
-                    first, scan the code again afterwards so it picks the right server.
+                    <strong>Scan this code with your phone's camera.</strong> If Element isn't installed yet, the page
+                    that opens links to your app store. After installing, scan the code again so Element picks the
+                    right server.
                 </MudText>
             }
             <MudText Typo="Typo.body2">
@@ -44,12 +47,19 @@
             </MudText>
         </div>
     </div>
-}
 
-@if (!string.IsNullOrWhiteSpace(Guidance.WebAppUrl))
+    <MudText Typo="Typo.body2" Class="d-none d-sm-block mb-4">
+        <strong>Want it on your computer too?</strong>
+        <MudLink Href="@DesktopDownloadUrl" Target="_blank" rel="noopener noreferrer">
+            Download Element for Mac or Windows
+        </MudLink>
+    </MudText>
+}
+else if (!string.IsNullOrWhiteSpace(Guidance.WebAppUrl))
 {
+    @* With no app to install, the browser is the way in, so it comes before signing in. *@
     <MudText Typo="Typo.body2" Class="mb-3">
-        @(Guidance.ShowElementHelp ? "Prefer a computer? " : string.Empty)You can use it in your web browser:
+        You can use it in your web browser:
         <MudLink Href="@Guidance.WebAppUrl" Target="_blank" rel="noopener noreferrer">open the web app</MudLink>.
     </MudText>
 }
@@ -69,12 +79,22 @@
         <MudLink Href="@Guidance.HelpUrl" Target="_blank" rel="noopener noreferrer">Help with signing in</MudLink>
     </MudText>
 }
+@if (Guidance.ShowElementHelp && !string.IsNullOrWhiteSpace(Guidance.WebAppUrl))
+{
+    @* The last resort, so it comes after everything about the app. *@
+    <MudText Typo="Typo.body2" Class="mt-4">
+        Rather not install anything? You can use it in your web browser instead:
+        <MudLink Href="@Guidance.WebAppUrl" Target="_blank" rel="noopener noreferrer">open the web app</MudLink>.
+    </MudText>
+}
 
 @code {
     public const string DefaultInstructions = "Ask your library administrator how to sign in.";
 
     private const string AppleStoreUrl = "https://apps.apple.com/app/id1631335820";
     private const string PlayStoreUrl = "https://play.google.com/store/apps/details?id=io.element.android.x";
+    // Element's own page rather than an installer file, so it keeps working when the installers move.
+    private const string DesktopDownloadUrl = "https://element.io/download";
 
     [Parameter, EditorRequired] public MessagingGuidanceResponse Guidance { get; set; } = null!;
 

@@ -137,7 +137,9 @@ public sealed class SetupEndpointTests
 
         var saved = await GetMineAsync(user);
         Assert.AreEqual("library@example.org", saved.Kindle!.SenderAddress);
-        Assert.AreEqual("https://www.amazon.co.uk/hz/mycd/myx", saved.Kindle.ManageContentUrl);
+        Assert.AreEqual("https://www.amazon.co.uk/hz/mycd/digital-console/alldevices", saved.Kindle.DevicesUrl);
+        Assert.AreEqual(
+            "https://www.amazon.co.uk/hz/mycd/preferences/myx#/home/settings/payment", saved.Kindle.PreferencesUrl);
         Assert.AreEqual("chat.example.org", saved.Messaging!.ServerName);
         Assert.AreEqual("@librarian:example.test", saved.Messaging.BotUserId);
         Assert.AreEqual("Use your library login.", saved.Messaging.SignInInstructions);

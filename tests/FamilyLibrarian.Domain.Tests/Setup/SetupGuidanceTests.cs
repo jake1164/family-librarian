@@ -40,7 +40,11 @@ public sealed class SetupGuidanceTests
         Assert.IsTrue(AmazonStore.TryNormalize("  ", out var domain));
         Assert.IsNull(domain);
         Assert.AreEqual("https://www.amazon.com/sendtokindle/email", AmazonStore.FindAddressUrl(domain));
-        Assert.AreEqual("https://www.amazon.co.uk/hz/mycd/myx", AmazonStore.ManageContentUrl("amazon.co.uk"));
+        Assert.AreEqual(
+            "https://www.amazon.co.uk/hz/mycd/digital-console/alldevices", AmazonStore.DevicesUrl("amazon.co.uk"));
+        Assert.AreEqual(
+            "https://www.amazon.co.uk/hz/mycd/preferences/myx#/home/settings/payment",
+            AmazonStore.PreferencesUrl("amazon.co.uk"));
     }
 
     [TestMethod]

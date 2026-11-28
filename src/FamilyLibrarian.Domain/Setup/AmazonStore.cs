@@ -43,7 +43,16 @@ public static partial class AmazonStore
 
     public static string FindAddressUrl(string? domain) => $"https://www.{domain ?? DefaultDomain}/sendtokindle/email";
 
-    public static string ManageContentUrl(string? domain) => $"https://www.{domain ?? DefaultDomain}/hz/mycd/myx";
+    /// <summary>The account's Devices page, where someone picks a Kindle to see its email address.</summary>
+    public static string DevicesUrl(string? domain) =>
+        $"https://www.{domain ?? DefaultDomain}/hz/mycd/digital-console/alldevices";
+
+    /// <summary>
+    /// The account's Preferences page: the approved sender list, and every Kindle's address. The end of the address
+    /// is what Amazon itself uses for this page, although it mentions payment.
+    /// </summary>
+    public static string PreferencesUrl(string? domain) =>
+        $"https://www.{domain ?? DefaultDomain}/hz/mycd/preferences/myx#/home/settings/payment";
 
     // The store is the end of the host name, so subdomains are dropped and "amazon.example.net" is refused.
     [GeneratedRegex(@"(^|\.)(?<store>amazon\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2}))\z", RegexOptions.CultureInvariant)]
