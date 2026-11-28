@@ -224,7 +224,7 @@ public sealed class ManualImportServiceTests
 
             Administrator = new FakeAdministrator(true);
             User = new FakeCurrentUser(AdministratorUserId);
-            Service = new ManualImportService(RequestRepository, Staging, Administrator, User);
+            Service = new ManualImportService(RequestRepository, Staging, Administrator, User, new FixedClock());
         }
 
         public static readonly Guid AdministratorUserId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");

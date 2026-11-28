@@ -639,7 +639,9 @@ public sealed class BookRequestServiceTests
             new OutboundCommunicationService(new NullOutboundCommunicationStore(), new FixedClock()),
             readiness ?? new StubFormatReadinessService(),
             fulfillment ?? new StubFulfillmentOptionsService(),
-            deliveryTargets ?? new FakeDeliveryTargetRepository());
+            deliveryTargets ?? new FakeDeliveryTargetRepository(),
+            new FamilyLibrarian.Application.Admission.AcquisitionAdmissionService(
+                new Admission.FakeAcquisitionLimitStore(), new FixedClock()));
 
     private sealed class StubCurrentUser(Guid? userId) : ICurrentUser
     {

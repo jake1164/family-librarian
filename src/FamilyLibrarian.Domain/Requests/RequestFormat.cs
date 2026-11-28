@@ -64,8 +64,68 @@ public sealed class RequestFormat
         AcceptedVariantDetail = detail[..Math.Min(detail.Length, 256)];
     }
 
+    /// <summary>
+    /// Non-null while the last complete search of every source found nothing eligible for this format. The request stays
+    /// open and is still rechecked, but the format does not use outstanding capacity until a source turns up.
+    /// </summary>
+    public DateTimeOffset? AwaitingSourceSinceUtc { get; private set; }
+
+    /// <summary>
+    /// Non-null while an acquisition, verification or transfer failure of this format has not been resolved. Such a format
+    /// keeps using outstanding capacity: it can never be classified as awaiting a source.
+    /// </summary>
+    public DateTimeOffset? AcquisitionFailedAtUtc { get; private set; }
+
+    /// <summary>Records that a complete search found no eligible source. The caller proves the search was complete.</summary>
+    public void MarkAwaitingSource(DateTimeOffset atUtc)
+    {
+        if (Status != RequestFormatStatus.Requested || AwaitingSourceSinceUtc is not null || AcquisitionFailedAtUtc is not null)
+        {
+            return;
+        }
+
+        AwaitingSourceSinceUtc = atUtc;
+        UpdatedAtUtc = atUtc;
+    }
+
+    /// <summary>
+    /// Takes the format back into outstanding work. The caller has already admitted it against the outstanding limits,
+    /// or is an explicit administrator action.
+    /// </summary>
+    public void ResumeAcquisition(DateTimeOffset atUtc)
+    {
+        if (AwaitingSourceSinceUtc is null)
+        {
+            return;
+        }
+
+        AwaitingSourceSinceUtc = null;
+        UpdatedAtUtc = atUtc;
+    }
+
+    public void MarkAcquisitionFailed(DateTimeOffset atUtc)
+    {
+        if (Status != RequestFormatStatus.Requested)
+        {
+            return;
+        }
+
+        AwaitingSourceSinceUtc = null;
+        AcquisitionFailedAtUtc = atUtc;
+        UpdatedAtUtc = atUtc;
+    }
+
+    /// <summary>A person returned the request to the queue, which resolves the earlier failure.</summary>
+    internal void ClearAcquisitionFailure() => AcquisitionFailedAtUtc = null;
+
     internal void SetStatus(RequestFormatStatus status, DateTimeOffset atUtc)
     {
+        if (status != RequestFormatStatus.Requested)
+        {
+            AwaitingSourceSinceUtc = null;
+            AcquisitionFailedAtUtc = null;
+        }
+
         if (Status == status)
         {
             return;

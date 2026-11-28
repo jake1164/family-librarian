@@ -49,7 +49,8 @@ public interface IRequestRepository
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// A small, bounded batch of requests eligible for automatic acquisition.
+    /// A small, bounded batch of requests eligible for automatic acquisition. A request whose only outstanding formats
+    /// are in <paramref name="excludedFormatIds"/> is left out, so work that cannot proceed never fills the batch.
     /// With <paramref name="includeNeedsReview"/>, this also includes a
     /// preference review so an independently requested, unreviewed format can
     /// still progress. This is a server-only background-work query; it never
@@ -60,7 +61,8 @@ public interface IRequestRepository
         CancellationToken cancellationToken,
         bool includeNeedsReview = false,
         bool includeSpentBudgetReviews = false,
-        bool orderByLeastRecentlyAttempted = false) =>
+        bool orderByLeastRecentlyAttempted = false,
+        IReadOnlyCollection<Guid>? excludedFormatIds = null) =>
         Task.FromResult<IReadOnlyList<BookRequest>>([]);
 
     /// <summary>

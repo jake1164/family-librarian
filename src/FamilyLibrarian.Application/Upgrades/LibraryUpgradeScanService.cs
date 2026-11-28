@@ -43,6 +43,9 @@ public sealed record LibraryUpgradeView(LibraryUpgrade Upgrade, string WorkTitle
 
 public interface ILibraryUpgradeStore
 {
+    /// <summary>Proposals whose automatic start was put off by a pause or the workflow limit, oldest first.</summary>
+    Task<IReadOnlyList<LibraryUpgrade>> ListDeferredStartsAsync(int maximumCount, CancellationToken cancellationToken);
+
     /// <summary>
     /// Finished formats whose delivered copy was not looked at since <paramref name="notScannedSince"/> and that have no open upgrade.
     /// </summary>

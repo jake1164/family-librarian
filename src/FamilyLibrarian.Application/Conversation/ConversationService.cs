@@ -267,6 +267,14 @@ public sealed partial class ConversationService(
                 return ConversationReply.Of(ConversationReplyKind.RequestExists,
                     $"“{pending.Title}” is already in the library ({string.Join(", ", result.OwnedFormats.Select(format => format.MediaType.ToString().ToLowerInvariant()))}). " +
                     "Open Family Librarian if you still want another copy.");
+            case CreateBookRequestOutcome.Restricted:
+                // Nothing was saved, so the same message delivered again must not read as already requested.
+                if (requestKey is not null)
+                {
+                    await events.ReleaseRequestKeyAsync(requestKey, cancellationToken);
+                }
+
+                return ConversationReply.Of(ConversationReplyKind.Unavailable, result.Error!);
             case CreateBookRequestOutcome.Unauthenticated:
                 return ConversationReply.Of(ConversationReplyKind.Unauthenticated, "You need to be signed in to Family Librarian to request books.");
             case CreateBookRequestOutcome.WorkNotFound:

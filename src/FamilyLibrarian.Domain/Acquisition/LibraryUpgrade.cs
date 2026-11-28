@@ -88,6 +88,19 @@ public sealed class LibraryUpgrade
 
     public DateTimeOffset? CompletedAtUtc { get; private set; }
 
+    /// <summary>
+    /// Non-null while an automatic start was put off because acquisitions were paused or every workflow slot was busy. It
+    /// is started again on its own once there is room.
+    /// </summary>
+    public DateTimeOffset? StartDeferredAtUtc { get; private set; }
+
+    public void DeferStart(DateTimeOffset atUtc)
+    {
+        if (State != LibraryUpgradeState.Proposed || StartDeferredAtUtc is not null) return;
+        StartDeferredAtUtc = atUtc;
+        UpdatedAtUtc = atUtc;
+    }
+
     public uint Version { get; private set; }
 
     public bool IsOpen => State is LibraryUpgradeState.Proposed or LibraryUpgradeState.Acquiring
@@ -107,6 +120,7 @@ public sealed class LibraryUpgrade
         if (State != LibraryUpgradeState.Proposed)
             throw new InvalidOperationException("Only a proposal can start acquiring.");
         State = LibraryUpgradeState.Acquiring;
+        StartDeferredAtUtc = null;
         UpdatedAtUtc = atUtc;
     }
 

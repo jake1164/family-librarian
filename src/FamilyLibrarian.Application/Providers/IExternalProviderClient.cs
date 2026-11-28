@@ -167,6 +167,12 @@ public sealed record ExternalProviderHealth(
         Search != ProviderOperationalStatus.Unavailable && Acquire != ProviderOperationalStatus.Unavailable;
 }
 
+/// <summary>
+/// Search results that are not the whole answer: the source said so, has more pages that were not read, or sent no result
+/// list at all. Whatever is in it is still usable; it just never proves that a source has nothing.
+/// </summary>
+public sealed class PartialSearchResults<T>(IList<T> results) : System.Collections.ObjectModel.ReadOnlyCollection<T>(results);
+
 /// <summary>Protocol v2 §6's <c>POST /search</c> request body.</summary>
 public sealed record ExternalProviderSearchRequest(
     Guid RequestId,

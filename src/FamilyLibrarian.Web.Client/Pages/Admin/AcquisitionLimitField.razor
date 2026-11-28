@@ -1,0 +1,50 @@
+@* One limit on the acquisition limits form. "No limit" is its own checkbox, never a special number. The field does not
+   clamp what is typed: the host refuses a value outside its range and says why. *@
+<fieldset class="pa-0" style="border: 0;" id="@Id">
+    <legend class="mud-typography mud-typography-subtitle1">@Title</legend>
+    <MudText Typo="Typo.body2" Class="mb-2">@Help</MudText>
+    <MudStack Row="true" Spacing="3" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+        <MudNumericField T="int" Value="Limit" ValueChanged="LimitChanged" Label="@LimitLabel" Immediate="true"
+                         Variant="Variant.Outlined" Disabled="@(Disabled || Unlimited)" Style="max-width: 12rem;" />
+        @if (Period is not null)
+        {
+            <MudSelect T="string" Value="Period" ValueChanged="PeriodChanged" Label="Period" Variant="Variant.Outlined"
+                       Disabled="@(Disabled || Unlimited)" Style="max-width: 12rem;">
+                <MudSelectItem T="string" Value="@("Daily")">Per day</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Weekly")">Per week</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Monthly")">Per month</MudSelectItem>
+            </MudSelect>
+        }
+        @if (AllowUnlimited)
+        {
+            <MudCheckBox T="bool" Value="Unlimited" ValueChanged="UnlimitedChanged" Label="No limit" Disabled="@Disabled" />
+        }
+        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="OnReset" Disabled="@Disabled"
+                   aria-label="@($"Reset {Title} to the factory default")">
+            Reset to default
+        </MudButton>
+    </MudStack>
+    <MudText Typo="Typo.caption">Saved now: @Saved. Factory default: @FactoryDefault. Allowed: @Range.</MudText>
+</fieldset>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = null!;
+    [Parameter, EditorRequired] public string Title { get; set; } = null!;
+    [Parameter, EditorRequired] public string Help { get; set; } = null!;
+    [Parameter] public string LimitLabel { get; set; } = "Limit";
+    [Parameter] public int Limit { get; set; }
+    [Parameter] public EventCallback<int> LimitChanged { get; set; }
+    [Parameter] public bool AllowUnlimited { get; set; } = true;
+    [Parameter] public bool Unlimited { get; set; }
+    [Parameter] public EventCallback<bool> UnlimitedChanged { get; set; }
+
+    /// <summary>Null for a limit that has no period.</summary>
+    [Parameter] public string? Period { get; set; }
+    [Parameter] public EventCallback<string> PeriodChanged { get; set; }
+
+    [Parameter, EditorRequired] public string Saved { get; set; } = null!;
+    [Parameter, EditorRequired] public string FactoryDefault { get; set; } = null!;
+    [Parameter, EditorRequired] public string Range { get; set; } = null!;
+    [Parameter] public EventCallback OnReset { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+}

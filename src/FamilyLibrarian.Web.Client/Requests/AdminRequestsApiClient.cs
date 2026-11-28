@@ -195,14 +195,34 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
 
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
-            return new AdminRequestActionOutcome(
-                false,
-                null,
-                "Someone else updated this request. Reload it before making another change.");
+            // A conflict is also how a limit or a pause is reported, so the host's own explanation is shown.
+            return new AdminRequestActionOutcome(false, null, await ReadConflictAsync(response, cancellationToken));
         }
 
         return new AdminRequestActionOutcome(false, null, await ReadErrorAsync(response, cancellationToken));
     }
+
+    private static async Task<string> ReadConflictAsync(
+        HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var conflict = await response.Content.ReadFromJsonAsync<ConflictPayload>(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(conflict?.Message))
+            {
+                return conflict.Message;
+            }
+        }
+        catch (Exception exception) when (exception is HttpRequestException or NotSupportedException
+            or System.Text.Json.JsonException)
+        {
+            // Fall through to the usual meaning of a conflict.
+        }
+
+        return "Someone else updated this request. Reload it before making another change.";
+    }
+
+    private sealed record ConflictPayload(string? Message);
 
     private static async Task<string> ReadErrorAsync(
         HttpResponseMessage response,

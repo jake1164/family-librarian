@@ -527,6 +527,7 @@ public sealed class DirectAcquisitionServiceTests
             // are populated per-test below for the external-provider gate
             // cases, and ExternalProviderClientTests/ExternalProviderEndpointTests
             // cover the wire client itself.
+            var limits = new Admission.FakeAcquisitionLimitStore();
             Service = new DirectAcquisitionService(
                 RequestRepository,
                 [Provider],
@@ -538,7 +539,10 @@ public sealed class DirectAcquisitionServiceTests
                 WorkLookup,
                 staging,
                 new FixedClock(),
-                new ActiveAcquisitionTracker());
+                new ActiveAcquisitionTracker(),
+                new FamilyLibrarian.Application.Admission.AcquisitionWorkflowGate(
+                    new FamilyLibrarian.Application.Admission.AcquisitionWorkflowSlots(), limits),
+                new FamilyLibrarian.Application.Admission.AcquisitionAdmissionService(limits, new FixedClock()));
         }
 
         public FakeProviderAcquisitionJobStore ProviderAcquisitionJobs { get; }

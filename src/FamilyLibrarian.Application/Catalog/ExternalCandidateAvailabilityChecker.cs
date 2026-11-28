@@ -169,9 +169,10 @@ public sealed class ExternalCandidateAvailabilityChecker(
                     : null),
             cancellationToken);
 
+        var partial = candidates is Providers.PartialSearchResults<Providers.ExternalProviderCandidate>;
         if (candidates.Count == 0)
         {
-            return [];
+            return partial ? new Providers.PartialSearchResults<FulfillmentOption>([]) : [];
         }
 
         var verdicts = await matchVerifier.VerifyAsync(identity, candidates, cancellationToken);
@@ -307,7 +308,7 @@ public sealed class ExternalCandidateAvailabilityChecker(
                 ReleaseConcern = $"{option.ReleaseConcern} {Providers.ExternalAudiobookPartSetAssessment.For(option, options).Description}"
             }).ToArray();
         }
-        return options;
+        return partial ? new Providers.PartialSearchResults<FulfillmentOption>(options) : options;
     }
 
     /// <summary>

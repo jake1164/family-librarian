@@ -1,5 +1,6 @@
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Acquisition;
+using FamilyLibrarian.Application.Admission;
 using FamilyLibrarian.Application.Integrations;
 using FamilyLibrarian.Application.Notifications;
 using FamilyLibrarian.Application.Publishing;
@@ -38,6 +39,8 @@ public sealed class LibraryUpgradeService(
     ICredentialProtector protector,
     IWorkLookup workLookup,
     DirectAcquisitionSecurityService acquisition,
+    AcquisitionWorkflowGate workflows,
+    IAcquisitionLimitStore limits,
     NotificationService notifications,
     IAuditWriter audit,
     IClock clock,
@@ -66,6 +69,12 @@ public sealed class LibraryUpgradeService(
         var readiness = await CheckReadinessAsync(delivered, cancellationToken);
         if (readiness is not null) return LibraryUpgradeStartResult.No(readiness);
 
+        // A better copy is new acquisition work the system starts itself, so both pauses and the workflow limit apply.
+        if (await limits.ReadSettingsAsync(cancellationToken) is { AcceptNewRequests: false })
+            return await DeferAsync(upgrade, approvedByAdministrator, "Accepting new acquisition work is paused.", cancellationToken);
+        using var slot = await workflows.TryStartAsync(upgrade.RequestFormatId, cancellationToken);
+        if (!slot.Granted) return await DeferAsync(upgrade, approvedByAdministrator, slot.Message, cancellationToken);
+
         upgrade.MarkAcquiring(clock.UtcNow);
         await store.SaveAsync(cancellationToken);
         await audit.WriteSystemAsync(AuditActions.LibraryUpgradeStarted, AuditSubjectTypes.BookRequest, upgrade.RequestId.ToString(),
@@ -85,6 +94,29 @@ public sealed class LibraryUpgradeService(
         }
 
         return LibraryUpgradeStartResult.No("The better copy could not be fetched.");
+    }
+
+    /// <summary>An automatic start is remembered and tried again; an administrator is told why and decides when to retry.</summary>
+    private async Task<LibraryUpgradeStartResult> DeferAsync(
+        LibraryUpgrade upgrade, bool approvedByAdministrator, string reason, CancellationToken cancellationToken)
+    {
+        if (!approvedByAdministrator && upgrade.StartDeferredAtUtc is null)
+        {
+            upgrade.DeferStart(clock.UtcNow);
+            await store.SaveAsync(cancellationToken);
+        }
+
+        return LibraryUpgradeStartResult.No(reason);
+    }
+
+    private async Task StartDeferredAsync(CancellationToken cancellationToken)
+    {
+        foreach (var upgrade in await store.ListDeferredStartsAsync(20, cancellationToken))
+        {
+            if (await limits.ReadSettingsAsync(cancellationToken) is { AcceptNewRequests: false } ||
+                !await workflows.CanStartAnyAsync(cancellationToken)) return;
+            await StartAsync(upgrade.Id, approvedByAdministrator: false, cancellationToken);
+        }
     }
 
     /// <summary>
@@ -156,6 +188,8 @@ public sealed class LibraryUpgradeService(
                 // Nothing was changed in the library; the same question is asked again on the next pass.
             }
         }
+
+        await StartDeferredAsync(cancellationToken);
 
         // Self-cleaning: whatever a stopped upgrade left in the trusted zone is removed and noted, never left for an administrator.
         await leftovers.RemoveAsync(cancellationToken);

@@ -138,6 +138,11 @@ has failed but the request is still in the automatic queue, the progress code
 is `AcquisitionRetrying` (blue, generic text) rather than `AcquisitionFailed`
 (red). `AcquisitionFailed` remains for a failed job that is not being retried.
 
+`AwaitingSource` (blue) marks a format no source has yet. It is waiting, not failed and not closed, and its wording says
+the request stays open. Acquisition limits show an explicit **No limit** checkbox, never a special number, and their
+number fields do not clamp: the host refuses an out-of-range value and says why. A member at a limit sees why beside the
+request button; the button stays usable because joining an existing request is still allowed.
+
 Ledger wording for the retry loop lives in `AutomaticAttemptNarrative`, not in
 the pages: each line says which attempt it is ("Attempt 2 of 3"), whether
 anything needs doing, and what happens next. A fetch row names the release

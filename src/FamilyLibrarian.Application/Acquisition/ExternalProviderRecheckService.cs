@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Accounts;
+using FamilyLibrarian.Application.Admission;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.DecisionCapture;
 using FamilyLibrarian.Application.Matching;
@@ -34,6 +35,9 @@ public sealed partial class ExternalProviderRecheckService(
     IClock clock,
     NotificationService notifications,
     IUserAccountStore accounts,
+    AcquisitionWorkflowGate workflows,
+    AcquisitionAdmissionService admission,
+    SourceAvailabilityService availability,
     IAutomaticFulfillmentSignal? fulfillmentSignal = null,
     AudiobookPartSetAcquisitionService? partSets = null,
     SemanticAssessment.ICandidateSemanticShadow? semanticShadow = null,
@@ -47,6 +51,7 @@ public sealed partial class ExternalProviderRecheckService(
     private const int BatchSize = 20;
     private static readonly TimeSpan BackgroundSearchTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan TransientRetryDelay = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan HealthConfirmationTimeout = TimeSpan.FromSeconds(15);
 
     public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
     {
@@ -62,7 +67,8 @@ public sealed partial class ExternalProviderRecheckService(
         // first so a batch of not-yet-due requests cannot starve the ones behind it.
         var pending = await requests.ListPendingForAutomaticFulfillmentAsync(
             BatchSize, cancellationToken, includeNeedsReview: true, includeSpentBudgetReviews: true,
-            orderByLeastRecentlyAttempted: true);
+            orderByLeastRecentlyAttempted: true,
+            excludedFormatIds: await admission.ListCapacityDeferredFormatIdsAsync(cancellationToken));
         if (pending.Count == 0)
         {
             return 0;
@@ -84,6 +90,18 @@ public sealed partial class ExternalProviderRecheckService(
                 // downloading only spends a (possibly metered) download on a duplicate.
                 if (await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken) ||
                     await requests.HasDownloadInProgressAsync(format.Id, cancellationToken))
+                {
+                    continue;
+                }
+
+                // No room to proceed, queue paused, or every slot busy: leave it due and record nothing.
+                if (!await admission.HasRoomToResumeAsync(format, cancellationToken))
+                {
+                    continue;
+                }
+
+                using var slot = await workflows.TryStartAsync(format.Id, cancellationToken);
+                if (!slot.Granted)
                 {
                     continue;
                 }
@@ -218,6 +236,7 @@ public sealed partial class ExternalProviderRecheckService(
                         if (options.Count == 0 && questions is not null && AcquisitionQuestionPolicy.Select(identity, questionOptions,
                                 format.MediaType, provider.EffectiveConfidence(format.MediaType)) is { Kind: AcquisitionQuestionKind.OtherLanguageOnly } foreign)
                         {
+                            if (!await admission.TryResumeAsync(format, cancellationToken)) { advanced = true; break; }
                             offers.Add(foreign with { SearchVariant = search.VariantOf(foreign.Candidate).ToStored() });
                             AddAttempt(request, format, provider, ProviderAttemptOutcome.CandidatesFound, "A language choice is available; still checking for a copy in the requested language.", waitingNext);
                             continue;
@@ -236,6 +255,8 @@ public sealed partial class ExternalProviderRecheckService(
                         // nothing left to give.
                         if (options.Count == 0 && searchFoundSomething && alreadyTried)
                         {
+                            if (!await admission.TryResumeAsync(format, cancellationToken)) { advanced = true; break; }
+
                             var exhaustedReason = DescribeExhaustedAttempts(request, format, provider);
                             AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
                                 exhaustedReason, waitingNext);
@@ -246,7 +267,8 @@ public sealed partial class ExternalProviderRecheckService(
                         if (options.Count == 0)
                         {
                             AddAttempt(request, format, provider, ProviderAttemptOutcome.NoMatch,
-                                "No matching candidate was reported by this provider.", nextCheck);
+                                "No matching candidate was reported by this provider.", nextCheck,
+                                conclusivelyEmpty: await ProvesNoSourceAsync(provider, format, search, cancellationToken));
                             continue;
                         }
 
@@ -274,7 +296,8 @@ public sealed partial class ExternalProviderRecheckService(
                         if (reviewableOptions.Count == 0)
                         {
                             AddAttempt(request, format, provider, ProviderAttemptOutcome.NoMatch,
-                                "The provider reported only audiobook formats excluded from automatic acquisition.", nextCheck);
+                                "The provider reported only audiobook formats excluded from automatic acquisition.", nextCheck,
+                                conclusivelyEmpty: await ProvesNoSourceAsync(provider, format, search, cancellationToken));
                             continue;
                         }
 
@@ -315,6 +338,17 @@ public sealed partial class ExternalProviderRecheckService(
                             reviewableOptions = reviewableOptions.Where(c => c.ProviderResultId != vetoed).ToArray();
                             options = options.Where(c => c.ProviderResultId != vetoed).ToArray();
                             questionOptions = questionOptions.Where(c => c.ProviderResultId != vetoed).ToArray();
+                        }
+
+                        // Anything that would be fetched or put to a person means a source exists. A format that was waiting
+                        // for one takes its place back first; with no room, nothing is recorded and it stays due.
+                        var sourceFound = completeSet is not null || automaticMatches.Length > 0 || reviewCandidates.Length > 0 ||
+                            questions is not null && AcquisitionQuestionPolicy.Select(identity, reviewableOptions,
+                                format.MediaType, provider.EffectiveConfidence(format.MediaType)) is not null;
+                        if (sourceFound && !await admission.TryResumeAsync(format, cancellationToken))
+                        {
+                            advanced = true;
+                            break;
                         }
                         // A provider that lists one audiobook as separately
                         // numbered fragments ("1 of 2", "2 of 2") has no single
@@ -459,6 +493,11 @@ public sealed partial class ExternalProviderRecheckService(
                             // case the retry loop exists for, so it is routed
                             // through the same advance path as a failed one
                             // rather than being reported as an acquisition.
+                            if (acquireResult.Outcome == ManualImportOutcome.Deferred)
+                            {
+                                break;
+                            }
+
                             if (acquireResult.Outcome == ManualImportOutcome.Success && identityFailure is not null)
                             {
                                 await RecordAutomaticFailureAsync(
@@ -519,7 +558,9 @@ public sealed partial class ExternalProviderRecheckService(
                             AddAttempt(request, format, provider, ProviderAttemptOutcome.NoMatch,
                                 triage.VetoedId is not null && options.Count == 0
                                     ? "Automated candidate review deferred this copy for this pass; still looking for another acceptable copy."
-                                    : DescribeNoAcceptableCopy(options, work.Language), waitingNext);
+                                    : DescribeNoAcceptableCopy(options, work.Language), waitingNext,
+                                conclusivelyEmpty: !sourceFound && triage.VetoedId is null &&
+                                    await ProvesNoSourceAsync(provider, format, search, cancellationToken));
                             continue;
                         }
 
@@ -596,11 +637,18 @@ public sealed partial class ExternalProviderRecheckService(
                     var best = rankedOffers.Count == 0 ? null : rankedOffers[0];
                     var offer = best is null ? await questions.FindReserveAsync(request, format, work.Title, cancellationToken)
                         : offers.First(o => ReferenceEquals(o.Candidate, best));
-                    if (offer is not null && await questions.AskAsync(request, format, work.Title, offer, cancellationToken))
+                    if (offer is not null && await admission.TryResumeAsync(format, cancellationToken) &&
+                        await questions.AskAsync(request, format, work.Title, offer, cancellationToken))
                     {
                         if (savedQuestions is not null && await savedQuestions.TryAcceptAsync(request.Id, cancellationToken)) break;
                         await questions.NotifyAsync(request, work.Title, cancellationToken);
                     }
+                }
+
+                if (!advanced)
+                {
+                    await attempts.SaveChangesAsync(cancellationToken);
+                    await availability.ReconcileAsync(request, format, cancellationToken);
                 }
             }
 
@@ -705,6 +753,7 @@ public sealed partial class ExternalProviderRecheckService(
                 remembered.RecordTry(clock.UtcNow, raw.Count);
             }
 
+            if (raw is PartialSearchResults<FulfillmentOption>) complete = false;
             pool.Merge(raw, plan[index].Ref);
             if (pool.Options.Any(option => IsStrong(option, exclusions))) break;
         }
@@ -855,10 +904,43 @@ public sealed partial class ExternalProviderRecheckService(
         ProviderAttemptOutcome outcome,
         string summary,
         DateTimeOffset? nextEligibleCheckAtUtc,
-        Guid? providerAcquisitionJobId = null) =>
-        attempts.Add(new ProviderAttempt(
+        Guid? providerAcquisitionJobId = null,
+        bool conclusivelyEmpty = false)
+    {
+        var attempt = new ProviderAttempt(
             request.Id, format.Id, provider.ProviderId, outcome, summary, clock.UtcNow, nextEligibleCheckAtUtc,
-            providerAcquisitionJobId));
+            providerAcquisitionJobId);
+        attempts.Add(conclusivelyEmpty ? attempt.AsConclusivelyEmpty() : attempt);
+    }
+
+    /// <summary>
+    /// Whether an empty answer proves this source has nothing: every planned search finished and returned its whole answer,
+    /// and the source says right now that its search works. An empty answer alone does not prove it, because a source can
+    /// answer with an empty list while whatever it searches behind it is down.
+    /// </summary>
+    private async Task<bool> ProvesNoSourceAsync(
+        ExternalProvider provider, RequestFormat format, PooledSearch search, CancellationToken cancellationToken)
+    {
+        if (!search.Complete || search.RateLimitedFor is not null ||
+            format.AwaitingSourceSinceUtc is not null || format.AcquisitionFailedAtUtc is not null)
+        {
+            return false;
+        }
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(HealthConfirmationTimeout);
+        try
+        {
+            var health = await candidateChecker.CheckHealthAsync(provider, limit.Token);
+            return health.Search == ProviderOperationalStatus.Available;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
+            exception is HttpRequestException or OperationCanceledException or CryptographicException or
+                ExternalProviderProtocolException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
 
     private async Task MarkForReviewAsync(
         BookRequest request, string workTitle, string reason, CancellationToken cancellationToken)
@@ -1005,6 +1087,7 @@ public sealed partial class ExternalProviderRecheckService(
         BookRequest request, RequestFormat format, ExternalProvider provider, string workTitle,
         FulfillmentOption option, string reason, DateTimeOffset exhaustedNextCheck, CancellationToken cancellationToken)
     {
+        format.MarkAcquisitionFailed(clock.UtcNow);
         request.RecordAutomaticCandidateFailure(
             format.Id, provider.ProviderId, option.ProviderResultId, reason, clock.UtcNow,
             ExternalReleaseFingerprint.Compute(option.ReleaseName, option.SizeBytes));
@@ -1069,7 +1152,13 @@ public sealed partial class ExternalProviderRecheckService(
             return;
         }
 
+        if (result.Outcome == ManualImportOutcome.Deferred)
+        {
+            return;
+        }
+
         var reason = identityFailure ?? result.Error ?? "The automatic copy could not be acquired.";
+        format.MarkAcquisitionFailed(clock.UtcNow);
         request.RecordAutomaticCandidateFailure(
             format.Id, provider.ProviderId, option.ProviderResultId, reason, clock.UtcNow,
             ExternalReleaseFingerprint.Compute(option.ReleaseName, option.SizeBytes));

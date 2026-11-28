@@ -386,6 +386,12 @@ public static class DependencyInjection
         services.AddScoped<IAssetStagingStore, FileSystemAssetStagingStore>();
         services.AddScoped<IAcquisitionRepository, AcquisitionRepository>();
         services.AddScoped<IProviderAcquisitionJobStore, ProviderAcquisitionJobStore>();
+        services.AddScoped<FamilyLibrarian.Application.Admission.IAcquisitionLimitStore, AcquisitionLimitStore>();
+        services.AddSingleton<FamilyLibrarian.Application.Admission.AcquisitionWorkflowSlots>();
+        services.AddScoped<FamilyLibrarian.Application.Admission.AcquisitionWorkflowGate>();
+        services.AddScoped<FamilyLibrarian.Application.Admission.AcquisitionAdmissionService>();
+        services.AddScoped<FamilyLibrarian.Application.Admission.SourceAvailabilityService>();
+        services.AddScoped<FamilyLibrarian.Application.Admission.AcquisitionLimitSettingsService>();
         services.AddScoped<IProviderAttemptRepository, ProviderAttemptRepository>();
         services.AddScoped<IProviderInteractionClaimStore, ProviderInteractionClaimStore>();
         services.AddScoped<IProviderInteractionAlertStore, ProviderInteractionAlertStore>();

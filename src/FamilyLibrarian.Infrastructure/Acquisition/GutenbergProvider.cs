@@ -54,6 +54,9 @@ public sealed class GutenbergProvider(
         await IsEnabledAsync(cancellationToken) &&
         (await catalog.GetStatusAsync(cancellationToken)).IsReady;
 
+    public Task<bool> IsSearchSourceAsync(RequestMediaType mediaType, CancellationToken cancellationToken) =>
+        IsEnabledAsync(cancellationToken);
+
     private Task<bool> IsEnabledAsync(CancellationToken cancellationToken) =>
         ProviderState.IsUsableAsync(registry, settingsStore, Id, cancellationToken);
 

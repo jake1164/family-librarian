@@ -88,6 +88,35 @@ public sealed class ExternalProviderAcquisitionQuestionEndpointTests
     }
 
     [TestMethod]
+    public async Task AcceptingACopyWhileTheQueueIsPausedKeepsTheQuestionOpen()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var harness = await WaitingHarness.CreateAsync(fixture);
+        var request = await harness.RequestHobbitAsync();
+        var collection = WaitingRecheckClient.Collection("collection");
+        harness.Client.Script = _ => [collection with { Work = collection.Work with { Title = "The Hobbit / Another Novel" } }];
+        await harness.RecheckAsync();
+        var candidate = (await harness.ReadAsync(db => db.BookRequests.Include(r => r.ReviewCandidates).SingleAsync()))
+            .ReviewCandidates.Single();
+        await AcquisitionLimitTestSupport.SetControlAsync(harness.Admin, "process-queue", false);
+
+        var refused = await harness.Admin.PostAsJsonAsync(
+            $"/api/v1/requests/{request.Id}/needs-review/resolve", new ResolveNeedsReviewRequest(candidate.Id));
+
+        Assert.AreEqual(HttpStatusCode.Conflict, refused.StatusCode, await refused.Content.ReadAsStringAsync());
+        var held = await harness.ReadAsync(db => db.BookRequests.Include(r => r.ReviewCandidates).SingleAsync());
+        Assert.AreEqual(RequestStatus.NeedsReview, held.Status);
+        Assert.AreEqual(candidate.Id, held.ReviewCandidates.Single().Id);
+        Assert.IsEmpty(harness.Client.SubmittedCandidates);
+
+        await AcquisitionLimitTestSupport.SetControlAsync(harness.Admin, "process-queue", true);
+        (await harness.Admin.PostAsJsonAsync(
+            $"/api/v1/requests/{request.Id}/needs-review/resolve", new ResolveNeedsReviewRequest(candidate.Id)))
+            .EnsureSuccessStatusCode();
+        Assert.HasCount(1, harness.Client.SubmittedCandidates);
+    }
+
+    [TestMethod]
     public async Task TakingTheReservedDramatizationReverifiesTheExistingBytesWithoutDownloading()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());

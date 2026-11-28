@@ -48,9 +48,14 @@ public sealed class RequestsApiClient(HttpClient httpClient, AntiforgeryTokenPro
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
             var conflict = await response.Content.ReadFromJsonAsync<CreateBookRequestConflictResponse>(cancellationToken);
-            return conflict?.Kind == "Owned"
-                ? CreateRequestOutcome.AlreadyOwned(conflict.Owned)
-                : CreateRequestOutcome.Duplicate(conflict?.Duplicate);
+            return conflict?.Kind switch
+            {
+                "Owned" => CreateRequestOutcome.AlreadyOwned(conflict.Owned),
+                // A limit or a pause: the host's explanation says which, and when it lifts.
+                "Restricted" => CreateRequestOutcome.Failed(
+                    conflict.Restriction?.Message ?? "New requests can't be accepted right now."),
+                _ => CreateRequestOutcome.Duplicate(conflict?.Duplicate)
+            };
         }
 
         return CreateRequestOutcome.Failed(await ReadErrorAsync(response, cancellationToken));
@@ -164,7 +169,7 @@ public sealed class RequestsApiClient(HttpClient httpClient, AntiforgeryTokenPro
                 cancellationToken);
             var message = problem?.Errors?.Values
                 .SelectMany(messages => messages)
-                .FirstOrDefault();
+                .FirstOrDefault() ?? problem?.Message;
 
             if (!string.IsNullOrWhiteSpace(message))
             {
@@ -180,7 +185,7 @@ public sealed class RequestsApiClient(HttpClient httpClient, AntiforgeryTokenPro
         return "That change could not be saved. Please try again.";
     }
 
-    private sealed record ValidationProblemPayload(Dictionary<string, string[]>? Errors);
+    private sealed record ValidationProblemPayload(Dictionary<string, string[]>? Errors, string? Message = null);
 }
 
 public sealed record CreateRequestOutcome(

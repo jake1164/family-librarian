@@ -114,7 +114,8 @@ public sealed class RequestRepository(
         CancellationToken cancellationToken,
         bool includeNeedsReview = false,
         bool includeSpentBudgetReviews = false,
-        bool orderByLeastRecentlyAttempted = false)
+        bool orderByLeastRecentlyAttempted = false,
+        IReadOnlyCollection<Guid>? excludedFormatIds = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumCount);
 
@@ -132,6 +133,12 @@ public sealed class RequestRepository(
                  // decides per format whether the budget really is spent.
                  (includeSpentBudgetReviews && request.Status == RequestStatus.NeedsReview &&
                   (request.ReviewCategory == null || request.ReviewCategory == RequestReviewCategory.SecurityOrIdentityFailure))));
+        if (excludedFormatIds is { Count: > 0 })
+        {
+            var excluded = excludedFormatIds.ToArray();
+            query = query.Where(request => request.Formats.Any(format =>
+                format.Status == RequestFormatStatus.Requested && !excluded.Contains(format.Id)));
+        }
 
         // Oldest request first starves everything past the first batch once enough older requests are not yet due. Least
         // recently looked-at first (never looked-at first of all) lets every request come round.
@@ -267,6 +274,36 @@ public sealed class RequestRepository(
         CancellationToken cancellationToken) => AddRequesterProgressAsync(requests, null, cancellationToken);
 
     private async Task<IReadOnlyList<BookRequestView>> AddRequesterProgressAsync(
+        IReadOnlyList<BookRequestView> requests, Guid? viewerId, CancellationToken cancellationToken) =>
+        await ApplyAwaitingSourceAsync(
+            await AddWorkflowProgressAsync(requests, viewerId, cancellationToken), cancellationToken);
+
+    /// <summary>A format no source has yet: say so, rather than leaving it looking untouched or still on its last copy.</summary>
+    private async Task<IReadOnlyList<BookRequestView>> ApplyAwaitingSourceAsync(
+        IReadOnlyList<BookRequestView> requests, CancellationToken cancellationToken)
+    {
+        var formatIds = requests.SelectMany(request => request.Formats).Select(format => format.Id).ToArray();
+        if (formatIds.Length == 0)
+        {
+            return requests;
+        }
+
+        var awaiting = (await database.RequestFormats.AsNoTracking()
+            .Where(format => formatIds.Contains(format.Id) && format.AwaitingSourceSinceUtc != null &&
+                format.Status == RequestFormatStatus.Requested)
+            .Select(format => format.Id)
+            .ToArrayAsync(cancellationToken)).ToHashSet();
+        return awaiting.Count == 0
+            ? requests
+            : requests.Select(request => request with
+            {
+                Formats = request.Formats.Select(format => awaiting.Contains(format.Id)
+                    ? format with { Progress = RequestFormatProgress.AwaitingSource }
+                    : format).ToArray()
+            }).ToArray();
+    }
+
+    private async Task<IReadOnlyList<BookRequestView>> AddWorkflowProgressAsync(
         IReadOnlyList<BookRequestView> requests, Guid? viewerId, CancellationToken cancellationToken)
     {
         // Independent of the format-progress lookups below (a Kindle delivery

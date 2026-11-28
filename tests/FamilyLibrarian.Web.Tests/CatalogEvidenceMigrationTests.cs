@@ -48,7 +48,11 @@ public sealed class CatalogEvidenceMigrationTests
     /// Tables that a migration newer than this one drops or creates. Reversing this migration also reverses those, so they exist
     /// on one side of the reversal only and are outside what this test compares.
     /// </summary>
-    private static readonly string[] TablesChangedByLaterMigrations = ["providers.provider_catalogs", "conversation.settings"];
+    private static readonly string[] TablesChangedByLaterMigrations =
+    [
+        "providers.provider_catalogs", "conversation.settings",
+        "acquisition.charges", "acquisition.control_settings", "acquisition.user_allowances"
+    ];
 
     /// <summary>
     /// Columns that a migration newer than this one adds. Reversing this migration removes them too; reapplying restores
@@ -56,7 +60,10 @@ public sealed class CatalogEvidenceMigrationTests
     /// </summary>
     private static readonly Dictionary<string, string[]> ColumnsAddedByLaterMigrations = new()
     {
-        ["identity.users"] = ["default_request_format"]
+        ["identity.users"] = ["default_request_format"],
+        ["requests.request_formats"] = ["acquisition_failed_at_utc", "awaiting_source_since_utc"],
+        ["acquisition.provider_attempts"] = ["found_no_eligible_source"],
+        ["acquisition.library_upgrades"] = ["start_deferred_at_utc"]
     };
 
     [TestMethod]

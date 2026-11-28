@@ -48,6 +48,8 @@ public sealed class AcquisitionQuestionMatrixAnswerService(IAcquisitionQuestionC
             : await fulfillment.DismissPreferenceAmbiguityAsync(requestId, view.Version, cancellationToken);
         if (outcome == PreferenceAmbiguityResolutionOutcome.NotAsked)
             return "Your saved preference already accepts this choice. Another requester is being asked.";
+        if (outcome == PreferenceAmbiguityResolutionOutcome.Deferred)
+            return "I can't start that right now because acquisitions are paused or busy. The question is still open, so try again later.";
         return outcome == PreferenceAmbiguityResolutionOutcome.Resolved
             ? take ? $"Got it, fetching {view.WorkTitle}." : "OK, I'll keep looking."
             : "That question was already answered.";

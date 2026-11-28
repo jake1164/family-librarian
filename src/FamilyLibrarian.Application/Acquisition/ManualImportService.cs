@@ -18,7 +18,8 @@ public sealed class ManualImportService(
     IRequestRepository requests,
     AcquisitionStagingService staging,
     ICurrentAdministrator administrator,
-    ICurrentUser currentUser)
+    ICurrentUser currentUser,
+    IClock clock)
 {
     private const string ManualProviderId = "manual";
 
@@ -50,6 +51,10 @@ public sealed class ManualImportService(
         {
             return ManualImportResult.Invalid("That format is not part of this request.");
         }
+
+        // An administrator supplying the file is resolving the request, not starting an acquisition workflow: no pause or
+        // slot applies. The format counts as outstanding again while the file is checked and published.
+        format.ResumeAcquisition(clock.UtcNow);
 
         return await staging.StageAsync(
             request,
@@ -150,6 +155,13 @@ public sealed record ManualImportResult(
             ProviderAcquisitionJobId = providerAcquisitionJobId
         };
 
+    /// <summary>
+    /// Nothing was started: the queue is paused, every workflow slot is busy, or there is no outstanding capacity. Not a
+    /// failure of the copy or the source, so it must never be recorded as one or send a request to review.
+    /// </summary>
+    public static ManualImportResult Deferred(string reason) =>
+        new(ManualImportOutcome.Deferred, null, null, reason);
+
     /// <summary>Set only for <see cref="ManualImportOutcome.AcquisitionInProgress"/> — see <see cref="AcquisitionInProgress"/>.</summary>
     public Guid? ProviderAcquisitionJobId { get; init; }
 }
@@ -163,5 +175,6 @@ public enum ManualImportOutcome
     TransferInterrupted,
     LowConfidenceMatchConfirmationRequired,
     AcquisitionInProgress,
-    ReleaseConfirmationRequired
+    ReleaseConfirmationRequired,
+    Deferred
 }

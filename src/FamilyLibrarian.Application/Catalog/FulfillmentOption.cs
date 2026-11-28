@@ -306,7 +306,14 @@ public sealed record DirectAcquisitionTransferProgress(
 /// this contract. The normal security and identity checks still run after the
 /// file is fetched.
 /// </remarks>
-public interface IAutomaticDirectAcquisitionProvider : IDirectAcquisitionProvider;
+public interface IAutomaticDirectAcquisitionProvider : IDirectAcquisitionProvider
+{
+    /// <summary>
+    /// Whether this provider is switched on and can hold this media type at all. Only such sources count towards "every
+    /// source was searched and had nothing"; one that is on but not ready still counts, as unanswered.
+    /// </summary>
+    Task<bool> IsSearchSourceAsync(RequestMediaType mediaType, CancellationToken cancellationToken) => Task.FromResult(true);
+}
 
 public sealed record DirectAcquisitionFile(
     Stream Content,

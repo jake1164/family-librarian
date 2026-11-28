@@ -1032,6 +1032,99 @@ Failure
 
 ## 4. Request Workflow
 
+### Acquisition limits, capacity and pauses
+
+Limits apply to **new acquisition work**, never to searching, reading or using books already in the library. The unit of
+every limit is one requested format, called an *acquisition* below: an ebook and an audiobook of one book are two.
+
+#### Request accounting (quota)
+
+| Action | Quota |
+| --- | --- |
+| New ebook or audiobook request | One |
+| Both formats at once | Two, accepted or refused together |
+| Format added to an existing shared request | One, charged to the person adding it |
+| Joining or repeating an existing format | None, and no outstanding capacity of the joiner's own |
+| Book already in the library (the owned warning) | None |
+| Asking again after cancelling, or an administrator reopening | None (a retry); needs outstanding capacity |
+| A specific-version request | One per format |
+| Retry, provider fallback, recheck, later discovery | None |
+| Administrator manual file upload, better-copy upgrade | None (they create no request) |
+
+Each accepted format writes one row to a quota ledger, unique per format, so it cannot be counted twice. Cancelling,
+resolving or lowering a limit never removes rows. Quota windows are calendar periods in the administrator's quota time
+zone (default UTC): a day starts at 00:00, a week on Monday, a month on the 1st. A day that skips or repeats midnight
+starts at the first instant of that date. Changing a period or the zone recounts the ledger; it never clears it.
+The ledger starts empty at upgrade, so requests made earlier use no quota.
+
+An account's allowance is its own value if set, otherwise the system default; quota and outstanding resolve separately,
+and each can be inherited, a number, or unlimited. Zero means nothing new. Household limits apply to every account,
+administrators included. A refusal writes nothing and names the limit; household refusals state no household counts.
+
+#### What uses outstanding capacity
+
+| Request status | Format state | Uses capacity |
+| --- | --- | --- |
+| `PendingAcquisition` | Awaiting its first complete search, queued, searching or downloading | Yes |
+| `PendingAcquisition` | File being checked, held, awaiting approval, publishing or failed to publish | Yes |
+| `PendingAcquisition` | Unresolved acquisition, verification or transfer failure | Yes |
+| `PendingAcquisition` | **Awaiting source availability** | No |
+| `NeedsReview` | Review, question or specific-version work | Yes |
+| `NeedsReview` | Another format of the request that is awaiting source availability | No |
+| Any open request | Format already `Available` | No |
+| `Available`, `Cancelled`, `NotAvailable` | Any | No |
+
+A failure is resolved when the format is delivered, when the request is closed, or when a person returns it to the
+queue. An acquisition is counted against one account: the one charged for it while it still wants it, otherwise the
+earliest participant who does.
+
+#### Awaiting source availability
+
+This is a marker on the requested format, not a request status. The request stays `PendingAcquisition` and keeps being
+searched on the normal schedules. A format is marked only when **all** of these hold:
+
+- No review, question, live download, held or in-progress file, or unresolved failure exists for it.
+- At least one source applies: every enabled built-in source that supports the media type, and every enabled external
+  source on a Daily or Weekly schedule.
+- Each such source's latest lookup since the request's last status change was conclusive: it finished every planned
+  search and found nothing eligible. A failed, blocked, timed-out, rate-limited or partial search is not conclusive.
+  Neither is a copy deferred by automated review, or one held in reserve. A built-in source that is enabled but not
+  ready has not answered. An external empty answer also requires an immediate health check reporting search as
+  available.
+
+The marker is sticky: a later failing recheck proves nothing, so it does not take capacity back. When a source turns up,
+the format must first take capacity back, under the same atomic admission as a new request, before anything is
+downloaded or anyone is asked. This uses no quota and ignores the "accept new requests" pause. While no capacity is
+available the format is not searched, so nothing is recorded; it is searched again as soon as there is room. If room
+disappears during a search, the discovery is discarded the same way.
+
+#### Workflow slots (concurrency)
+
+A slot belongs to one requested format. It is held while the format is being searched, while a built-in download is
+transferred and staged, and while an external provider job is `queued` or `running`, including its output transfer and
+file checks. Parts of one audiobook set share a slot. A job `waiting` for a person, publishing, delivery, review and
+awaiting-source formats hold none. A job that leaves `waiting` resumes even if that briefly exceeds the limit. Slots
+held by jobs come from the database and survive a restart; in-process slots end with the work they cover. Like the other
+in-process locks, this coordinates a single application host.
+
+With no free slot, accepted requests stay queued: they are not searched and nothing is recorded. Lowering the limit
+stops new slots only. Accepting a suggested copy while no slot is free is refused and the question stays open.
+
+#### Pause controls
+
+| Accept new requests | Process the queue | Result |
+| --- | --- | --- |
+| On | On | Normal |
+| Off | On | Drain: new and reopened requests refused; accepted work continues |
+| On | Off | Hold: requests accepted within limits; nothing new starts |
+| Off | Off | Paused |
+
+Pausing the queue stops new searches and downloads, including the next copy after a failure and administrator fetches.
+Polling of running jobs, recovery of a job already saved but not yet confirmed by its provider, file checks, publishing
+and delivery continue. Nothing is cancelled or cleaned up, and download clients are not contacted differently. Turning
+off new requests also defers automatic better-copy downloads. An administrator's manual file upload is not an
+acquisition workflow and is not limited.
+
 `BookRequest` captures intent. The executable workflow runs for each
 `RequestFormat`, starting with a library check so an already owned format never
 unnecessarily enters acquisition.
