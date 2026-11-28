@@ -8,6 +8,7 @@ using FamilyLibrarian.Domain.Requests;
 using FamilyLibrarian.Domain.Security;
 using FamilyLibrarian.Domain.Publishing;
 using FamilyLibrarian.Domain.Providers;
+using FamilyLibrarian.Domain.Setup;
 using FamilyLibrarian.Infrastructure.Gutenberg;
 using FamilyLibrarian.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
@@ -152,6 +153,10 @@ internal sealed class LiveChanges
                 case UserAcquisitionAllowance allowance:
                     changes.AdminTopics |= LiveUpdateTopics.Requests;
                     changes.ForUser(allowance.UserId, LiveUpdateTopics.Requests);
+                    break;
+                case SetupGuidanceSettings:
+                    // Setup pages show these values to every signed-in member.
+                    changes.SharedTopics |= LiveUpdateTopics.System;
                     break;
                 case ChatSettings:
                     // Every signed-in member's menu shows or hides the Chat link from this.

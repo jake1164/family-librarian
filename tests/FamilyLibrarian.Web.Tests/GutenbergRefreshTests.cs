@@ -255,7 +255,8 @@ public sealed class GutenbergRefreshTests
         await using var scope = fixture.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var migrations = database.Database.GetMigrations().ToArray();
-        var index = Array.FindIndex(migrations, name => name.EndsWith("_AddGutenbergRefreshProgress", StringComparison.Ordinal));
+        var index = Array.FindIndex(
+            migrations, name => name.EndsWith("_AddGutenbergRefreshProgress", StringComparison.Ordinal));
         Assert.IsTrue(index > 0, "The progress migration is part of the model.");
         await database.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
         await database.Database.ExecuteSqlRawAsync("""

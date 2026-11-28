@@ -523,12 +523,21 @@
         // The link itself is shown on screen regardless: clipboard access can be
         // denied by browser permission policy, and that must never hide the one
         // time this token is readable.
+        var copied = false;
         try
         {
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", url);
-            Snackbar.Add("Invitation link copied to clipboard.", Severity.Success);
+            copied = await JS.InvokeAsync<bool>("familyLibrarian.copyText", url);
         }
         catch (JSException)
+        {
+            // Treated like a refusal.
+        }
+
+        if (copied)
+        {
+            Snackbar.Add("Invitation link copied to clipboard.", Severity.Success);
+        }
+        else
         {
             Snackbar.Add("Copy the invitation link below manually; clipboard access was denied.", Severity.Info);
         }
