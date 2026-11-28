@@ -310,8 +310,12 @@ public sealed class ExternalProviderClient(IHttpClientFactory httpClientFactory)
         var candidatesNode = json?["candidates"]?.AsArray();
         if (candidatesNode is null)
         {
-            return [];
+            return new PartialSearchResults<ExternalProviderCandidate>([]);
         }
+
+        // More pages that are never requested, or the source saying it could not search everything.
+        var partial = json!["nextCursor"] is not null ||
+            json["incomplete"] is JsonValue flag && flag.TryGetValue<bool>(out var incomplete) && incomplete;
 
         var results = new List<ExternalProviderCandidate>();
         foreach (var node in candidatesNode)
@@ -334,7 +338,7 @@ public sealed class ExternalProviderClient(IHttpClientFactory httpClientFactory)
                 ParseSourceSummary(node["sourceSummary"]?.GetValue<string>())));
         }
 
-        return results;
+        return partial ? new PartialSearchResults<ExternalProviderCandidate>(results) : results;
     }
 
     private static JsonObject SerializeWork(ExternalProviderWorkEvidence work) => new()

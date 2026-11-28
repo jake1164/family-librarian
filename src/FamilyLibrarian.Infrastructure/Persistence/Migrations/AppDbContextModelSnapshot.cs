@@ -289,6 +289,128 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.ToTable("acquisition_candidates", "acquisition");
                 });
 
+            modelBuilder.Entity("FamilyLibrarian.Domain.Acquisition.AcquisitionCharge", b =>
+                {
+                    b.Property<Guid>("RequestFormatId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("request_format_id");
+
+                    b.Property<DateTimeOffset>("ChargedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("charged_at_utc");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("request_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("RequestFormatId");
+
+                    b.HasIndex("ChargedAtUtc");
+
+                    b.HasIndex("UserId", "ChargedAtUtc");
+
+                    b.ToTable("charges", "acquisition");
+                });
+
+            modelBuilder.Entity("FamilyLibrarian.Domain.Acquisition.AcquisitionControlSettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("AcceptNewRequests")
+                        .HasColumnType("boolean")
+                        .HasColumnName("accept_new_requests");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<int>("GlobalOutstandingLimit")
+                        .HasColumnType("integer")
+                        .HasColumnName("global_outstanding_limit");
+
+                    b.Property<bool>("GlobalOutstandingUnlimited")
+                        .HasColumnType("boolean")
+                        .HasColumnName("global_outstanding_unlimited");
+
+                    b.Property<int>("GlobalQuotaLimit")
+                        .HasColumnType("integer")
+                        .HasColumnName("global_quota_limit");
+
+                    b.Property<string>("GlobalQuotaPeriod")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("global_quota_period");
+
+                    b.Property<bool>("GlobalQuotaUnlimited")
+                        .HasColumnType("boolean")
+                        .HasColumnName("global_quota_unlimited");
+
+                    b.Property<bool>("LimitsCustomized")
+                        .HasColumnType("boolean")
+                        .HasColumnName("limits_customized");
+
+                    b.Property<int>("MaxConcurrentWorkflows")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_concurrent_workflows");
+
+                    b.Property<bool>("ProcessQueue")
+                        .HasColumnType("boolean")
+                        .HasColumnName("process_queue");
+
+                    b.Property<string>("TimeZoneId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("time_zone_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by_user_id");
+
+                    b.Property<int>("UserOutstandingLimit")
+                        .HasColumnType("integer")
+                        .HasColumnName("user_outstanding_limit");
+
+                    b.Property<bool>("UserOutstandingUnlimited")
+                        .HasColumnType("boolean")
+                        .HasColumnName("user_outstanding_unlimited");
+
+                    b.Property<int>("UserQuotaLimit")
+                        .HasColumnType("integer")
+                        .HasColumnName("user_quota_limit");
+
+                    b.Property<string>("UserQuotaPeriod")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("user_quota_period");
+
+                    b.Property<bool>("UserQuotaUnlimited")
+                        .HasColumnType("boolean")
+                        .HasColumnName("user_quota_unlimited");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("control_settings", "acquisition");
+                });
+
             modelBuilder.Entity("FamilyLibrarian.Domain.Acquisition.AcquisitionJob", b =>
                 {
                     b.Property<Guid>("Id")
@@ -408,6 +530,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("RequestId")
                         .HasColumnType("uuid")
                         .HasColumnName("request_id");
+
+                    b.Property<DateTimeOffset?>("StartDeferredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("start_deferred_at_utc");
 
                     b.Property<string>("State")
                         .IsRequired()
@@ -1072,6 +1198,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("attempted_at_utc");
 
+                    b.Property<bool>("FoundNoEligibleSource")
+                        .HasColumnType("boolean")
+                        .HasColumnName("found_no_eligible_source");
+
                     b.Property<DateTimeOffset?>("NextEligibleCheckAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("next_eligible_check_at_utc");
@@ -1371,6 +1501,51 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("search_variant_attempts", "acquisition");
+                });
+
+            modelBuilder.Entity("FamilyLibrarian.Domain.Acquisition.UserAcquisitionAllowance", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<int>("OutstandingLimit")
+                        .HasColumnType("integer")
+                        .HasColumnName("outstanding_limit");
+
+                    b.Property<string>("OutstandingMode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("outstanding_mode");
+
+                    b.Property<int>("QuotaLimit")
+                        .HasColumnType("integer")
+                        .HasColumnName("quota_limit");
+
+                    b.Property<string>("QuotaMode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("quota_mode");
+
+                    b.Property<string>("QuotaPeriod")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("quota_period");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by_user_id");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("user_allowances", "acquisition");
                 });
 
             modelBuilder.Entity("FamilyLibrarian.Domain.Audit.AuditEvent", b =>
@@ -4642,6 +4817,14 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("accepted_variant_kind");
 
+                    b.Property<DateTimeOffset?>("AcquisitionFailedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("acquisition_failed_at_utc");
+
+                    b.Property<DateTimeOffset?>("AwaitingSourceSinceUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("awaiting_source_since_utc");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
@@ -5845,6 +6028,15 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.HasOne("FamilyLibrarian.Domain.Requests.RequestFormat", null)
                         .WithMany()
                         .HasForeignKey("RequestFormatId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FamilyLibrarian.Domain.Acquisition.UserAcquisitionAllowance", b =>
+                {
+                    b.HasOne("FamilyLibrarian.Infrastructure.Identity.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

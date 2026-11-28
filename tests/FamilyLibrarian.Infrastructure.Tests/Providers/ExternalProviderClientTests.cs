@@ -595,6 +595,24 @@ public sealed class ExternalProviderClientTests
     }
 
     [TestMethod]
+    [DataRow("""{"candidates":[]}""", false)]
+    [DataRow("""{"candidates":[],"nextCursor":null,"incomplete":false}""", false)]
+    [DataRow("""{"candidates":[],"nextCursor":"more"}""", true)]
+    [DataRow("""{"candidates":[],"incomplete":true}""", true)]
+    [DataRow("""{}""", true)]
+    [DataRow("""{"candidates":[{"providerReference":"a"}],"incomplete":true}""", true)]
+    public async Task OnlyAWholeAnswerCanProveThatASourceHasNothing(string body, bool partial)
+    {
+        var client = new ExternalProviderClient(new RecordingHttpClientFactory(new StaticSearchHandler(body)));
+
+        var results = await client.SearchAsync("http://provider.test", null,
+            new ExternalProviderSearchRequest(Guid.NewGuid(), RequestMediaType.Ebook, ExternalProviderWorkEvidence.Empty),
+            CancellationToken.None);
+
+        Assert.AreEqual(partial, results is PartialSearchResults<ExternalProviderCandidate>);
+    }
+
+    [TestMethod]
     public async Task ASubmissionPollAfterHintIsClamped()
     {
         var client = new ExternalProviderClient(new RecordingHttpClientFactory(new StaticSearchHandler(

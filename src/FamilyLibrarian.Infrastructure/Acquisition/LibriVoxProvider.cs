@@ -36,6 +36,9 @@ public sealed class LibriVoxProvider(
     public Task<bool> IsReadyAsync(CancellationToken cancellationToken) =>
         ProviderState.IsUsableAsync(registry, settingsStore, Id, cancellationToken);
 
+    public async Task<bool> IsSearchSourceAsync(RequestMediaType mediaType, CancellationToken cancellationToken) =>
+        mediaType == RequestMediaType.Audiobook && await IsReadyAsync(cancellationToken);
+
     public async Task<IReadOnlyList<FulfillmentOption>> FindDirectAcquisitionsAsync(
         Guid workId, RequestMediaType mediaType, CancellationToken cancellationToken)
     {

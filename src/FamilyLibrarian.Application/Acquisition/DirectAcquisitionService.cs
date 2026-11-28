@@ -1,4 +1,5 @@
 using FamilyLibrarian.Application.Abstractions;
+using FamilyLibrarian.Application.Admission;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Concurrency;
 using FamilyLibrarian.Application.Integrations;
@@ -39,8 +40,13 @@ public sealed class DirectAcquisitionService(
     IWorkLookup workLookup,
     AcquisitionStagingService staging,
     IClock clock,
-    ActiveAcquisitionTracker activityTracker) : IAudiobookPartSetMemberAcquirer
+    ActiveAcquisitionTracker activityTracker,
+    AcquisitionWorkflowGate workflows,
+    AcquisitionAdmissionService admission) : IAudiobookPartSetMemberAcquirer
 {
+    private const string NoCapacityMessage =
+        "There is no outstanding capacity for this request right now. It stays open; try again when other requests finish.";
+
     private static readonly KeyedAsyncLock<Guid> ExternalSubmissionLock = new();
 
     public Task<ManualImportResult> AcquireMemberAsync(
@@ -101,6 +107,14 @@ public sealed class DirectAcquisitionService(
             return ManualImportResult.Invalid("That format is not part of this request.");
         }
 
+        // Every download starts here, so this is where the queue pause and the workflow limit apply. A caller already
+        // inside this format's workflow (the background pass, an audiobook set, an upgrade) shares its slot.
+        using var slot = await workflows.TryStartAsync(format.Id, cancellationToken);
+        if (!slot.Granted)
+        {
+            return ManualImportResult.Deferred(slot.Message);
+        }
+
         var provider = providers.FirstOrDefault(
             provider => string.Equals(provider.Id, providerId, StringComparison.OrdinalIgnoreCase));
 
@@ -116,6 +130,11 @@ public sealed class DirectAcquisitionService(
             if (option is null)
             {
                 return ManualImportResult.Invalid("That option is no longer available.");
+            }
+
+            if (!await admission.TryResumeAsync(format, cancellationToken))
+            {
+                return ManualImportResult.Deferred(NoCapacityMessage);
             }
 
             IReadOnlyList<DirectAcquisitionFile> files;
@@ -411,6 +430,11 @@ public sealed class DirectAcquisitionService(
                 (partSet is null || active.PartSetId != partSet.SetId ||
                  active.ExternalProviderId != externalProvider.Id || active.PartNumber == partSet.Number)))
             return ManualImportResult.Invalid("An acquisition is already in progress for that format. Wait for it to finish or cancel it before choosing another copy.");
+
+        if (!await admission.TryResumeAsync(format, cancellationToken))
+        {
+            return ManualImportResult.Deferred(NoCapacityMessage);
+        }
 
         var idempotencyKey = Guid.NewGuid().ToString("N");
         var acquireRequestId = Guid.NewGuid();

@@ -145,6 +145,10 @@ public sealed class LiveUpdatesBrowserTests
         {
             await page.GetByRole(AriaRole.Button, new() { Name = $"Jump to {label}", Exact = true }).ClickAsync();
             await Assertions.Expect(page.Locator($"#{target}")).ToBeInViewportAsync();
+            // The jump scrolls smoothly, so the target shows before the scroll ends. The next click has to scroll back up,
+            // and a smooth scroll started while another is still running can be dropped by the browser.
+            await WaitForScrollToSettleAsync(page);
+            await Assertions.Expect(page.Locator($"#{target}")).ToBeInViewportAsync();
         }
         await summary.ClickAsync();
         await Assertions.Expect(panel).ToBeInViewportAsync();
@@ -184,6 +188,19 @@ public sealed class LiveUpdatesBrowserTests
         await Assertions.Expect(row.GetByText("Searches since app start: 2", new() { Exact = true })).ToBeVisibleAsync();
         await Assertions.Expect(summary).ToContainTextAsync("0 active");
     }
+
+    /// <summary>Waits until the page has not scrolled for several animation frames.</summary>
+    private static async Task WaitForScrollToSettleAsync(IPage page) => await page.EvaluateAsync("""
+        () => new Promise(resolve => {
+            let last = window.scrollY, still = 0;
+            const check = () => {
+                still = window.scrollY === last ? still + 1 : 0;
+                last = window.scrollY;
+                if (still >= 10) resolve(); else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+        })
+        """);
 
     private static async Task AssertCompactSummaryAsync(IPage page, int columns, int maximumHeight)
     {

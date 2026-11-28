@@ -1,4 +1,5 @@
 using FamilyLibrarian.Application.Accounts;
+using FamilyLibrarian.Application.Admission;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.DecisionCapture;
 using FamilyLibrarian.Domain.DecisionCapture;
@@ -41,7 +42,10 @@ public enum PreferenceAmbiguityResolutionOutcome
     Conflict,
     NotAsked,
     InvalidPreference,
-    LibrarianReviewRequired
+    LibrarianReviewRequired,
+
+    /// <summary>The queue is paused or every workflow slot is busy. Nothing changed and the question is still open.</summary>
+    Deferred
 }
 
 /// <summary>What happened to the retry budget when an automatic provider job failed.</summary>
@@ -56,6 +60,9 @@ public sealed class AutomaticRequestFulfillmentService(
     NotificationService notifications,
     ICurrentUser currentUser,
     IUserAccountStore accounts,
+    AcquisitionWorkflowGate workflows,
+    AcquisitionAdmissionService admission,
+    SourceAvailabilityService availability,
     AcquisitionQuestionService? questions = null,
     AcquisitionPreferenceService? preferences = null,
     IDecisionOutcomeRecorder? outcomes = null) : IPartSetReviewRouter
@@ -99,6 +106,7 @@ public sealed class AutomaticRequestFulfillmentService(
         if (request is null)
             return new ExternalFailureOutcome(false, 0, automaticAttemptLimit);
 
+        request.Formats.FirstOrDefault(format => format.Id == requestFormatId)?.MarkAcquisitionFailed(clock.UtcNow);
         var failures = 0;
         if (!string.IsNullOrWhiteSpace(providerId) && !string.IsNullOrWhiteSpace(candidateReference))
         {
@@ -156,8 +164,16 @@ public sealed class AutomaticRequestFulfillmentService(
             return 0;
         }
 
+        // Paused, or every slot busy: queued requests simply wait. Nothing is searched, so nothing is recorded or retried.
+        if (!await workflows.CanStartAnyAsync(cancellationToken))
+        {
+            return 0;
+        }
+
+        // Least recently looked at first, so requests that are waiting cannot keep newer ones out of the batch for good.
         var pending = await requests.ListPendingForAutomaticFulfillmentAsync(
-            BatchSize, cancellationToken, includeNeedsReview: true);
+            BatchSize, cancellationToken, includeNeedsReview: true, orderByLeastRecentlyAttempted: true,
+            excludedFormatIds: await admission.ListCapacityDeferredFormatIdsAsync(cancellationToken));
         var processed = 0;
 
         foreach (var request in pending)
@@ -175,7 +191,21 @@ public sealed class AutomaticRequestFulfillmentService(
                     continue;
                 }
 
+                // A format waiting for a source is not even searched while it could not take a place back.
+                if (!await admission.HasRoomToResumeAsync(format, cancellationToken))
+                {
+                    continue;
+                }
+
+                using var slot = await workflows.TryStartAsync(format.Id, cancellationToken);
+                if (!slot.Granted)
+                {
+                    continue;
+                }
+
                 var options = new List<FulfillmentOption>();
+                // Written once the pass knows whether it can act on them: a find that has to be deferred records nothing.
+                var lookups = new List<(ProviderAttempt Attempt, IReadOnlyList<FulfillmentOption> Found)>();
                 foreach (var provider in automaticProviders)
                 {
                     var latestAttempt = await attempts.FindLatestForFormatAsync(
@@ -207,7 +237,7 @@ public sealed class AutomaticRequestFulfillmentService(
                                                            providerOptions.Count > 0 &&
                                                            providerOptions.All(option =>
                                                                !AudiobookFormatPolicy.IsUsableForAutomaticAcquisition(option.Format));
-                        attempts.Add(new ProviderAttempt(
+                        lookups.Add((new ProviderAttempt(
                             request.Id, format.Id, provider.Id,
                             providerOptions.Count == 0 || onlyExcludedAudiobookFormats
                                 ? ProviderAttemptOutcome.NoMatch
@@ -218,15 +248,18 @@ public sealed class AutomaticRequestFulfillmentService(
                                     ? "The provider reported only audiobook formats excluded from automatic acquisition."
                                 : DescribeProviderCandidates(providerOptions),
                             clock.UtcNow,
-                            nextEligibleCheckAtUtc: null));
+                            nextEligibleCheckAtUtc: null), providerOptions));
                     }
-                    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+                    // Unreadable data counts too: left uncaught it ends the pass with nothing recorded, and a request never
+                    // looked at sorts first, so the same one would end every later pass.
+                    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or
+                        InvalidDataException or System.Text.Json.JsonException)
                     {
-                        attempts.Add(new ProviderAttempt(
+                        lookups.Add((new ProviderAttempt(
                             request.Id, format.Id, provider.Id, ProviderAttemptOutcome.Failed,
                             DescribeProviderFailure(exception),
                             clock.UtcNow,
-                            nextEligibleCheckAtUtc: null));
+                            nextEligibleCheckAtUtc: null), []));
                     }
                 }
 
@@ -253,6 +286,22 @@ public sealed class AutomaticRequestFulfillmentService(
                 var automaticFormatOptions = format.MediaType == RequestMediaType.Audiobook
                     ? distinctOptions.Where(option => AudiobookFormatPolicy.IsUsableForAutomaticAcquisition(option.Format)).ToArray()
                     : distinctOptions;
+                // A source turned up for a format that was waiting for one: it takes its place back before anything is
+                // fetched or asked. With no room, nothing is recorded and it is looked at again once there is.
+                if (automaticFormatOptions.Length > 0 && !await admission.TryResumeAsync(format, cancellationToken))
+                {
+                    continue;
+                }
+
+                foreach (var (attempt, found) in lookups)
+                {
+                    var nothingEligible = attempt.Outcome != ProviderAttemptOutcome.Failed && !found.Any(option =>
+                        !declined.Contains((option.ProviderId, option.ProviderResultId)) &&
+                        (format.MediaType != RequestMediaType.Audiobook ||
+                            AudiobookFormatPolicy.IsUsableForAutomaticAcquisition(option.Format)));
+                    attempts.Add(nothingEligible ? attempt.AsConclusivelyEmpty() : attempt);
+                }
+
                 var autoEligible = automaticFormatOptions.Where(option => !option.RequiresLanguageConfirmation).ToArray();
                 var languageExcluded = automaticFormatOptions.Where(option => option.RequiresLanguageConfirmation).ToArray();
 
@@ -351,6 +400,7 @@ public sealed class AutomaticRequestFulfillmentService(
                     // automatic queue. The cooldown above means this format is tried
                     // again once it elapses, with no librarian action needed.
                     await attempts.SaveChangesAsync(cancellationToken);
+                    await availability.ReconcileAsync(request, format, cancellationToken);
                     continue;
                 }
 
@@ -417,13 +467,21 @@ public sealed class AutomaticRequestFulfillmentService(
                 $"The file could not be processed: {exception.Message}");
         }
 
+        if (result.Outcome == ManualImportOutcome.Deferred)
+        {
+            // Nothing was started, so nothing failed: no ledger row and no review.
+            return false;
+        }
+
         if (result.Outcome == ManualImportOutcome.TransferInterrupted)
         {
+            format.MarkAcquisitionFailed(clock.UtcNow);
             var retryAt = clock.UtcNow.AddMinutes(2);
             attempts.Add(new ProviderAttempt(
                 request.Id, format.Id, option.ProviderId, ProviderAttemptOutcome.Failed,
                 result.Error!, clock.UtcNow, nextEligibleCheckAtUtc: retryAt));
             await attempts.SaveChangesAsync(cancellationToken);
+            await requests.SaveChangesAsync(cancellationToken);
             return false;
         }
 
@@ -445,6 +503,7 @@ public sealed class AutomaticRequestFulfillmentService(
 
         if (result.Outcome != ManualImportOutcome.Success)
         {
+            format.MarkAcquisitionFailed(clock.UtcNow);
             attempts.Add(new ProviderAttempt(
                 request.Id, format.Id, option.ProviderId, ProviderAttemptOutcome.Failed,
                 result.Error ?? "The automatic copy could not be acquired.", clock.UtcNow,
@@ -628,6 +687,16 @@ public sealed class AutomaticRequestFulfillmentService(
                 (reserved = await questions.ReservedAssetsAsync(assetId, offered.RequestFormatId, cancellationToken)) is null)
                 return PreferenceAmbiguityResolutionOutcome.NotFound;
         }
+        // Accepting spends the question, so the workflow slot is taken first: while the queue is paused or full the
+        // question stays open instead of losing the copy that was chosen. A reserved copy is already downloaded.
+        using var slot = reserved is null && offeredPreference is not null
+            ? await workflows.TryStartAsync(offeredPreference.RequestFormatId, cancellationToken)
+            : null;
+        if (slot is { Granted: false })
+        {
+            return PreferenceAmbiguityResolutionOutcome.Deferred;
+        }
+
         try
         {
             candidate = request.AcceptReviewCandidate(candidateId, actorUserId, clock.UtcNow, acceptanceReason);

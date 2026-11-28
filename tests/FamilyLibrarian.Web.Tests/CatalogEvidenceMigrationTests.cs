@@ -53,7 +53,10 @@ public sealed class CatalogEvidenceMigrationTests
     /// on one side of the reversal only and are outside what this test compares.
     /// </summary>
     private static readonly string[] TablesChangedByLaterMigrations =
-        ["providers.provider_catalogs", "conversation.settings", "communications.setup_guidance_settings"];
+    [
+        "providers.provider_catalogs", "conversation.settings", "communications.setup_guidance_settings",
+        "acquisition.charges", "acquisition.control_settings", "acquisition.user_allowances"
+    ];
 
     /// <summary>
     /// Columns that a migration newer than this one adds. Reversing this migration removes them too; reapplying restores
@@ -64,7 +67,10 @@ public sealed class CatalogEvidenceMigrationTests
         ["identity.users"] =
         [
             "default_request_format", "setup_wizard_seen_at_utc", "setup_completed_steps", "setup_skipped_steps"
-        ]
+        ],
+        ["requests.request_formats"] = ["acquisition_failed_at_utc", "awaiting_source_since_utc"],
+        ["acquisition.provider_attempts"] = ["found_no_eligible_source"],
+        ["acquisition.library_upgrades"] = ["start_deferred_at_utc"]
     };
 
     [TestMethod]

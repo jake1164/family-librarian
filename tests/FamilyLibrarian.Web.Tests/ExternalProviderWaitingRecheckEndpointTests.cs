@@ -64,6 +64,13 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     /// <summary>The next search's answer. Set by the test between passes.</summary>
     public Func<ExternalProviderSearchRequest, IReadOnlyList<ExternalProviderCandidate>> Script { get; set; } = _ => [];
 
+    /// <summary>What the source says about itself right now.</summary>
+    public Func<ExternalProviderHealth> Health { get; set; } = () => new ExternalProviderHealth(
+        ProviderHealthStatus.Healthy, ProviderOperationalStatus.Available, ProviderOperationalStatus.Available);
+
+    /// <summary>While true, submitted jobs report that they are still running.</summary>
+    public bool KeepJobsRunning { get; set; }
+
     /// <summary>Candidate references whose job reports Failed instead of Completed.</summary>
     public HashSet<string> FailingReferences { get; } = [];
 
@@ -95,8 +102,7 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
             new ProviderCapabilities(["ebook"], ["search", "acquire"], []), null, null, null));
 
     public Task<ExternalProviderHealth> GetHealthAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
-        Task.FromResult(new ExternalProviderHealth(
-            ProviderHealthStatus.Healthy, ProviderOperationalStatus.Available, ProviderOperationalStatus.Available));
+        Task.FromResult(Health());
 
     public Task<IReadOnlyList<ExternalProviderCandidate>> SearchAsync(
         string baseUrl, string? apiKey, ExternalProviderSearchRequest request, CancellationToken cancellationToken)
@@ -134,6 +140,12 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     public Task<ExternalProviderJobStatus> GetAcquireStatusAsync(
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
     {
+        if (KeepJobsRunning)
+        {
+            return Task.FromResult(new ExternalProviderJobStatus(
+                jobId, ProviderAcquisitionJobLifecycleState.Running, null, null, null, null, 0));
+        }
+
         var failing = FailingReferences.Contains(_jobs[jobId]);
         return Task.FromResult(failing
             ? new ExternalProviderJobStatus(

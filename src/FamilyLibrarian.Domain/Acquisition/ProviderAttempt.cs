@@ -71,6 +71,19 @@ public sealed class ProviderAttempt
     public Guid? ProviderAcquisitionJobId { get; private set; }
 
     /// <summary>
+    /// True only when this lookup searched the source completely and successfully and found nothing eligible. A failed,
+    /// blocked, rate-limited, partial or deferred lookup is false, even when its outcome reads "nothing found".
+    /// </summary>
+    public bool FoundNoEligibleSource { get; private set; }
+
+    /// <summary>Set once, before the row is first saved.</summary>
+    public ProviderAttempt AsConclusivelyEmpty()
+    {
+        FoundNoEligibleSource = true;
+        return this;
+    }
+
+    /// <summary>
     /// Categorizes an administrator-visible problem without changing the
     /// append-only attempt ledger's persisted shape. A blocked lookup is a
     /// local policy/configuration decision; a failed lookup is an operational

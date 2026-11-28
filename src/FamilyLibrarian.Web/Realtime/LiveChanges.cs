@@ -145,6 +145,15 @@ internal sealed class LiveChanges
                     changes.AdminTopics |= LiveUpdateTopics.Sources | LiveUpdateTopics.Requests;
                     changes.SharedTopics |= LiveUpdateTopics.System;
                     break;
+                case AcquisitionControlSettings:
+                    // Everyone's allowance and the administrator's capacity view are read from this.
+                    changes.AdminTopics |= LiveUpdateTopics.Requests;
+                    changes.SharedTopics |= LiveUpdateTopics.Requests;
+                    break;
+                case UserAcquisitionAllowance allowance:
+                    changes.AdminTopics |= LiveUpdateTopics.Requests;
+                    changes.ForUser(allowance.UserId, LiveUpdateTopics.Requests);
+                    break;
                 case SetupGuidanceSettings:
                     // Setup pages show these values to every signed-in member.
                     changes.SharedTopics |= LiveUpdateTopics.System;

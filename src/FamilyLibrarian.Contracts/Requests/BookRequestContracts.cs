@@ -303,10 +303,11 @@ public sealed record BookRequestOwnedResponse(
 
 /// <summary>
 /// Unified 409 envelope for request creation: exactly one of
-/// <see cref="Duplicate"/> or <see cref="Owned"/> is populated, selected by
-/// <see cref="Kind"/> ("Duplicate" or "Owned").
+/// <see cref="Duplicate"/>, <see cref="Owned"/> or <see cref="Restriction"/> is
+/// populated, selected by <see cref="Kind"/> ("Duplicate", "Owned" or "Restricted").
 /// </summary>
 public sealed record CreateBookRequestConflictResponse(
     string Kind,
     BookRequestDuplicateResponse? Duplicate,
-    BookRequestOwnedResponse? Owned);
+    BookRequestOwnedResponse? Owned,
+    Acquisition.AcquisitionRestrictionDto? Restriction = null);

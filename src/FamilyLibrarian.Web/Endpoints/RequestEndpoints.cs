@@ -87,6 +87,10 @@ internal static class RequestEndpoints
                             format.MediaType.ToString(),
                             format.ProviderId,
                             format.ExternalActionUri?.ToString())).ToArray()))),
+            // 409 with the limit or pause that refused it, so the page can say why and when it lifts. Nothing was saved.
+            CreateBookRequestOutcome.Restricted => Results.Conflict(
+                new CreateBookRequestConflictResponse(
+                    "Restricted", null, null, AcquisitionLimitEndpoints.ToDto(result.Restriction))),
             CreateBookRequestOutcome.WorkNotFound => Results.NotFound(),
             CreateBookRequestOutcome.Unauthenticated => Results.Unauthorized(),
             _ => Results.ValidationProblem(new Dictionary<string, string[]>
@@ -122,7 +126,8 @@ internal static class RequestEndpoints
             BookRequestCommandOutcome.Success => Results.Ok(ToRequestResponse(result.Request!)),
             BookRequestCommandOutcome.NotFound => Results.NotFound(),
             BookRequestCommandOutcome.Unauthenticated => Results.Unauthorized(),
-            BookRequestCommandOutcome.Conflict => Results.Conflict(new { message = result.Error }),
+            BookRequestCommandOutcome.Conflict or BookRequestCommandOutcome.Restricted =>
+                Results.Conflict(new { message = result.Error }),
             _ => Results.ValidationProblem(new Dictionary<string, string[]>
             {
                 ["status"] = [result.Error ?? "That status change is not allowed."]
@@ -160,6 +165,8 @@ internal static class RequestEndpoints
             return Results.NotFound();
         }
 
+        if (outcome == PreferenceAmbiguityResolutionOutcome.Deferred)
+            return Results.Conflict(new { message = "Acquisitions are paused or at capacity right now. Your choice is still open; try again later." });
         if (outcome == PreferenceAmbiguityResolutionOutcome.NotAsked)
             return Results.Conflict(new { message = "Your saved preference already accepts this choice. Another requester is being asked." });
         if (outcome == PreferenceAmbiguityResolutionOutcome.LibrarianReviewRequired)

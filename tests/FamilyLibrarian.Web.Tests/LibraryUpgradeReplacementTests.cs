@@ -796,6 +796,31 @@ public sealed class LibraryUpgradeReplacementTests
             Assert.AreEqual(LibraryUpgradeState.Acquiring, (await on.WithDb(db => db.LibraryUpgrades.AsNoTracking().SingleAsync(u => u.RequestFormatId == on.FormatId))).State);
     }
 
+    [TestMethod]
+    [DataRow("process-queue")]
+    [DataRow("accept-new-requests")]
+    public async Task AnAutomaticUpgradeWaitsThroughAPauseWithoutFailingAndStartsOnItsOwnAfterwards(string control)
+    {
+        await using var a = await ArrangeAsync(RequestMediaType.Ebook, acquiring: false);
+        await AcquisitionLimitTestSupport.SetControlAsync(a.Admin, control, false);
+
+        var deferred = await StartAsync(a, approved: false);
+        await FinalizeAsync(a);
+
+        Assert.IsFalse(deferred.Started);
+        var waiting = await a.UpgradeAsync();
+        Assert.AreEqual(LibraryUpgradeState.Proposed, waiting.State, "A pause is never a failed upgrade.");
+        Assert.IsNotNull(waiting.StartDeferredAtUtc);
+        Assert.AreEqual(0, await a.WithDb(db => db.ProviderAcquisitionJobs.CountAsync()));
+
+        await AcquisitionLimitTestSupport.SetControlAsync(a.Admin, control, true);
+        await FinalizeAsync(a);
+
+        var started = await a.UpgradeAsync();
+        Assert.AreEqual(LibraryUpgradeState.Acquiring, started.State);
+        Assert.IsNull(started.StartDeferredAtUtc);
+    }
+
     private static async Task<LibraryUpgradeStartResult> StartAsync(Arranged a, bool approved)
     {
         await using var scope = a.Factory.Services.CreateAsyncScope();

@@ -54,9 +54,18 @@ public sealed class AcquisitionJobPollingService(
     public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
     {
         var due = await jobs.ListDueForPollAsync(clock.UtcNow, BatchSize, cancellationToken);
+        var finished = false;
         foreach (var job in due)
         {
             await ProcessOneAsync(job, cancellationToken);
+            finished |= job.LifecycleState is ProviderAcquisitionJobLifecycleState.Completed or
+                ProviderAcquisitionJobLifecycleState.Failed or ProviderAcquisitionJobLifecycleState.Cancelled;
+        }
+
+        // A finished download frees a workflow slot: queued work starts now rather than at the next sweep.
+        if (finished)
+        {
+            fulfillmentSignal?.Request();
         }
 
         return due.Count;
@@ -830,6 +839,9 @@ public sealed class AcquisitionJobPollingService(
                 string.Equals(attempt.ProviderId, job.ProviderId, StringComparison.OrdinalIgnoreCase) &&
                 attempt.Summary.StartsWith("CANDIDATE_CHANGED:", StringComparison.Ordinal));
         job.RecordFailure(errorCode, errorMessage, retryable, retryAfterSeconds, detailsJson, now);
+        // Whatever happens next, this format has an unresolved failure and keeps its outstanding place. Saved with the job.
+        (await requests.FindRequestForAdminAsync(job.RequestId, cancellationToken))?.Formats
+            .FirstOrDefault(format => format.Id == job.RequestFormatId)?.MarkAcquisitionFailed(now);
         await ReleaseAtProviderAsync(job, cancellationToken);
 
         // One part of an automatic set failing fails the whole set: the other

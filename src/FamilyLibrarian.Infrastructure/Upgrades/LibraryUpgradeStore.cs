@@ -77,6 +77,13 @@ public sealed class LibraryUpgradeStore(AppDbContext database) : ILibraryUpgrade
     public Task<LibraryUpgrade?> FindOpenForFormatAsync(Guid requestFormatId, CancellationToken cancellationToken) =>
         database.LibraryUpgrades.FirstOrDefaultAsync(upgrade => upgrade.RequestFormatId == requestFormatId && OpenStates.Contains(upgrade.State), cancellationToken);
 
+    public async Task<IReadOnlyList<LibraryUpgrade>> ListDeferredStartsAsync(int maximumCount, CancellationToken cancellationToken) =>
+        await database.LibraryUpgrades
+            .Where(upgrade => upgrade.State == LibraryUpgradeState.Proposed && upgrade.StartDeferredAtUtc != null)
+            .OrderBy(upgrade => upgrade.StartDeferredAtUtc)
+            .Take(maximumCount)
+            .ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyList<LibraryUpgrade>> ListByStateAsync(LibraryUpgradeState state, int maximumCount, CancellationToken cancellationToken) =>
         await database.LibraryUpgrades.Where(upgrade => upgrade.State == state).OrderBy(upgrade => upgrade.UpdatedAtUtc).Take(maximumCount).ToListAsync(cancellationToken);
 

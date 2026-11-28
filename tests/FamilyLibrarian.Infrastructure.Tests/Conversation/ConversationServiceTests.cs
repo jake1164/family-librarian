@@ -115,6 +115,21 @@ public sealed class ConversationServiceTests
     }
 
     [TestMethod]
+    public async Task AnAcquisitionLimitRefusalReachesChatAndMatrixWithItsExplanation()
+    {
+        var harness = new ConversationHarness().WithResults(Query);
+        harness.Tools.NextCreateResult = CreateBookRequestResult.Restricted(
+            FamilyLibrarian.Application.Admission.AcquisitionRestriction.Paused());
+        await harness.SayAsync(Query);
+
+        var result = await harness.SayAsync("request 1 ebook");
+
+        Assert.AreEqual(ConversationReplyKind.Unavailable, result.Reply.Kind);
+        StringAssert.Contains(result.Reply.Text, "New requests are paused by your librarian");
+        Assert.HasCount(1, harness.Tools.Created, "Chat asks once and never forces the request through.");
+    }
+
+    [TestMethod]
     public async Task AWorkThatCannotBeResolvedCreatesNoRequest()
     {
         var harness = new ConversationHarness().WithResults(Query);

@@ -1,0 +1,67 @@
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Acquisition
+@inherits LiveComponentBase
+@inject AcquisitionLimitsApiClient Api
+
+@* A member's own allowance. With no limit and nothing restricting them it stays out of the way. *@
+@if (allowance is { } mine && (mine.Restriction is not null || !mine.Quota.Unlimited || !mine.Outstanding.Unlimited || mine.AwaitingSource > 0))
+{
+    <div data-testid="my-acquisition-allowance">
+        @if (mine.Restriction is { } restriction)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-1" role="status">@restriction.Message</MudAlert>
+        }
+        <MudText Typo="Typo.caption" Class="d-block">
+            @if (!mine.Quota.Unlimited)
+            {
+                <text>New requests: @mine.QuotaUsed of @mine.Quota.Limit used @AcquisitionLimitText.Per(mine.Quota.Period), @mine.QuotaRemaining left; resets @AcquisitionLimitText.When(mine.QuotaResetsAtUtc). </text>
+            }
+            @if (!mine.Outstanding.Unlimited)
+            {
+                <text>In progress: @mine.OutstandingUsed of @mine.Outstanding.Limit. </text>
+            }
+            @if (mine.AwaitingSource > 0)
+            {
+                <text>Waiting for a source (not counted): @mine.AwaitingSource. </text>
+            }
+            An ebook and an audiobook count separately.
+        </MudText>
+    </div>
+}
+
+@code {
+    /// <summary>Change this to reload after the page submits or cancels a request.</summary>
+    [Parameter] public int Revision { get; set; }
+
+    private MyAcquisitionAllowanceResponse? allowance;
+    private int loadedRevision;
+
+    protected override async Task OnInitializedAsync()
+    {
+        loadedRevision = Revision;
+        Observe(LiveUpdateTopics.Requests, LoadAsync);
+        await LoadAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Revision != loadedRevision)
+        {
+            loadedRevision = Revision;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            allowance = await Api.GetMyAllowanceAsync();
+        }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            // Only information: the host enforces the limits and explains a refusal when a request is made.
+            allowance = null;
+        }
+    }
+}

@@ -340,6 +340,7 @@ app.MapSecurityQueueEndpoints();
 app.MapLiveUpdatesEndpoints();
 app.MapInvitationEndpoints();
 app.MapAccountEndpoints();
+app.MapAcquisitionLimitEndpoints();
 app.MapAcquisitionPreferenceEndpoints();
 app.MapMetadataIntegrationEndpoints();
 app.MapCwaSettingsEndpoints();

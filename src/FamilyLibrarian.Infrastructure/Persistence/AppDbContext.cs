@@ -135,6 +135,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<MaintenanceSettings> MaintenanceSettings => Set<MaintenanceSettings>();
 
+    public DbSet<AcquisitionControlSettings> AcquisitionControlSettings => Set<AcquisitionControlSettings>();
+
+    public DbSet<UserAcquisitionAllowance> UserAcquisitionAllowances => Set<UserAcquisitionAllowance>();
+
+    public DbSet<AcquisitionCharge> AcquisitionCharges => Set<AcquisitionCharge>();
+
     public DbSet<ProviderInteractionAlertRecipient> ProviderInteractionAlertRecipients => Set<ProviderInteractionAlertRecipient>();
 
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
@@ -958,6 +964,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(format => format.UpgradeScannedAtUtc).HasColumnName("upgrade_scanned_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(format => format.AcceptedVariantKind).HasColumnName("accepted_variant_kind").HasConversion<string>().HasMaxLength(32);
             entity.Property(format => format.AcceptedVariantDetail).HasColumnName("accepted_variant_detail").HasMaxLength(256);
+            entity.Property(format => format.AwaitingSourceSinceUtc).HasColumnName("awaiting_source_since_utc").HasColumnType("timestamp with time zone");
+            entity.Property(format => format.AcquisitionFailedAtUtc).HasColumnName("acquisition_failed_at_utc").HasColumnType("timestamp with time zone");
             ConfigureTimestamps(entity);
 
             // One row per media type per request: the database, not the command
@@ -1345,6 +1353,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(attempt => attempt.AttemptedAtUtc).HasColumnName("attempted_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(attempt => attempt.NextEligibleCheckAtUtc).HasColumnName("next_eligible_check_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(attempt => attempt.ProviderAcquisitionJobId).HasColumnName("provider_acquisition_job_id");
+            entity.Property(attempt => attempt.FoundNoEligibleSource).HasColumnName("found_no_eligible_source");
             entity.HasIndex(attempt => attempt.ProviderAcquisitionJobId);
 
             entity.HasIndex(attempt => new { attempt.RequestId, attempt.AttemptedAtUtc });
@@ -1464,6 +1473,65 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        builder.Entity<AcquisitionControlSettings>(entity =>
+        {
+            entity.ToTable("control_settings", "acquisition");
+            entity.HasKey(settings => settings.Id);
+            entity.Property(settings => settings.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(settings => settings.AcceptNewRequests).HasColumnName("accept_new_requests");
+            entity.Property(settings => settings.ProcessQueue).HasColumnName("process_queue");
+            entity.Property(settings => settings.LimitsCustomized).HasColumnName("limits_customized");
+            entity.Property(settings => settings.GlobalQuotaUnlimited).HasColumnName("global_quota_unlimited");
+            entity.Property(settings => settings.GlobalQuotaLimit).HasColumnName("global_quota_limit");
+            entity.Property(settings => settings.GlobalQuotaPeriod).HasColumnName("global_quota_period").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.GlobalOutstandingUnlimited).HasColumnName("global_outstanding_unlimited");
+            entity.Property(settings => settings.GlobalOutstandingLimit).HasColumnName("global_outstanding_limit");
+            entity.Property(settings => settings.MaxConcurrentWorkflows).HasColumnName("max_concurrent_workflows");
+            entity.Property(settings => settings.UserQuotaUnlimited).HasColumnName("user_quota_unlimited");
+            entity.Property(settings => settings.UserQuotaLimit).HasColumnName("user_quota_limit");
+            entity.Property(settings => settings.UserQuotaPeriod).HasColumnName("user_quota_period").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.UserOutstandingUnlimited).HasColumnName("user_outstanding_unlimited");
+            entity.Property(settings => settings.UserOutstandingLimit).HasColumnName("user_outstanding_limit");
+            entity.Property(settings => settings.TimeZoneId).HasColumnName("time_zone_id").HasMaxLength(Domain.Acquisition.AcquisitionControlSettings.MaxTimeZoneIdLength);
+            entity.Property(settings => settings.UpdatedByUserId).HasColumnName("updated_by_user_id");
+            entity.Property(settings => settings.CreatedAtUtc).HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(settings => settings.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(settings => settings.Version).HasColumnName("xmin").IsRowVersion();
+            entity.Ignore(settings => settings.Limits);
+        });
+
+        builder.Entity<UserAcquisitionAllowance>(entity =>
+        {
+            entity.ToTable("user_allowances", "acquisition");
+            entity.HasKey(allowance => allowance.UserId);
+            entity.Property(allowance => allowance.UserId).HasColumnName("user_id").ValueGeneratedNever();
+            entity.Property(allowance => allowance.QuotaMode).HasColumnName("quota_mode").HasConversion<string>().HasMaxLength(16);
+            entity.Property(allowance => allowance.QuotaLimit).HasColumnName("quota_limit");
+            entity.Property(allowance => allowance.QuotaPeriod).HasColumnName("quota_period").HasConversion<string>().HasMaxLength(16);
+            entity.Property(allowance => allowance.OutstandingMode).HasColumnName("outstanding_mode").HasConversion<string>().HasMaxLength(16);
+            entity.Property(allowance => allowance.OutstandingLimit).HasColumnName("outstanding_limit");
+            entity.Property(allowance => allowance.UpdatedByUserId).HasColumnName("updated_by_user_id");
+            entity.Property(allowance => allowance.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
+            entity.Ignore(allowance => allowance.Quota);
+            entity.Ignore(allowance => allowance.Outstanding);
+            entity.Ignore(allowance => allowance.InheritsEverything);
+            entity.HasOne<AppUser>().WithMany().HasForeignKey(allowance => allowance.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // The quota ledger. No foreign keys: consumed quota stays consumed whatever later happens to the request. The key
+        // on the format is what makes it impossible to charge one acquisition twice.
+        builder.Entity<AcquisitionCharge>(entity =>
+        {
+            entity.ToTable("charges", "acquisition");
+            entity.HasKey(charge => charge.RequestFormatId);
+            entity.Property(charge => charge.RequestFormatId).HasColumnName("request_format_id").ValueGeneratedNever();
+            entity.Property(charge => charge.RequestId).HasColumnName("request_id");
+            entity.Property(charge => charge.UserId).HasColumnName("user_id");
+            entity.Property(charge => charge.ChargedAtUtc).HasColumnName("charged_at_utc").HasColumnType("timestamp with time zone");
+            entity.HasIndex(charge => charge.ChargedAtUtc);
+            entity.HasIndex(charge => new { charge.UserId, charge.ChargedAtUtc });
+        });
+
         builder.Entity<MaintenanceSettings>(entity =>
         {
             entity.ToTable("maintenance_settings", "acquisition");
@@ -1532,6 +1600,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(upgrade => upgrade.CreatedAtUtc).HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(upgrade => upgrade.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(upgrade => upgrade.CompletedAtUtc).HasColumnName("completed_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(upgrade => upgrade.StartDeferredAtUtc).HasColumnName("start_deferred_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(upgrade => upgrade.Version).HasColumnName("xmin").IsRowVersion();
             entity.Ignore(upgrade => upgrade.IsOpen);
 

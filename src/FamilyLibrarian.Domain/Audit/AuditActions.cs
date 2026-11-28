@@ -126,6 +126,10 @@ public static class AuditActions
     public const string ProviderInteractionClaimed = "provider_interaction.claimed";
     public const string ProviderInteractionTakenOver = "provider_interaction.taken_over";
 
+    public const string AcquisitionLimitsChanged = "acquisition_limits.changed";
+    public const string AcquisitionControlsChanged = "acquisition_controls.changed";
+    public const string AccountAcquisitionAllowanceChanged = "account.acquisition_allowance_changed";
+
     public const string SettingsBackupImported = "settings_backup.imported";
     public const string SetupGuidanceChanged = "setup_guidance.changed";
 
@@ -153,6 +157,7 @@ public static class AuditSubjectTypes
     public const string CommunicationProvider = "communication_provider";
     public const string MatrixIdentityLink = "matrix_identity_link";
     public const string AcquisitionPolicy = "acquisition_policy";
+    public const string AcquisitionControls = "acquisition_controls";
     public const string Oidc = "oidc";
     public const string ExternalProvider = "external_provider";
     public const string SettingsBackup = "settings_backup";

@@ -1,7 +1,10 @@
 @page "/admin/accounts"
 @attribute [Authorize(Roles = "Admin")]
 @using FamilyLibrarian.Contracts.Delivery
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Acquisition
 @inject AccountsApiClient AccountsApi
+@inject AcquisitionLimitsApiClient AcquisitionLimitsApi
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
@@ -113,6 +116,13 @@
                                 <MudChip T="string" Size="Size.Small" Color="Color.Default">Not set up</MudChip>
                             }
                         </MudStack>
+
+                        @if (allowances.TryGetValue(account.Id, out var allowance))
+                        {
+                            <MudDivider Class="my-1" />
+                            <AccountAllowancePanel Allowance="allowance" AccountName="@account.Email"
+                                                   Saved="saved => allowances[saved.UserId] = saved" />
+                        }
 
                         @if (kindleEditingAccountId == account.Id)
                         {
@@ -257,6 +267,7 @@
 
     private IReadOnlyList<FamilyAccountResponse> accounts = [];
     private IReadOnlyList<InvitationResponse> invitations = [];
+    private Dictionary<Guid, AccountAllowanceResponse> allowances = [];
     private CreatedInvitationResponse? newInvitation;
     private string inviteEmail = string.Empty;
     private bool inviteAsAdmin;
@@ -325,6 +336,7 @@
         try
         {
             accounts = await AccountsApi.GetAccountsAsync();
+            allowances = (await AcquisitionLimitsApi.ListAllowancesAsync()).ToDictionary(allowance => allowance.UserId);
             invitations = await AccountsApi.GetInvitationsAsync();
         }
         catch (HttpRequestException)

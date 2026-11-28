@@ -1,0 +1,123 @@
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Acquisition
+@inject AcquisitionLimitsApiClient Api
+@inject ISnackbar Snackbar
+
+@* One account's acquisition allowance on the Accounts page: what is configured, what applies, and an editor. *@
+<SettingsDraftGuard IsDirty="@(draft is not null && draft != Draft.From(Allowance.Configured))" />
+
+<MudStack Spacing="1" data-testid="account-allowance">
+    <MudText Typo="Typo.body2">
+        Acquisitions: @AcquisitionLimitText.Quota(Allowance.EffectiveQuota) (@(Allowance.QuotaInherited ? "default" : "own setting"));
+        outstanding: @AcquisitionLimitText.Capacity(Allowance.EffectiveOutstanding) (@(Allowance.OutstandingInherited ? "default" : "own setting")).
+        The household limits still apply.
+    </MudText>
+
+    @if (draft is null)
+    {
+        <div>
+            <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="busy" OnClick="@(() => draft = Draft.From(Allowance.Configured))">
+                Change allowance
+            </MudButton>
+        </div>
+    }
+    else
+    {
+        @if (problems.Count > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" role="alert">Nothing was saved. @string.Join(" ", problems)</MudAlert>
+        }
+        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+            <MudSelect T="string" Value="draft.QuotaMode" ValueChanged="value => draft = draft with { QuotaMode = value! }"
+                       Label="Request quota" Variant="Variant.Outlined" Disabled="busy" Style="max-width: 14rem;">
+                <MudSelectItem T="string" Value="@("Inherit")">Use the default</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Custom")">Own limit</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Unlimited")">No limit</MudSelectItem>
+            </MudSelect>
+            @if (draft.QuotaMode == "Custom")
+            {
+                <MudNumericField T="int" Value="draft.QuotaLimit" ValueChanged="value => draft = draft with { QuotaLimit = value }"
+                                 Label="New requests" Immediate="true" Variant="Variant.Outlined" Disabled="busy" Style="max-width: 10rem;" />
+                <MudSelect T="string" Value="draft.QuotaPeriod" ValueChanged="value => draft = draft with { QuotaPeriod = value! }"
+                           Label="Period" Variant="Variant.Outlined" Disabled="busy" Style="max-width: 10rem;">
+                    <MudSelectItem T="string" Value="@("Daily")">Per day</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("Weekly")">Per week</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("Monthly")">Per month</MudSelectItem>
+                </MudSelect>
+            }
+        </MudStack>
+        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+            <MudSelect T="string" Value="draft.OutstandingMode" ValueChanged="value => draft = draft with { OutstandingMode = value! }"
+                       Label="Outstanding requests" Variant="Variant.Outlined" Disabled="busy" Style="max-width: 14rem;">
+                <MudSelectItem T="string" Value="@("Inherit")">Use the default</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Custom")">Own limit</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Unlimited")">No limit</MudSelectItem>
+            </MudSelect>
+            @if (draft.OutstandingMode == "Custom")
+            {
+                <MudNumericField T="int" Value="draft.OutstandingLimit" ValueChanged="value => draft = draft with { OutstandingLimit = value }"
+                                 Label="At once" Immediate="true" Variant="Variant.Outlined" Disabled="busy" Style="max-width: 10rem;" />
+            }
+        </MudStack>
+        <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Disabled="busy" OnClick="SaveAsync">Save allowance</MudButton>
+            <MudButton Variant="Variant.Text" Disabled="busy"
+                       OnClick="@(() => draft = draft with { QuotaMode = "Inherit", OutstandingMode = "Inherit" })">
+                Reset to defaults
+            </MudButton>
+            <MudButton Variant="Variant.Text" Disabled="busy" OnClick="Cancel">Cancel</MudButton>
+        </MudStack>
+    }
+</MudStack>
+
+@code {
+    private sealed record Draft(string QuotaMode, int QuotaLimit, string QuotaPeriod, string OutstandingMode, int OutstandingLimit)
+    {
+        public static Draft From(AccountAllowanceDto value) =>
+            new(value.QuotaMode, value.QuotaLimit, value.QuotaPeriod, value.OutstandingMode, value.OutstandingLimit);
+
+        public AccountAllowanceDto ToDto() => new(QuotaMode, QuotaLimit, QuotaPeriod, OutstandingMode, OutstandingLimit);
+    }
+
+    [Parameter, EditorRequired] public AccountAllowanceResponse Allowance { get; set; } = null!;
+    [Parameter] public string AccountName { get; set; } = string.Empty;
+    [Parameter] public EventCallback<AccountAllowanceResponse> Saved { get; set; }
+
+    private Draft? draft;
+    private IReadOnlyList<string> problems = [];
+    private bool busy;
+
+    private void Cancel()
+    {
+        draft = null;
+        problems = [];
+    }
+
+    private async Task SaveAsync()
+    {
+        busy = true;
+        try
+        {
+            var result = await Api.SetAllowanceAsync(Allowance.UserId, draft!.ToDto());
+            problems = result.Problems;
+            if (result.Succeeded)
+            {
+                draft = null;
+                Snackbar.Saved($"Allowance saved for {AccountName}.");
+                await Saved.InvokeAsync(result.Response!);
+            }
+            else if (result.Problems.Count == 0)
+            {
+                Snackbar.Failed(result.Error);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            Snackbar.Failed("We couldn't reach Family Librarian, so nothing changed.");
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

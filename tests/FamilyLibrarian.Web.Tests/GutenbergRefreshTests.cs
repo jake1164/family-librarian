@@ -257,7 +257,7 @@ public sealed class GutenbergRefreshTests
         var migrations = database.Database.GetMigrations().ToArray();
         var index = Array.FindIndex(
             migrations, name => name.EndsWith("_AddGutenbergRefreshProgress", StringComparison.Ordinal));
-        Assert.IsTrue(index > 0);
+        Assert.IsTrue(index > 0, "The progress migration is part of the model.");
         await database.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
         await database.Database.ExecuteSqlRawAsync("""
             INSERT INTO gutenberg.catalog_sync_states (id,active_generation_id,book_count,format_count,parse_error_count,in_progress_book_count,in_progress_format_count,status)

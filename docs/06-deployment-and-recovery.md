@@ -61,6 +61,44 @@ fulfillment schedules a retry while the request remains pending. A completed
 ZIP is re-used after restart and is fully read during extraction before it is
 accepted.
 
+## Acquisition limits and pausing
+
+**Settings → Acquisition limits** (`/settings/acquisition-limits`) holds the household limits, the default allowance
+for each account, the quota time zone and two pause switches; **Accounts** holds per-person allowances. Changes apply
+immediately, need no restart and are kept across upgrades. There are no environment variables for them. The rules are in
+[the workflow specification](02-domain-workflows.md#acquisition-limits-capacity-and-pauses).
+
+| Setting | Factory default |
+| --- | --- |
+| Global request quota | 200 per day |
+| Global outstanding requests | 100 |
+| Concurrent acquisition workflows | 5 |
+| Default user request quota | 50 per day |
+| Default outstanding requests per user | 50 |
+| Quota time zone | UTC |
+
+These are starting points, not measured capacity figures. **Reset all limits to defaults** fills in the five limits;
+nothing changes until you save. It leaves the pause switches, the time zone, account allowances and requests alone.
+
+The capacity panel (also on **Tasks**) counts requested formats and separates *actionable* work, which uses capacity,
+from work *awaiting source availability*, which does not, and shows unresolved failures.
+
+A book is only classed as awaiting a source when every automatic source has answered completely. These keep it counted:
+an enabled source that is failing, degraded or not ready (including a catalogue that has not finished importing), a
+search with more result pages than were read, or having no automatic source for that format. If capacity does not free
+up for books nobody has, check **Sources** and disable sources you do not intend to use. External sources on a Manual
+schedule are not part of this decision.
+
+### Upgrading to acquisition limits
+
+The migration only adds tables and columns. The factory defaults apply at once, including the limit of five concurrent
+workflows. Existing open requests count against the outstanding limits until a complete search classifies them, which
+can take one recheck cycle of your slowest source. If an installation already has more open requests than a limit,
+nothing is cancelled; new requests wait for room. The quota ledger starts empty. The settings-only archive does not
+include acquisition limits or allowances; a PostgreSQL backup does.
+
+Reversing this migration discards the saved limits, allowances, pause switches and quota ledger.
+
 ## Disk space and automatic clean-up
 
 Family Librarian cleans up after itself so an installation that runs unattended does not fill its disk. Administrators can

@@ -1,5 +1,6 @@
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Acquisition;
+using FamilyLibrarian.Application.Admission;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Communications;
 using FamilyLibrarian.Application.Delivery;
@@ -29,6 +30,7 @@ public sealed class BookRequestService(
     IFormatReadinessService readiness,
     IWorkFulfillmentOptionsService fulfillmentOptions,
     IDeliveryTargetRepository deliveryTargets,
+    AcquisitionAdmissionService admission,
     IAutomaticFulfillmentSignal? fulfillmentSignal = null)
 {
     /// <summary>
@@ -156,9 +158,22 @@ public sealed class BookRequestService(
                     if (owned.Count > 0) return CreateBookRequestResult.AlreadyOwned(owned);
                 }
 
+                // Only formats nobody has asked for yet are new acquisition work: joining what is already requested uses
+                // neither quota nor capacity. All of them are admitted or none, and nothing is written when they are not.
+                var accepted = requestedFormats
+                    .Where(format => shared is null || !shared.RequestsFormat(format))
+                    .ToArray();
+                var restriction = await admission.CheckAsync(
+                    AdmissionDemand.New(userId, accepted.Length), userId, token);
+                if (restriction is not null)
+                {
+                    return CreateBookRequestResult.Restricted(restriction);
+                }
+
                 if (shared is not null)
                 {
                     shared.Join(userId, requestedFormats, note, clock.UtcNow, deliveryTargetId);
+                    ChargeNewFormats(userId, shared, accepted);
                     await repository.SaveChangesAsync(token);
                     var joined = await repository.FindViewAsync(shared.Id, userId, token);
                     return CreateBookRequestResult.Created(joined!);
@@ -168,6 +183,7 @@ public sealed class BookRequestService(
                 if (isVersionRequest)
                     request.RequireVersionReview(versionKind!, versionDetails!, userId, clock.UtcNow);
                 repository.AddRequest(request);
+                ChargeNewFormats(userId, request, accepted);
                 await repository.SaveChangesAsync(token);
 
                 var created = await repository.FindViewAsync(request.Id, userId, token);
@@ -239,12 +255,25 @@ public sealed class BookRequestService(
                     if (options.Any(option => option.OptionKind == OptionKind.Owned))
                         return BookRequestCommandResult.Invalid("This format is already in the library. Use the book page if a different version is needed.");
                 }
+                // Asking again is a retry: reopening needs outstanding capacity but no new quota. A format that has to be
+                // added to another open request is new work and is charged like any other.
+                RequestMediaType[] added = shared is null
+                    ? []
+                    : formats.Where(format => !shared.RequestsFormat(format)).ToArray();
+                IReadOnlyList<Guid> reopened = shared is null
+                    ? await admission.OwnersAfterReopenAsync(request, userId, token)
+                    : [];
+                var restriction = await admission.CheckAsync(
+                    new AdmissionDemand(userId, added.Length, reopened), userId, token);
+                if (restriction is not null)
+                    return BookRequestCommandResult.Restricted(restriction);
                 if (shared is null)
                 {
                     request.TransitionTo(RequestStatus.PendingAcquisition, userId, reason, clock.UtcNow);
                     shared = request;
                 }
                 shared.Join(userId, formats, participant.Note, clock.UtcNow, participant.DeliveryTargetId);
+                ChargeNewFormats(userId, shared, added);
                 requestId = shared.Id;
             }
             await repository.SaveChangesAsync(token);
@@ -322,6 +351,17 @@ public sealed class BookRequestService(
                 var active = await repository.GetActiveRequestsForWorkAsync(userId, request.WorkId, token);
                 if (active.Any(other => other.Id != requestId && !other.RequiresManualFulfillment))
                     return BookRequestCommandResult.Invalid("An active shared request already exists. Join it from the book page instead.");
+            }
+
+            // Reopening a closed request brings back outstanding work, so the same limits and pause apply to an
+            // administrator: they raise a limit deliberately rather than passing it silently.
+            if (!request.IsActive && RequestStatusTransitions.IsActive(to))
+            {
+                var restriction = await admission.CheckAsync(
+                    new AdmissionDemand(request.UserId, 0, await admission.OwnersAfterReopenAsync(request, null, token)),
+                    userId, token);
+                if (restriction is not null)
+                    return BookRequestCommandResult.Restricted(restriction);
             }
 
             request.TransitionTo(to, userId, reason, clock.UtcNow);
@@ -472,6 +512,11 @@ public sealed class BookRequestService(
         return BookRequestCommandResult.Success(view!.Request);
     }
 
+    private void ChargeNewFormats(Guid userId, BookRequest request, IReadOnlyCollection<RequestMediaType> newFormats) =>
+        admission.Charge(userId, request.Id, request.Formats
+            .Where(format => newFormats.Contains(format.MediaType))
+            .Select(format => format.Id));
+
     /// <summary>The transitions the current user may make from a given status.</summary>
     public static IReadOnlyList<RequestStatus> RequesterTransitionsFrom(RequestStatus status) =>
         RequestStatusTransitions.AllowedFrom(status)
@@ -511,6 +556,12 @@ public sealed record CreateBookRequestResult(
     public static CreateBookRequestResult Created(BookRequestView request) =>
         new(CreateBookRequestOutcome.Created, request, [], null, []);
 
+    /// <summary>The limit or pause that refused this work, set for <see cref="CreateBookRequestOutcome.Restricted"/>.</summary>
+    public AcquisitionRestriction? Restriction { get; init; }
+
+    public static CreateBookRequestResult Restricted(AcquisitionRestriction restriction) =>
+        new(CreateBookRequestOutcome.Restricted, null, [], restriction.Message, []) { Restriction = restriction };
+
     public static CreateBookRequestResult Duplicate(
         BookRequestView? existing,
         IReadOnlyList<RequestMediaType> overlappingFormats) =>
@@ -539,7 +590,8 @@ public enum CreateBookRequestOutcome
     OwnedWarning,
     WorkNotFound,
     Invalid,
-    Unauthenticated
+    Unauthenticated,
+    Restricted
 }
 
 public sealed record BookRequestCommandResult(
@@ -559,6 +611,9 @@ public sealed record BookRequestCommandResult(
     public static BookRequestCommandResult Unauthenticated() =>
         new(BookRequestCommandOutcome.Unauthenticated, null, null);
 
+    public static BookRequestCommandResult Restricted(AcquisitionRestriction restriction) =>
+        new(BookRequestCommandOutcome.Restricted, null, restriction.Message);
+
     public static BookRequestCommandResult Conflict() =>
         new(BookRequestCommandOutcome.Conflict, null,
             "Someone else updated this request. Reload it before making another change.");
@@ -570,7 +625,8 @@ public enum BookRequestCommandOutcome
     NotFound,
     Invalid,
     Unauthenticated,
-    Conflict
+    Conflict,
+    Restricted
 }
 
 public sealed record BulkRecheckResult(BulkRecheckOutcome Outcome, int RequeuedCount)

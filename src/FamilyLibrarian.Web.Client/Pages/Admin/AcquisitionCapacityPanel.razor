@@ -1,0 +1,107 @@
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Acquisition
+@inherits LiveComponentBase
+@inject AcquisitionLimitsApiClient Api
+
+@* The household capacity view, shown on the Tasks dashboard and beside the limits it describes. *@
+<MudPaper Outlined="true" Class="pa-4" id="acquisition-capacity">
+    <MudStack Spacing="2">
+        <div>
+            <MudText Typo="Typo.h5">Acquisition capacity</MudText>
+            <MudText Typo="Typo.body2">
+                Counts are acquisitions: an ebook and an audiobook of one book are two.
+                @if (ShowSettingsLink)
+                {
+                    <MudLink Href="settings/acquisition-limits" Underline="Underline.Always">Change limits or pause</MudLink>
+                }
+            </MudText>
+        </div>
+
+        @if (failed)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" role="alert">Capacity could not be loaded. Refresh to try again.</MudAlert>
+        }
+        else if (capacity is null)
+        {
+            <MudProgressCircular Indeterminate="true" Color="Color.Primary" aria-label="Loading acquisition capacity" />
+        }
+        else
+        {
+            @foreach (var restriction in capacity.RequestRestrictions.Concat(capacity.WorkflowRestrictions))
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">@restriction</MudAlert>
+            }
+            <dl class="d-flex flex-wrap ma-0" style="gap: 1rem 2rem;">
+                @Fact("capacity-quota", "New requests this period",
+                    AcquisitionLimitText.Used(capacity.GlobalQuotaUsed, capacity.GlobalQuota.Unlimited, capacity.GlobalQuota.Limit),
+                    capacity.GlobalQuotaRemaining is { } left
+                        ? $"{left} left; resets {AcquisitionLimitText.When(capacity.GlobalQuotaResetsAtUtc)}"
+                        : $"{AcquisitionLimitText.Per(capacity.GlobalQuota.Period)}; resets {AcquisitionLimitText.When(capacity.GlobalQuotaResetsAtUtc)}")
+                @Fact("capacity-outstanding", "Outstanding, actionable",
+                    AcquisitionLimitText.Used(capacity.GlobalOutstandingUsed, capacity.GlobalOutstanding.Unlimited, capacity.GlobalOutstanding.Limit),
+                    "Counts against the outstanding limit")
+                @Fact("capacity-awaiting", "Awaiting source availability", $"{capacity.AwaitingSource}", "Still rechecked; not counted")
+                @Fact("capacity-workflows", "Active workflows", $"{capacity.ActiveWorkflows} of {capacity.MaxConcurrentWorkflows}",
+                    "Searching or downloading")
+                @Fact("capacity-queued", "Queued", $"{capacity.Queued}", "Accepted, with nothing running")
+                @Fact("capacity-review", "Waiting on a review or answer", $"{capacity.NeedsReview}", "Included in actionable")
+                @Fact("capacity-failures", "Unresolved failures", $"{capacity.UnresolvedFailures}", "Included in actionable")
+            </dl>
+            <MudText Typo="Typo.caption">
+                Quota time zone: @capacity.TimeZoneId. New requests are @(capacity.AcceptNewRequests ? "accepted" : "paused");
+                the queue is @(capacity.ProcessQueue ? "processing" : "paused").
+                @if (capacity.UnresolvedFailures + capacity.NeedsReview > 0)
+                {
+                    <MudLink Href="admin/requests" Underline="Underline.Always">Open the request queue</MudLink>
+                }
+            </MudText>
+        }
+    </MudStack>
+</MudPaper>
+
+@code {
+    [Parameter] public bool ShowSettingsLink { get; set; }
+
+    /// <summary>Change this to reload at once after saving a setting on the same page.</summary>
+    [Parameter] public int Revision { get; set; }
+
+    private AcquisitionCapacityResponse? capacity;
+    private bool failed;
+    private int loadedRevision;
+
+    protected override async Task OnInitializedAsync()
+    {
+        loadedRevision = Revision;
+        Observe(LiveUpdateTopics.Requests | LiveUpdateTopics.Sources, LoadAsync);
+        await LoadAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Revision != loadedRevision)
+        {
+            loadedRevision = Revision;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            capacity = await Api.GetCapacityAsync();
+            failed = false;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            failed = true;
+        }
+    }
+
+    private RenderFragment Fact(string id, string label, string value, string note) =>
+        @<div id="@id" style="min-width: 11rem;">
+            <dt class="mud-typography mud-typography-caption">@label</dt>
+            <dd class="ma-0 mud-typography mud-typography-h6">@value</dd>
+            <dd class="ma-0 mud-typography mud-typography-caption">@note</dd>
+        </div>;
+}

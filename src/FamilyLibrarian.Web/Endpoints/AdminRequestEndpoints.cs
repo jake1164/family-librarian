@@ -297,6 +297,11 @@ internal static class AdminRequestEndpoints
             return Results.NotFound();
         }
 
+        if (outcome == PreferenceAmbiguityResolutionOutcome.Deferred)
+        {
+            return Results.Conflict(new { message = "The acquisition queue is paused or every workflow slot is busy. The review is still open." });
+        }
+
         if (outcome == PreferenceAmbiguityResolutionOutcome.Conflict)
         {
             return Results.Conflict(new { message = "Someone else updated this request. Reload it before making another change." });
@@ -719,6 +724,12 @@ internal static class AdminRequestEndpoints
         var result = await acquisitions.AcquireAndEvaluateAsync(
             requestId, formatId, providerId, providerResultId, cancellationToken, confirmLowConfidenceMatch);
 
+        if (result.Outcome == ManualImportOutcome.Deferred)
+        {
+            // Nothing was started, so there is no source activity to record.
+            return ToManualImportResult(result);
+        }
+
         // A librarian's manual "get free copy" click is still a provider
         // lookup; record it in the same ledger the automatic poller uses so
         // "Provider activity" and the Tasks dashboard's "Source and download
@@ -758,7 +769,8 @@ internal static class AdminRequestEndpoints
             new ManualImportResultResponse(result.AcquisitionJobId!.Value, result.MediaAssetId!.Value)),
         ManualImportOutcome.AcquisitionInProgress => Results.Accepted(
             value: new ManualAcquisitionInProgressResponse(result.ProviderAcquisitionJobId!.Value)),
-        ManualImportOutcome.DuplicateDetected => Results.Conflict(new { message = result.Error }),
+        ManualImportOutcome.DuplicateDetected or ManualImportOutcome.Deferred =>
+            Results.Conflict(new { message = result.Error }),
         ManualImportOutcome.LowConfidenceMatchConfirmationRequired => Results.Conflict(
             new { message = result.Error, requiresConfirmation = true }),
         ManualImportOutcome.ReleaseConfirmationRequired => Results.Conflict(
@@ -793,7 +805,8 @@ internal static class AdminRequestEndpoints
         {
             BookRequestCommandOutcome.NotFound => Results.NotFound(),
             BookRequestCommandOutcome.Unauthenticated => Results.Unauthorized(),
-            BookRequestCommandOutcome.Conflict => Results.Conflict(new { message = result.Error }),
+            BookRequestCommandOutcome.Conflict or BookRequestCommandOutcome.Restricted =>
+                Results.Conflict(new { message = result.Error }),
             _ => Results.ValidationProblem(new Dictionary<string, string[]>
             {
                 ["request"] = [result.Error ?? "That request could not be updated."]

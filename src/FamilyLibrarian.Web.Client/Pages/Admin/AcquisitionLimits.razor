@@ -1,0 +1,319 @@
+@page "/settings/acquisition-limits"
+@attribute [Authorize(Roles = "Admin")]
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Acquisition
+@inject AcquisitionLimitsApiClient Api
+@inject ISnackbar Snackbar
+@inject IJSRuntime JS
+
+<PageTitle>Acquisition limits · Family Librarian</PageTitle>
+<SettingsDraftGuard IsDirty="@HasUnsavedChanges" />
+
+<MudStack Spacing="4">
+    <div>
+        <MudText Typo="Typo.h3">Acquisition limits</MudText>
+        <MudText Typo="Typo.body1">
+            How much new acquisition work Family Librarian accepts and runs at once. Searching, reading and downloading
+            books already in the library are never limited. Per-person allowances are on
+            <MudLink Href="admin/accounts" Underline="Underline.Always">Accounts</MudLink>.
+        </MudText>
+    </div>
+
+    @if (failed)
+    {
+        <MudAlert Severity="Severity.Warning" role="alert">The acquisition limits could not be loaded. Refresh to try again.</MudAlert>
+    }
+    else if (settings is null || form is null)
+    {
+        <MudProgressCircular Indeterminate="true" Color="Color.Primary" aria-label="Loading acquisition limits" />
+    }
+    else
+    {
+        <MudPaper Outlined="true" Class="pa-4" id="acquisition-controls">
+            <MudStack Spacing="2">
+                <MudText Typo="Typo.h5">Pause</MudText>
+                <MudText Typo="Typo.body2">
+                    Each switch saves when you click it and stays set after a restart. Pausing never cancels, deletes or
+                    stops anything already running.
+                </MudText>
+                <SettingSwitch Value="settings.AcceptNewRequests" Changing="ChangeAcceptAsync"
+                               Label="@(settings.AcceptNewRequests ? "Accepting new requests is enabled" : "Accepting new requests is disabled")"
+                               data-testid="accept-new-requests" />
+                <MudText Typo="Typo.body2">
+                    Off: new requests and reopened ones are refused, and automatic better-copy downloads wait. Joining a request
+                    that already exists, and books already in the library, still work.
+                </MudText>
+                <SettingSwitch Value="settings.ProcessQueue" Changing="ChangeQueueAsync"
+                               Label="@(settings.ProcessQueue ? "Processing the acquisition queue is enabled" : "Processing the acquisition queue is disabled")"
+                               data-testid="process-queue" />
+                <MudText Typo="Typo.body2">
+                    Off: no new search or download starts, including retries and the next copy after a failed one. Downloads
+                    already running finish and are checked and published as usual. Download clients are not touched.
+                </MudText>
+                <MudAlert Severity="@(settings is { AcceptNewRequests: true, ProcessQueue: true } ? Severity.Success : Severity.Warning)"
+                          Dense="true" id="acquisition-state">
+                    @StateSummary(settings.AcceptNewRequests, settings.ProcessQueue)
+                </MudAlert>
+            </MudStack>
+        </MudPaper>
+
+        <AcquisitionCapacityPanel Revision="revision" />
+
+        <MudPaper Outlined="true" Class="pa-4" id="acquisition-limit-form">
+            <MudStack Spacing="3">
+                <div>
+                    <MudText Typo="Typo.h5">Limits</MudText>
+                    <MudText Typo="Typo.body2">
+                        Lowering a limit never cancels or deletes anything and never forgets quota already used: it only holds
+                        back new work until there is room. The system-wide limits apply to everyone, administrators included.
+                    </MudText>
+                    <MudText Typo="Typo.caption">@(settings.IsCustomized ? "These limits are customised." : "These are the factory defaults.")</MudText>
+                </div>
+
+                @if (problems.Count > 0)
+                {
+                    <MudAlert Severity="Severity.Warning" role="alert">
+                        <MudText Typo="Typo.body2">Nothing was saved. Fix these and try again:</MudText>
+                        <ul>
+                            @foreach (var problem in problems)
+                            {
+                                <li>@problem</li>
+                            }
+                        </ul>
+                    </MudAlert>
+                }
+
+                <MudText Typo="Typo.h6">Whole household</MudText>
+                <AcquisitionLimitField Id="limit-global-quota" Title="Global request quota"
+                    Help="New acquisitions accepted in one period, from everyone together. Cancelling does not give quota back; retries and rechecks use none."
+                    @bind-Limit="form.GlobalQuotaLimit" @bind-Unlimited="form.GlobalQuotaUnlimited" @bind-Period="form.GlobalQuotaPeriod"
+                    Saved="@AcquisitionLimitText.Quota(settings.Values.GlobalQuota)" FactoryDefault="@AcquisitionLimitText.Quota(Defaults.GlobalQuota)"
+                    Range="@($"0 to {settings.Bounds.MaxQuota}, or no limit")" Disabled="busy" OnReset="ResetGlobalQuota" />
+                <AcquisitionLimitField Id="limit-global-outstanding" Title="Global outstanding requests"
+                    Help="Acquisitions in progress at once: queued, downloading, being checked or published, in review, or failed and unresolved. A book no source has yet does not count until a source is found."
+                    @bind-Limit="form.GlobalOutstandingLimit" @bind-Unlimited="form.GlobalOutstandingUnlimited"
+                    Saved="@AcquisitionLimitText.Capacity(settings.Values.GlobalOutstanding)" FactoryDefault="@AcquisitionLimitText.Capacity(Defaults.GlobalOutstanding)"
+                    Range="@($"0 to {settings.Bounds.MaxOutstanding}, or no limit")" Disabled="busy" OnReset="ResetGlobalOutstanding" />
+                <AcquisitionLimitField Id="limit-concurrency" Title="Concurrent acquisition workflows"
+                    Help="How many requested formats Family Librarian searches or downloads at once. The rest wait in the queue. A job waiting for a person to verify something uses no slot. Always finite; use the queue switch to stop altogether."
+                    LimitLabel="Workflows" AllowUnlimited="false" @bind-Limit="form.MaxConcurrentWorkflows"
+                    Saved="@($"{settings.Values.MaxConcurrentWorkflows}")" FactoryDefault="@($"{Defaults.MaxConcurrentWorkflows}")"
+                    Range="@($"{settings.Bounds.MinConcurrency} to {settings.Bounds.MaxConcurrency}")" Disabled="busy" OnReset="ResetConcurrency" />
+
+                <MudDivider />
+                <MudText Typo="Typo.h6">Default for each account</MudText>
+                <AcquisitionLimitField Id="limit-user-quota" Title="Default user request quota"
+                    Help="New acquisitions one account may add in one period, unless the account has its own allowance."
+                    @bind-Limit="form.UserQuotaLimit" @bind-Unlimited="form.UserQuotaUnlimited" @bind-Period="form.UserQuotaPeriod"
+                    Saved="@AcquisitionLimitText.Quota(settings.Values.UserQuota)" FactoryDefault="@AcquisitionLimitText.Quota(Defaults.UserQuota)"
+                    Range="@($"0 to {settings.Bounds.MaxQuota}, or no limit")" Disabled="busy" OnReset="ResetUserQuota" />
+                <AcquisitionLimitField Id="limit-user-outstanding" Title="Default outstanding requests per user"
+                    Help="Acquisitions one account may have in progress at once. Someone joining a request another person made uses none of their own."
+                    @bind-Limit="form.UserOutstandingLimit" @bind-Unlimited="form.UserOutstandingUnlimited"
+                    Saved="@AcquisitionLimitText.Capacity(settings.Values.UserOutstanding)" FactoryDefault="@AcquisitionLimitText.Capacity(Defaults.UserOutstanding)"
+                    Range="@($"0 to {settings.Bounds.MaxOutstanding}, or no limit")" Disabled="busy" OnReset="ResetUserOutstanding" />
+
+                <MudDivider />
+                <fieldset class="pa-0" style="border: 0;" id="limit-time-zone">
+                    <legend class="mud-typography mud-typography-subtitle1">Quota time zone</legend>
+                    <MudText Typo="Typo.body2" Class="mb-2">
+                        Quota periods are calendar periods in this zone: a day starts at 00:00, a week on Monday and a month on
+                        the 1st. This is not part of "Reset all limits".
+                    </MudText>
+                    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                        <MudTextField @bind-Value="form.TimeZoneId" Label="Time zone" Immediate="true" Variant="Variant.Outlined"
+                                      MaxLength="64" Disabled="busy" Style="max-width: 20rem;"
+                                      HelperText="@($"For example UTC or America/New_York. Default {settings.DefaultTimeZoneId}.")" />
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="busy" OnClick="UseBrowserZoneAsync">Use this browser's zone</MudButton>
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="busy"
+                                   OnClick="@(() => form.TimeZoneId = settings.DefaultTimeZoneId)" aria-label="Reset the quota time zone to the default">
+                            Reset to default
+                        </MudButton>
+                    </MudStack>
+                </fieldset>
+
+                <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(busy || !HasUnsavedChanges)" OnClick="SaveAsync">
+                        Save limits
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined" Disabled="busy" OnClick="ResetAll">Reset all limits to defaults</MudButton>
+                    <MudButton Variant="Variant.Text" Disabled="@(busy || !HasUnsavedChanges)" OnClick="Discard">Discard changes</MudButton>
+                </MudStack>
+                <MudText Typo="Typo.caption">
+                    Resetting only fills in the form; press Save limits to apply it. It never changes either pause switch,
+                    any account's own allowance, or any request.
+                </MudText>
+            </MudStack>
+        </MudPaper>
+    }
+</MudStack>
+
+@code {
+    private sealed class Form
+    {
+        public int GlobalQuotaLimit { get; set; }
+        public bool GlobalQuotaUnlimited { get; set; }
+        public string GlobalQuotaPeriod { get; set; } = "Daily";
+        public int GlobalOutstandingLimit { get; set; }
+        public bool GlobalOutstandingUnlimited { get; set; }
+        public int MaxConcurrentWorkflows { get; set; }
+        public int UserQuotaLimit { get; set; }
+        public bool UserQuotaUnlimited { get; set; }
+        public string UserQuotaPeriod { get; set; } = "Daily";
+        public int UserOutstandingLimit { get; set; }
+        public bool UserOutstandingUnlimited { get; set; }
+        public string TimeZoneId { get; set; } = "UTC";
+
+        public static Form From(AcquisitionLimitValuesDto values, string timeZoneId) => new()
+        {
+            GlobalQuotaLimit = values.GlobalQuota.Limit,
+            GlobalQuotaUnlimited = values.GlobalQuota.Unlimited,
+            GlobalQuotaPeriod = values.GlobalQuota.Period,
+            GlobalOutstandingLimit = values.GlobalOutstanding.Limit,
+            GlobalOutstandingUnlimited = values.GlobalOutstanding.Unlimited,
+            MaxConcurrentWorkflows = values.MaxConcurrentWorkflows,
+            UserQuotaLimit = values.UserQuota.Limit,
+            UserQuotaUnlimited = values.UserQuota.Unlimited,
+            UserQuotaPeriod = values.UserQuota.Period,
+            UserOutstandingLimit = values.UserOutstanding.Limit,
+            UserOutstandingUnlimited = values.UserOutstanding.Unlimited,
+            TimeZoneId = timeZoneId
+        };
+
+        public AcquisitionLimitValuesDto Values => new(
+            new(GlobalQuotaUnlimited, GlobalQuotaLimit, GlobalQuotaPeriod),
+            new(GlobalOutstandingUnlimited, GlobalOutstandingLimit),
+            MaxConcurrentWorkflows,
+            new(UserQuotaUnlimited, UserQuotaLimit, UserQuotaPeriod),
+            new(UserOutstandingUnlimited, UserOutstandingLimit));
+    }
+
+    private AcquisitionLimitSettingsResponse? settings;
+    private Form? form;
+    private IReadOnlyList<string> problems = [];
+    private IJSObjectReference? timezoneInterop;
+    private bool failed;
+    private bool busy;
+    private int revision;
+
+    private AcquisitionLimitValuesDto Defaults => settings!.FactoryDefaults;
+
+    private bool HasUnsavedChanges => settings is not null && form is not null &&
+        (form.Values != settings.Values || form.TimeZoneId != settings.TimeZoneId);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            settings = await Api.GetSettingsAsync();
+            form = Form.From(settings.Values, settings.TimeZoneId);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            failed = true;
+        }
+    }
+
+    private static string StateSummary(bool accept, bool process) => (accept, process) switch
+    {
+        (true, true) => "Normal operation.",
+        (false, true) => "Draining: no new requests; work already accepted continues.",
+        (true, false) => "Holding: requests are accepted within the limits but nothing new starts.",
+        _ => "Paused: no new requests and nothing new starts."
+    };
+
+    private Task ChangeAcceptAsync(SettingSwitchChange change) => ChangeControlAsync(change, Api.SetAcceptNewRequestsAsync);
+
+    private Task ChangeQueueAsync(SettingSwitchChange change) => ChangeControlAsync(change, Api.SetProcessQueueAsync);
+
+    private async Task ChangeControlAsync(
+        SettingSwitchChange change,
+        Func<bool, CancellationToken, Task<AcquisitionSaveResult<AcquisitionLimitSettingsResponse>>> save)
+    {
+        var result = await save(change.Value, CancellationToken.None);
+        if (!result.Succeeded)
+        {
+            change.Refuse(result.Error ?? string.Join(" ", result.Problems));
+            return;
+        }
+
+        // Only the switches changed: a draft in the limits form is left as the administrator typed it.
+        settings = result.Response;
+        revision++;
+    }
+
+    private async Task SaveAsync()
+    {
+        busy = true;
+        try
+        {
+            var result = await Api.SaveLimitsAsync(new UpdateAcquisitionLimitsRequest(form!.Values, form.TimeZoneId.Trim()));
+            problems = result.Problems;
+            if (result.Succeeded)
+            {
+                settings = result.Response!;
+                form = Form.From(settings.Values, settings.TimeZoneId);
+                revision++;
+                Snackbar.Saved("Acquisition limits saved. They apply now.");
+            }
+            else if (result.Problems.Count == 0)
+            {
+                Snackbar.Failed(result.Error);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            Snackbar.Failed("We couldn't reach Family Librarian, so nothing changed.");
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void Discard()
+    {
+        problems = [];
+        form = Form.From(settings!.Values, settings.TimeZoneId);
+    }
+
+    private void ResetAll()
+    {
+        ResetGlobalQuota();
+        ResetGlobalOutstanding();
+        ResetConcurrency();
+        ResetUserQuota();
+        ResetUserOutstanding();
+    }
+
+    private void ResetGlobalQuota() =>
+        (form!.GlobalQuotaUnlimited, form.GlobalQuotaLimit, form.GlobalQuotaPeriod) =
+            (Defaults.GlobalQuota.Unlimited, Defaults.GlobalQuota.Limit, Defaults.GlobalQuota.Period);
+
+    private void ResetGlobalOutstanding() =>
+        (form!.GlobalOutstandingUnlimited, form.GlobalOutstandingLimit) =
+            (Defaults.GlobalOutstanding.Unlimited, Defaults.GlobalOutstanding.Limit);
+
+    private void ResetConcurrency() => form!.MaxConcurrentWorkflows = Defaults.MaxConcurrentWorkflows;
+
+    private void ResetUserQuota() =>
+        (form!.UserQuotaUnlimited, form.UserQuotaLimit, form.UserQuotaPeriod) =
+            (Defaults.UserQuota.Unlimited, Defaults.UserQuota.Limit, Defaults.UserQuota.Period);
+
+    private void ResetUserOutstanding() =>
+        (form!.UserOutstandingUnlimited, form.UserOutstandingLimit) =
+            (Defaults.UserOutstanding.Unlimited, Defaults.UserOutstanding.Limit);
+
+    private async Task UseBrowserZoneAsync()
+    {
+        try
+        {
+            timezoneInterop ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/timezone-interop.js");
+            form!.TimeZoneId = await timezoneInterop.InvokeAsync<string>("getBrowserTimeZone");
+        }
+        catch (JSException)
+        {
+            Snackbar.Failed("This browser did not report a time zone. Type it instead.");
+        }
+    }
+}

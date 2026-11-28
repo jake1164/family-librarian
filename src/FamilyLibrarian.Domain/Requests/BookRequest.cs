@@ -600,6 +600,17 @@ public sealed class BookRequest
             }
 
             format.SetStatus(formatStatus, atUtc);
+
+            if (actorUserId is not null && to == RequestStatus.PendingAcquisition)
+            {
+                // A person sent it back to the queue: that resolves an earlier failure.
+                format.ClearAcquisitionFailure();
+            }
+            else if (actorUserId is not null && to == RequestStatus.NeedsReview)
+            {
+                // A person flagged it for intervention, so it is outstanding work again.
+                format.ResumeAcquisition(atUtc);
+            }
         }
 
         _statusHistory.Add(new RequestStatusHistory(

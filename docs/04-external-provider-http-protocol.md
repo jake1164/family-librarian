@@ -343,6 +343,13 @@ Response:
 | `candidates` | yes (array, possibly empty) | **No matches:** return `{ "candidates": [] }` with `200 OK` — still exactly correct and expected, no distinct "not found" status. **Ambiguity:** if you can't tell which of several results is right, return all of them rather than guessing one; Family Librarian's re-verification only ever trusts a single, corroborated candidate. |
 | `nextCursor` | no | Present when more results exist beyond `limit`; pass it back as the next request's `pagination.cursor`. Omit or `null` when there are no more results. |
 | `totalEstimate` | no | May be omitted entirely if you don't know or don't want to compute it. |
+| `incomplete` | no | `true` when you could not search everything you normally would (an upstream was down, refused you, timed out, or was skipped). Candidates you did find are still used. |
+
+**An empty answer is a claim.** Family Librarian releases a request's outstanding capacity when every source reports that
+it has nothing. It does not treat a response as that claim when `incomplete` is `true`, when `nextCursor` is present
+(it reads only the first page), or when `candidates` is missing. It also asks `GET /health` immediately afterwards and
+accepts the empty answer only if `operations.search` is `available`. If your search cannot run, return an error status,
+or set `incomplete`, rather than `200` with an empty list.
 
 ---
 
