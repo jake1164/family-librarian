@@ -5,9 +5,11 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ---
 
-## Unreleased
+## [v1.0.0-alpha.7.2] — 2026-11-28
 
-New family members are walked through their own settings the first time they sign in.
+New family members get a setup guide, administrators can limit and pause new book searches and downloads, on/off settings save as soon as you click them, and a stuck Project Gutenberg catalogue refresh is fixed.
+
+**Read before upgrading:** acquisition limits apply as soon as you upgrade. See [Upgrading](#upgrading-to-v100-alpha72).
 
 ### Setup
 
@@ -17,6 +19,23 @@ New family members are walked through their own settings the first time they sig
 - Messaging steps offer Element with store buttons on phones and, on computers, a QR code and the Mac and Windows download, with any web app listed last. They show your own sign-in instructions and ask only for a username.
 - Two new administrator cards hold this help: **Publishing → Kindle setup help for family members** and **Communications → Message the Librarian: help for family members**. Settings backup includes them.
 
+### Acquisition limits and pausing
+
+- **Settings → Acquisition limits** sets how many new requests the household and each account can make per day, week or month, how many can be in progress at once, how many are searched or downloaded at the same time, and the time zone used for those periods. **Accounts** sets a different allowance for one person. Changes apply without a restart.
+- Limits count each format separately: an ebook and an audiobook of one book are two. They apply to administrators too. They never limit searching or using books already in the library, and joining a format someone else has already requested is free. Cancelling a request does not give back the quota it used.
+- Two switches pause work: one stops accepting new requests, the other stops starting new searches and downloads. Pausing cancels nothing. Downloads already running, file checks, publishing and delivery continue. While new requests are off, automatic better-copy downloads wait too.
+- When no source has a book yet, the request shows that it is waiting for a source. It stays open and is still rechecked, but no longer counts toward the in-progress limit. This happens only after every automatic source has answered completely.
+- Members with a limit see how much of it they have used, and a member who has reached one sees why. A capacity panel on the limits page and **Tasks** counts work in progress, work waiting for a source and unresolved failures.
+- External providers: a search response can now report `incomplete: true` when the provider could not search everything. An empty answer counts as "nothing found" only if it is complete and the provider's health check, run right afterwards, shows search as available. See the [provider protocol](docs/04-external-provider-http-protocol.md).
+
+### Settings switches and buttons
+
+- On/off settings now save as soon as you click them, without a Save button. A switch always shows the saved state. If something cannot be turned on, it stays off and says why.
+- Where turning something on needs a check, such as a connection test or a test email, the switch now runs it. Turning email on may send a test email to your own address. Audiobookshelf needs complete settings and a passing test.
+- You are asked to confirm before allowing more use of cloud AI, letting AI release held files, saving chat messages with AI decisions or turning off local sign-in. Removing an external provider or a stored password or key asks too.
+- **Save** now stores everything typed on its card, passwords and keys included. Testing unsaved values no longer counts as testing the saved settings.
+- Switches have consistent colors and labels, so one that is on no longer looks inactive.
+
 ### Changed
 
 - **Matrix chat** is now called **Message the Librarian** on members' pages and in messages. Administrator pages still say Matrix, and the `/settings/matrix` address is unchanged.
@@ -24,10 +43,24 @@ New family members are walked through their own settings the first time they sig
 - Each member can send 5 connection codes in any 15 minutes, so the bot can't be used to flood someone with invitations. The page says when the limit is reached and how long to wait. Codes now come from a cryptographic random generator.
 - Someone connecting their account who replies in an encrypted conversation is now told the bot can't read it, even while chat is off.
 
+### Fixes
+
+- A Project Gutenberg catalogue refresh could get stuck. It now runs on the server after you queue it, so leaving the page does not cancel it. **Sources** shows the current step, source host, download size and import counts. A download that receives nothing for two minutes fails with an explanation, and the previous catalogue stays searchable. ([#51](https://github.com/jake1164/family-librarian/issues/51))
+- A switch could stay looking on after the change was refused or failed.
+- Calibre-Web Automated setup could hide the connection test needed to turn it on.
+
+<a id="upgrading-to-v100-alpha72"></a>
+
 ### Upgrading
 
-- One database migration adds the setup help and each member's setup progress. Existing accounts are marked as already offered the guide, so they see the reminder instead.
-- After upgrading, fill in the two new help cards. Until the Kindle sender address is entered, members are told to ask you for it.
+- Back up the database first. Three database migrations run on upgrade. They add tables and columns and delete no data.
+- **These limits start immediately:** for the household, 200 new requests a day, 100 in progress and 5 searches or downloads at once; for each account, 50 new requests a day and 50 in progress. Change them at **Settings → Acquisition limits**.
+- Requests already open count toward the in-progress limits until a complete search shows that no source has them. This can take one recheck cycle of your slowest source. Nothing is cancelled, but if you are over a limit, new requests wait for room. Earlier requests use none of the daily quota.
+- If books that no source has keep counting, check **Sources** and disable any you don't use. A failing or unready source keeps them counted.
+- Settings backup does not include acquisition limits or allowances. A PostgreSQL backup does.
+- Existing accounts are marked as already offered the setup guide, so they see the reminder instead. Fill in the two new help cards. Until the Kindle sender address is entered, members are told to ask you for it.
+- A Project Gutenberg refresh that was stuck needs no manual database reset. One interrupted by the upgrade is marked failed, and you can start it again.
+- If you manage settings through the API: enabling email, Matrix, Calibre-Web Automated or Audiobookshelf, or turning off local sign-in, now runs the required check as part of the same request.
 
 
 ---
