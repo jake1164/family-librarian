@@ -1,0 +1,13 @@
+Application icons are unmodified upstream artwork, bundled only to identify the recommended apps.
+
+AudioBooth: https://github.com/AudioBooth/AudioBooth
+Revision: ccce9a109e6292b47f12f93b1ba2e64c31a6bfe0
+Source: AudioBooth/AudioBooth/Assets.xcassets/IconPreviews/AppIcon-Blue.imageset/AppIcon-Blue.png
+License: Mozilla Public License 2.0; see AudioBooth-LICENSE.txt.
+
+Absorb: https://github.com/pounat/absorb
+Revision: 650756f625c7512fe807d6877f46ccb9924061ff
+Source: assets/icon/app_icon.png
+License: GNU General Public License 3.0; see Absorb-LICENSE.txt.
+
+Names and artwork belong to their respective owners. No affiliation is implied.

@@ -7,5 +7,6 @@ public enum SetupSteps
     None = 0,
     Formats = 1,
     Kindle = 2,
-    Messaging = 4
+    Messaging = 4,
+    Audiobooks = 8
 }

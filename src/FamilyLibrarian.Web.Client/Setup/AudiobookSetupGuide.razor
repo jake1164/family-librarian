@@ -1,0 +1,144 @@
+@using FamilyLibrarian.Contracts.Setup
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<MudText Typo="Typo.body1" Class="mb-3">
+    Install the free audiobook app for your phone and enjoy your books wherever you go.
+</MudText>
+
+<div role="group" aria-label="Choose your phone" class="d-flex flex-wrap mb-4" style="gap: 0.75rem;">
+    <MudButton Variant="@(apple ? Variant.Filled : Variant.Outlined)" Color="Color.Primary"
+               StartIcon="@Icons.Custom.Brands.Apple" aria-pressed="@(apple ? "true" : "false")"
+               OnClick="@(() => SelectPlatform(true))">iPhone / iPad</MudButton>
+    <MudButton Variant="@(!apple ? Variant.Filled : Variant.Outlined)" Color="Color.Primary"
+               StartIcon="@Icons.Material.Filled.Android" aria-pressed="@(!apple ? "true" : "false")"
+               OnClick="@(() => SelectPlatform(false))">Android</MudButton>
+</div>
+
+<section aria-label="Audiobook app instructions" aria-live="polite">
+    <div class="d-flex align-center mb-3" style="gap: 0.75rem;">
+        <MudImage Src="@($"images/audiobook-apps/{(apple ? "audiobooth" : "absorb")}.png")"
+                  Alt="@($"{AppName} app icon")" Width="56" Height="56" Style="border-radius: 12px;" />
+        <MudText Typo="Typo.h6" HtmlTag="h2">@AppName</MudText>
+    </div>
+
+    @if (showInstallation)
+    {
+        <div class="d-flex align-center flex-wrap mb-3" style="gap: 1rem;">
+            <div class="d-none d-sm-block">
+                <QrCodeImage Text="@StoreUrl" Pixels="180" Description="@($"QR code to get {AppName} from {StoreName}")" />
+                <MudText Typo="Typo.caption">Scan with your phone's camera.</MudText>
+            </div>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@StoreUrl" Target="_blank"
+                       rel="noopener noreferrer">Get @AppName on @StoreName</MudButton>
+        </div>
+        <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="@(() => showInstallation = false)" Class="mb-3">
+            I already have @AppName
+        </MudButton>
+    }
+
+    <ol start="@(showInstallation ? 1 : 2)" class="pl-5" style="overflow-wrap: anywhere;">
+        @if (showInstallation)
+        {
+            <li class="mb-3">Install and open @AppName.</li>
+        }
+        <li class="mb-3">
+            @if (apple)
+            {
+                <span>Add a server. In <strong>Server URL</strong>, enter the address below. Choose
+                    <strong>@ServerScheme</strong> and enter <strong>@ServerWithoutScheme</strong>.</span>
+            }
+            else
+            {
+                <span>In <strong>Server address</strong>, enter the address below. If the app shows the
+                    <strong>@ServerScheme</strong> prefix separately, enter <strong>@ServerWithoutScheme</strong>.</span>
+            }
+            <CopyableValue Value="@Guidance.ServerUrl" Name="Audiobookshelf server address" />
+        </li>
+        <li class="mb-3">
+            @if (Guidance.OpenIdEnabled)
+            {
+                @if (apple)
+                {
+                    <span>Choose <strong>OIDC (SSO)</strong>, then <strong>Login with SSO</strong>.</span>
+                }
+                else
+                {
+                    <span>Choose <strong>@Guidance.OpenIdButtonText</strong>.</span>
+                }
+                <span> Sign in with your existing account in the page that opens, then return to @AppName.</span>
+            }
+            else
+            {
+                <span>Enter your Audiobookshelf username and password, then choose <strong>@(apple ? "Login" : "Sign In")</strong>.</span>
+            }
+        </li>
+        <li>Choose a book and start listening. Download it in @AppName to listen without an internet connection.</li>
+    </ol>
+    <MudText Typo="Typo.body2" Class="mt-3">
+        @(Guidance.OpenIdEnabled
+            ? "Use the account your librarian has given audiobook access. If your family uses the same sign-in for Family Librarian, use that account."
+            : "Your Audiobookshelf password may be different from your Family Librarian password.")
+        If you do not have audiobook access, or signing in does not work, ask your librarian. You can skip this step.
+    </MudText>
+    <MudText Typo="Typo.body2" Class="mt-3">
+        Prefer your browser?
+        <MudLink Href="@Guidance.ServerUrl" Target="_blank" rel="noopener noreferrer">Open Audiobookshelf</MudLink>.
+    </MudText>
+</section>
+
+@code {
+    public const string AppleStoreUrl = "https://apps.apple.com/us/app/id6753017503";
+    public const string AndroidStoreUrl = "https://play.google.com/store/apps/details?id=com.barnabas.absorb";
+
+    [Parameter, EditorRequired] public AudiobookGuidanceResponse Guidance { get; set; } = null!;
+
+    private bool apple = true;
+    private bool platformChosen;
+    private bool showInstallation = true;
+    private IJSObjectReference? module;
+    private string AppName => apple ? "AudioBooth" : "Absorb";
+    private string StoreName => apple ? "the App Store" : "Google Play";
+    private string StoreUrl => apple ? AppleStoreUrl : AndroidStoreUrl;
+    private string ServerScheme => new Uri(Guidance.ServerUrl).Scheme + "://";
+    private string ServerWithoutScheme => Guidance.ServerUrl[ServerScheme.Length..];
+
+    private void SelectPlatform(bool useApple)
+    {
+        platformChosen = true;
+        apple = useApple;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/audiobook-setup.js");
+            var platform = module is null ? null : await module.InvokeAsync<string?>("getPhonePlatform");
+            // A deliberate choice made while detection is running always wins.
+            if (!platformChosen && platform is "apple" or "android")
+            {
+                apple = platform == "apple";
+                StateHasChanged();
+            }
+        }
+        catch (JSException)
+        {
+            // Device detection is a convenience; both choices remain available.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null)
+        {
+            await module.DisposeAsync();
+        }
+        GC.SuppressFinalize(this);
+    }
+}

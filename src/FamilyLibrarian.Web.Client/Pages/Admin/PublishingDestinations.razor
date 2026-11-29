@@ -314,7 +314,7 @@ else
         <MudStack Spacing="3">
             <MudTextField Immediate="true" T="string" Label="Base URL" @bind-Value="audiobookshelfBaseUrl" Disabled="@audiobookshelfBusy" />
             <MudTextField Immediate="true" T="string" Label="Public URL (optional)" @bind-Value="audiobookshelfPublicUrl"
-                          HelperText="Only needed when family members reach Audiobookshelf at a different address than the base URL above -- e.g. the base URL is a Docker-internal hostname Family Librarian's backend uses, but browsers need the LAN/public address instead. Leave blank to reuse the base URL for the 'Audiobookshelf' link and item deep links."
+                          HelperText="The address family members can open on their phones. Use a full http:// or https:// address without credentials, a query or a fragment. The setup guide can reuse a public HTTPS Base URL; an internal API address needs a separate public URL here. Other library links use Base URL when this is blank."
                           Disabled="@audiobookshelfBusy" />
 
             <MudText Typo="Typo.subtitle2">API token</MudText>
@@ -353,6 +353,14 @@ else
         </MudStack>
         <MudDivider Class="my-3" />
         <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@audiobookshelfBusy" OnClick="SaveAudiobookshelfSettingsAsync">Save settings</MudButton>
+        <MudText Typo="Typo.body2" Class="mt-3">
+            Members can install AudioBooth (iPhone / iPad) or Absorb (Android) from <MudLink Href="welcome">Setup guide</MudLink>
+            once the saved connection passes its test and a public address is available. The guide reads Audiobookshelf's
+            enabled sign-in methods; it does not create accounts or grant access. Before offering SSO, verify account
+            matching and allow <code>audiobooth://oauth</code> and <code>absorb://oauth</code> in Audiobookshelf's
+            Authentication settings. See the deployment runbook's audiobook setup section for provider callbacks
+            and account restrictions.
+        </MudText>
         <MudDivider Class="my-3" />
         <MudText Typo="Typo.body2" Class="mb-2">
             Test checks the base URL, library ID, folder ID, and API token currently in this form (a stored token is

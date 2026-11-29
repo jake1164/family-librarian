@@ -528,6 +528,7 @@ public static class DependencyInjection
         services.AddScoped<DefaultRequestFormatService>();
         services.AddScoped<IUserSetupStateStore, IdentityUserSetupStateStore>();
         services.AddScoped<UserSetupService>();
+        services.AddSingleton<IAudiobookshelfAuthenticationProbe, AudiobookshelfAuthenticationProbe>();
         services.AddScoped<QuietHoursPreferenceService>();
 
         services.AddHttpContextAccessor();

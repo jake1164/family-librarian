@@ -2,6 +2,7 @@ using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Communications;
 using FamilyLibrarian.Application.Conversation;
 using FamilyLibrarian.Application.Delivery;
+using FamilyLibrarian.Application.Publishing;
 using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Domain.Requests;
 using FamilyLibrarian.Domain.Setup;
@@ -40,9 +41,11 @@ public sealed class UserSetupService(
     ISetupGuidanceStore guidanceStore,
     IMatrixSettingsStore matrixSettingsStore,
     IConversationAvailability conversationAvailability,
+    IAudiobookshelfSettingsStore audiobookshelfSettings,
+    IAudiobookshelfAuthenticationProbe audiobookAuthentication,
     IClock clock)
 {
-    private static readonly SetupSteps[] AllSteps = [SetupSteps.Formats, SetupSteps.Kindle, SetupSteps.Messaging];
+    private static readonly SetupSteps[] AllSteps = [SetupSteps.Formats, SetupSteps.Audiobooks, SetupSteps.Kindle, SetupSteps.Messaging];
 
     public async Task<UserSetupOverview?> GetAsync(CancellationToken cancellationToken)
     {
@@ -59,6 +62,7 @@ public sealed class UserSetupService(
         var kindleAvailable = await deliveryTargets.IsKindleDeliveryAvailableAsync(cancellationToken);
         var kindleSet = await deliveryTargets.GetMyKindleTargetAsync(cancellationToken) is not null;
         var link = await messagingLinks.GetStatusAsync(cancellationToken);
+        var audiobooks = await AudiobookGuidanceAsync(cancellationToken);
 
         var steps = AllSteps.Select(step =>
         {
@@ -66,6 +70,7 @@ public sealed class UserSetupService(
             {
                 SetupSteps.Formats => (formatsAvailable, state.Completed.HasFlag(SetupSteps.Formats)),
                 SetupSteps.Kindle => (kindleAvailable, kindleSet),
+                SetupSteps.Audiobooks => (audiobooks is not null, state.Completed.HasFlag(SetupSteps.Audiobooks)),
                 _ => (link?.IsAvailable == true, link?.IsVerified == true)
             };
             return new UserSetupStep(
@@ -83,7 +88,8 @@ public sealed class UserSetupService(
                     AmazonStore.DevicesUrl(guidance?.AmazonStoreDomain),
                     AmazonStore.PreferencesUrl(guidance?.AmazonStoreDomain))
                 : null,
-            link?.IsAvailable == true ? await MessagingGuidanceAsync(guidance, cancellationToken) : null);
+            link?.IsAvailable == true ? await MessagingGuidanceAsync(guidance, cancellationToken) : null,
+            audiobooks);
     }
 
     public Task<bool> MarkWizardSeenAsync(CancellationToken cancellationToken) =>
@@ -114,6 +120,30 @@ public sealed class UserSetupService(
             (await conversationAvailability.GetAsync(cancellationToken)).Matrix);
     }
 
+    private async Task<AudiobookGuidance?> AudiobookGuidanceAsync(CancellationToken cancellationToken)
+    {
+        var settings = await audiobookshelfSettings.FindAsync(cancellationToken);
+        // A private API address is never a fallback. An already public HTTPS DNS address can be reused.
+        var explicitPublicUrl = !string.IsNullOrWhiteSpace(settings?.PublicUrl);
+        if (settings is not { IsEnabled: true, LastTestSucceeded: true, HasApiToken: true } ||
+            string.IsNullOrWhiteSpace(settings.BaseUrl) || string.IsNullOrWhiteSpace(settings.LibraryId) ||
+            !Uri.TryCreate(explicitPublicUrl ? settings.PublicUrl : settings.BaseUrl, UriKind.Absolute, out var publicUri) ||
+            publicUri.Scheme is not ("https" or "http") || publicUri.UserInfo.Length != 0 ||
+            publicUri.Query.Length != 0 || publicUri.Fragment.Length != 0 || publicUri.IsLoopback ||
+            (!explicitPublicUrl && (publicUri.Scheme != "https" || publicUri.HostNameType != UriHostNameType.Dns ||
+                !publicUri.Host.Contains('.', StringComparison.Ordinal) ||
+                publicUri.Host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase) ||
+                publicUri.Host.EndsWith(".local", StringComparison.OrdinalIgnoreCase))))
+        {
+            return null;
+        }
+
+        var authentication = await audiobookAuthentication.GetAsync(settings.BaseUrl, cancellationToken);
+        return authentication is null ? null : new AudiobookGuidance(
+            publicUri.AbsoluteUri.TrimEnd('/'), authentication.LocalEnabled, authentication.OpenIdEnabled,
+            authentication.OpenIdButtonText);
+    }
+
     private async Task<bool> UpdateAsync(
         Func<UserSetupState, UserSetupState> change, CancellationToken cancellationToken)
     {
@@ -141,7 +171,8 @@ public sealed record UserSetupOverview(
     bool WizardSeen,
     IReadOnlyList<UserSetupStep> Steps,
     KindleGuidance? Kindle,
-    MessagingGuidance? Messaging)
+    MessagingGuidance? Messaging,
+    AudiobookGuidance? Audiobooks = null)
 {
     /// <summary>True only for an account that has never been checked and has something worth offering.</summary>
     public bool ShouldOpenWizard => !WizardSeen && Steps.Any(step => step.IsPending);

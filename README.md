@@ -174,10 +174,10 @@ candidate, and acquires the selected whole-book ZIP into Family Librarian's
 normal quarantine, audio-validation, and approval flow before Audiobookshelf
 delivery. Both built-in sources can be disabled independently under **Sources**.
 
-New members are walked through their format preferences, Kindle delivery and
+New members are walked through their format preferences, audiobook app setup, Kindle delivery and
 **Message the Librarian** (optional Matrix messaging) the first time they open the
 home page; every step is optional, and only what you have set up is offered. Fill
-in the two family help cards described in [First-time
+in the family help cards and check audiobook sign-in as described in [First-time
 setup](docs/06-deployment-and-recovery.md#first-time-setup-for-family-members) so
 people see the right addresses and sign-in steps.
 

@@ -88,6 +88,7 @@ internal static class SetupEndpoints
             "FORMATS" => SetupSteps.Formats,
             "KINDLE" => SetupSteps.Kindle,
             "MESSAGING" => SetupSteps.Messaging,
+            "AUDIOBOOKS" => SetupSteps.Audiobooks,
             _ => SetupSteps.None
         };
         return step != SetupSteps.None;
@@ -120,6 +121,10 @@ internal static class SetupEndpoints
             ? new MessagingGuidanceResponse(
                 messaging.ServerName, messaging.BotUserId, messaging.SignInInstructions, messaging.HelpUrl,
                 messaging.WebAppUrl, messaging.ShowElementHelp, messaging.ChatEnabled)
+            : null,
+        overview.Audiobooks is { } audiobooks
+            ? new AudiobookGuidanceResponse(
+                audiobooks.ServerUrl, audiobooks.LocalEnabled, audiobooks.OpenIdEnabled, audiobooks.OpenIdButtonText)
             : null);
 
     private static SetupGuidanceSettingsResponse ToResponse(SetupGuidanceStatus status) => new(

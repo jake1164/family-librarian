@@ -2,6 +2,11 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [Unreleased]
+
+- The optional setup guide now helps family members install AudioBooth on iPhone/iPad or Absorb on Android and connect to Audiobookshelf, with store QR codes, a copyable server address and instructions based on the server's enabled sign-in methods. It reuses existing setup progress and can be skipped or revisited. No account provisioning or authentication settings are changed.
+- Publishing settings explain the phone-facing Audiobookshelf address and required mobile SSO redirects; the deployment runbook covers matching existing accounts and checking registration permissions.
+
 
 ---
 

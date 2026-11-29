@@ -2,6 +2,7 @@ using FamilyLibrarian.Application.Communications;
 using FamilyLibrarian.Application.Integrations;
 using FamilyLibrarian.Application.Publishing;
 using FamilyLibrarian.Application.Requests;
+using FamilyLibrarian.Application.Setup;
 using FamilyLibrarian.Domain.Accounts;
 using FamilyLibrarian.Domain.Communications;
 using FamilyLibrarian.Domain.Publishing;
@@ -27,6 +28,87 @@ public sealed class SetupWizardBrowserTests
     private const string Sender = "library@example.org";
     private static readonly ViewportSize Phone = new() { Width = 390, Height = 844 };
     private static readonly ViewportSize Desktop = new() { Width = 1280, Height = 900 };
+
+    [TestMethod]
+    public async Task AudiobookStoreCodesDecodeToTheSelectedStoreAndSetupCanBeSkippedOrCompleted()
+    {
+        await using var app = await RunningApp.StartAsync(Desktop, audiobooks: true);
+        var page = app.Page;
+        await app.SignInAsync(WebTestFixture.UserEmail, WebTestFixture.UserPassword);
+        await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/welcome");
+        await app.ClickButtonAsync("Get started");
+        await app.ClickButtonAsync("Skip this step");
+        await Assertions.Expect(page.GetByText("Listen to your audiobooks", new() { Exact = true })).ToBeVisibleAsync();
+
+        foreach (var (platform, appName, store) in new[]
+        {
+            ("iPhone / iPad", "AudioBooth", "https://apps.apple.com/us/app/id6753017503"),
+            ("Android", "Absorb", "https://play.google.com/store/apps/details?id=com.barnabas.absorb")
+        })
+        {
+            await app.ClickButtonAsync(platform);
+            var drawing = page.Locator("svg[aria-label^='QR code to get']");
+            await Assertions.Expect(drawing).ToBeVisibleAsync();
+            await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = $"Get {appName} on", Exact = false }))
+                .ToHaveAttributeAsync("href", store);
+            var icon = page.GetByAltText($"{appName} app icon");
+            await Assertions.Expect(icon).ToBeVisibleAsync();
+            Assert.IsTrue(await icon.EvaluateAsync<bool>("img => img.complete && img.naturalWidth > 0"));
+            foreach (var theme in new[] { ColorScheme.Light, ColorScheme.Dark })
+            {
+                await page.EmulateMediaAsync(new() { ColorScheme = theme });
+                Assert.AreEqual(store, await ReadQrCodeAsync(page, await drawing.ScreenshotAsync()));
+            }
+            await app.AssertNoSidewaysScrollAsync("audiobook setup on desktop");
+        }
+
+        await app.ClickButtonAsync("I already have Absorb");
+        await Assertions.Expect(page.Locator("svg[aria-label^='QR code to get']")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Copy Audiobookshelf server address" })).ToBeVisibleAsync();
+        await app.ClickButtonAsync("Continue");
+        await Assertions.Expect(page.GetByText("Step 3 of 4")).ToBeVisibleAsync();
+        await app.WithDatabaseAsync(async database =>
+        {
+            var user = await database.Users.AsNoTracking().SingleAsync(u => u.Email == WebTestFixture.UserEmail);
+            Assert.IsTrue(user.SetupCompletedSteps.HasFlag(SetupSteps.Audiobooks));
+        });
+
+        // Revisit is available even after completion, and a new member may skip without installing anything.
+        await page.GotoAsync(app.Url("/welcome"));
+        await app.ClickButtonAsync("Get started");
+        await app.ClickButtonAsync("Skip this step");
+        await Assertions.Expect(page.GetByText("Listen to your audiobooks", new() { Exact = true })).ToBeVisibleAsync();
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task PhonesSuggestTheirAppOfferATappableStoreAndCanSkipInstallation(bool apple)
+    {
+        var agent = apple
+            ? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+            : "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/142.0.0.0 Mobile Safari/537.36";
+        await using var app = await RunningApp.StartAsync(Phone, audiobooks: true, userAgent: agent);
+        var page = app.Page;
+        await app.SignInAsync(WebTestFixture.UserEmail, WebTestFixture.UserPassword);
+        await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/welcome");
+        await app.ClickButtonAsync("Get started");
+        await app.ClickButtonAsync("Skip this step");
+        var name = apple ? "AudioBooth" : "Absorb";
+        await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = name, Exact = true })).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = $"Get {name} on", Exact = false })).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator("svg[aria-label^='QR code to get']")).ToBeHiddenAsync();
+        await app.ClickButtonAsync("Copy Audiobookshelf server address");
+        await Assertions.Expect(page.GetByText("Copied.", new() { Exact = true })).ToBeVisibleAsync();
+        await app.AssertNoSidewaysScrollAsync("audiobook setup on phone");
+        await app.ClickButtonAsync("Skip this step");
+        await Assertions.Expect(page.GetByText("Step 3 of 4")).ToBeVisibleAsync();
+        await app.WithDatabaseAsync(async database =>
+        {
+            var user = await database.Users.AsNoTracking().SingleAsync(u => u.Email == WebTestFixture.UserEmail);
+            Assert.IsTrue(user.SetupSkippedSteps.HasFlag(SetupSteps.Audiobooks));
+        });
+    }
 
     [TestMethod]
     public async Task ANewMemberIsWalkedThroughEveryStepOnAPhone()
@@ -509,7 +591,8 @@ public sealed class SetupWizardBrowserTests
         public StandInMatrixClient Messaging { get; } = new();
 
         /// <param name="nothingSetUp">No delivery or messaging, and formats follow the real saved switches.</param>
-        public static async Task<RunningApp> StartAsync(ViewportSize viewport, bool nothingSetUp = false)
+        public static async Task<RunningApp> StartAsync(
+            ViewportSize viewport, bool nothingSetUp = false, bool audiobooks = false, string? userAgent = null)
         {
             if (Environment.GetEnvironmentVariable("FAMILY_LIBRARIAN_SETTINGS_BROWSER_TESTS") != "1")
                 Assert.Inconclusive("Set FAMILY_LIBRARIAN_SETTINGS_BROWSER_TESTS=1 for the setup wizard browser regression.");
@@ -521,6 +604,11 @@ public sealed class SetupWizardBrowserTests
             {
                 services.RemoveAll<IMatrixClient>();
                 services.AddSingleton<IMatrixClient>(app.Messaging);
+                if (audiobooks)
+                {
+                    services.RemoveAll<IAudiobookshelfAuthenticationProbe>();
+                    services.AddSingleton<IAudiobookshelfAuthenticationProbe, AudiobookAuthentication>();
+                }
                 if (nothingSetUp)
                 {
                     services.RemoveAll<IFormatReadinessService>();
@@ -535,6 +623,21 @@ public sealed class SetupWizardBrowserTests
                 await app.SeedAsync();
             }
 
+            if (audiobooks)
+            {
+                await app.WithDatabaseAsync(async database =>
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    var settings = new AudiobookshelfSettings(now);
+                    settings.SetSettings("http://abs-internal", "https://audio.example.org", "library", null, null, now);
+                    settings.SetApiToken("not-a-real-token", 1, null, null, now);
+                    settings.SetEnabled(true, null, now);
+                    settings.RecordTestResult(true, null, null, now);
+                    database.AudiobookshelfSettings.Add(settings);
+                    await database.SaveChangesAsync();
+                });
+            }
+
             app.playwright = await Playwright.CreateAsync();
             var browser = await app.playwright.Chromium.LaunchAsync(new()
             {
@@ -544,13 +647,19 @@ public sealed class SetupWizardBrowserTests
             });
             app.disposables.AddRange([browser, app.factory, original, available]);
             // An explicit context, so that a test can open a second tab with the same sign-in.
-            var context = await browser.NewContextAsync(new() { ViewportSize = viewport });
+            var context = await browser.NewContextAsync(new() { ViewportSize = viewport, UserAgent = userAgent });
             app.Page = await context.NewPageAsync();
             app.Page.SetDefaultTimeout(20000);
             return app;
         }
 
         public string Url(string path) => new Uri(client.BaseAddress!, path).ToString();
+
+        private sealed class AudiobookAuthentication : IAudiobookshelfAuthenticationProbe
+        {
+            public Task<AudiobookshelfAuthentication?> GetAsync(string baseUrl, CancellationToken cancellationToken) =>
+                Task.FromResult<AudiobookshelfAuthentication?>(new(true, true, "Login with Family SSO"));
+        }
 
         public async Task SignInAsync(string email, string password)
         {
