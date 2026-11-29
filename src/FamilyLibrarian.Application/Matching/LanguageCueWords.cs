@@ -26,7 +26,8 @@ public static class LanguageCueWords
             for (var index = 0; index + phrase.Length <= tokens.Count; index++)
             {
                 if (Enumerable.Range(index, phrase.Length).Any(position => consumed[position]) ||
-                    !phrase.Select((word, offset) => tokens[index + offset] == word).All(same => same))
+                    !phrase.Select((word, offset) => LatinAccents.Remove(tokens[index + offset]) == LatinAccents.Remove(word))
+                        .All(same => same))
                 {
                     continue;
                 }

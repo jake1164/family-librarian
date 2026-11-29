@@ -204,8 +204,7 @@ public sealed class DeterministicBookMatcher : IBookMatcher
     private static readonly string[] LeadingArticles = ["The ", "A ", "An "];
     private static readonly string[] TrailingArticles = [", The", ", A", ", An"];
 
-    internal static string NormalizeTitle(string value) => new(RemoveArticleVariants(value)
-        .Normalize(NormalizationForm.FormKC)
+    internal static string NormalizeTitle(string value) => new(LatinAccents.Fold(RemoveArticleVariants(value))
         .Where(char.IsLetterOrDigit)
         .ToArray());
 
@@ -237,7 +236,7 @@ public sealed class DeterministicBookMatcher : IBookMatcher
 
     internal static string NormalizeWords(string value)
     {
-        var normalized = value.Normalize(NormalizationForm.FormKC);
+        var normalized = LatinAccents.Fold(value);
         var builder = new StringBuilder(normalized.Length);
         var previousWasWhitespace = true;
         foreach (var character in normalized)
@@ -266,7 +265,7 @@ public sealed class DeterministicBookMatcher : IBookMatcher
     {
         var tokens = new HashSet<string>(StringComparer.Ordinal);
         var token = new StringBuilder();
-        foreach (var character in AuthorNameForm.Canonical(value).Normalize(NormalizationForm.FormKC))
+        foreach (var character in LatinAccents.Fold(AuthorNameForm.Canonical(value)))
         {
             if (char.IsLetterOrDigit(character))
             {

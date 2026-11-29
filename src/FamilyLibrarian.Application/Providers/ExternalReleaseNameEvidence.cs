@@ -26,7 +26,9 @@ public static partial class ExternalReleaseNameEvidence
         ArgumentNullException.ThrowIfNull(expectedTitles);
         if (string.IsNullOrWhiteSpace(releaseName)) return ReleaseNameVerdict.None;
         var part = ExternalAudiobookPartEvidence.Read(releaseName);
-        var name = SeparateTrailingFormat(part.Name);
+        var spelled = SeparateTrailingFormat(part.Name);
+        // Patterns built from the tokens are run against this text, so it must ignore accents as the tokens do.
+        var name = LatinAccents.Remove(spelled);
         var tokens = ReleaseTitleMatcher.Tokens(name);
         var consumed = new bool[tokens.Length];
         var title = expectedTitles.Where(value => !string.IsNullOrWhiteSpace(value))
@@ -54,7 +56,8 @@ public static partial class ExternalReleaseNameEvidence
         }
 
         string? narrator = null;
-        var narration = NarratorCredit().Match(name);
+        // The narrator is reported as the release spells it.
+        var narration = NarratorCredit().Match(spelled);
         if (narration.Success)
         {
             narrator = narration.Groups["name"].Value.Trim();

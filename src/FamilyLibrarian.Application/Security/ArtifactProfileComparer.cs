@@ -105,7 +105,8 @@ public static class ArtifactProfileComparer
     public static string? FindAbridgedMarker(string? text) => string.IsNullOrWhiteSpace(text) ? null :
         DeterministicBookMatcher.NormalizeWords(text[..Math.Min(text.Length, 4096)]).Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .FirstOrDefault(w => w.Equals("abridged", StringComparison.OrdinalIgnoreCase) ||
-                w.Equals("gekürzt", StringComparison.OrdinalIgnoreCase) || w.Equals("abrégé", StringComparison.OrdinalIgnoreCase));
+                w.Equals(LatinAccents.Remove("gekürzt"), StringComparison.OrdinalIgnoreCase) ||
+                w.Equals(LatinAccents.Remove("abrégé"), StringComparison.OrdinalIgnoreCase));
 
     public static string? NormalizeIsbn13(string? value)
     {

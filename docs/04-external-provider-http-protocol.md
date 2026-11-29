@@ -390,6 +390,11 @@ windows provide additional evidence. A local typo needs strong author support.
 Very short titles require independent supporting author evidence and never use
 substring or fuzzy matches.
 
+Title and author comparisons ignore accents on Latin letters, so `Cafe` and
+`Café` are the same word. Marks in other writing systems are kept. Family
+Librarian sends the requested title as its catalogue spells it; a provider
+whose source matches text literally should also search the unaccented spelling.
+
 Release words not classified as identity or known structure remain neutral
 unclassified descriptors. They are retained alongside the raw name and tokens
 for explanation and future optional semantic resolution. There is no requirement

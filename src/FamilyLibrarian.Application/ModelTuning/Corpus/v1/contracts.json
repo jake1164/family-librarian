@@ -21,7 +21,7 @@
     "src/FamilyLibrarian.Application/Providers/CandidateEvidenceFindings.cs": "6cf736e1d527376489e8e122859c518d17916f0720050093bddbbf8a23cd7e5a",
     "src/FamilyLibrarian.Application/Providers/CandidateIdentityAssessment.cs": "7f760b95111a7560784d07c59ee18bdfb7818c636e1716712fa35572a613d748",
     "src/FamilyLibrarian.Application/Providers/ExternalCandidateRanker.cs": "6e61fbf4f365bf788f75118373a3f6e7d99027824782ad84b0dcd46f17c6e16c",
-    "src/FamilyLibrarian.Application/Providers/ExternalReleaseNameEvidence.cs": "bded2ee91704695c38a0e6049f7709eb5ecd9e309c8fea479d7dc1dd66ea25b8",
+    "src/FamilyLibrarian.Application/Providers/ExternalReleaseNameEvidence.cs": "4429405052515eebc919ca019c47b56fde47f55c881d9fef04338c49ec5bc575",
     "src/FamilyLibrarian.Application/SemanticAssessment/ArtifactDecision.cs": "fbfbf987323afe3b5509d35635e2b2af159f2b16f9cb617ad50fe20d8072e165",
     "src/FamilyLibrarian.Application/SemanticAssessment/ArtifactDecisionEvidence.cs": "506a31499f37fbc350c5647e653664682388155ef5dce5d017fe3da6e0877461",
     "src/FamilyLibrarian.Application/SemanticAssessment/ArtifactDecisionService.cs": "c7f195b58eddda02ba8bf9bc41268812d0217e977a3633fe2018e63bfb7c2635",
