@@ -126,6 +126,13 @@ else
                 </MudPaper>
                 break;
 
+            case SetupStepNames.Audiobooks:
+                @if (overview.Audiobooks is { } audiobooks)
+                {
+                    <AudiobookSetupGuide Guidance="audiobooks" />
+                }
+                break;
+
             case SetupStepNames.Messaging:
                 <MudText Typo="Typo.body1" Class="mb-3">
                     @(overview.Messaging?.ChatEnabled == true
@@ -257,6 +264,7 @@ else
     {
         SetupStepNames.Formats => "Format preferences",
         SetupStepNames.Kindle => "Kindle delivery",
+        SetupStepNames.Audiobooks => "Listen to your audiobooks",
         _ => "Message the Librarian"
     };
 
@@ -264,6 +272,7 @@ else
     {
         SetupStepNames.Formats => "settings/formats",
         SetupStepNames.Kindle => "settings/ebook-delivery",
+        SetupStepNames.Audiobooks => "welcome",
         _ => "settings/matrix"
     };
 
@@ -271,6 +280,7 @@ else
     {
         SetupStepNames.Formats => completed.Contains(page),
         SetupStepNames.Kindle => kindleSaved,
+        SetupStepNames.Audiobooks => completed.Contains(page),
         _ => messagingConnected
     };
 
@@ -279,6 +289,7 @@ else
         {
             SetupStepNames.Kindle => "address saved",
             SetupStepNames.Messaging => "connected",
+            SetupStepNames.Audiobooks => "guide reviewed",
             _ => "saved"
         }
         : skipped.Contains(page) ? "skipped" : "not set up";

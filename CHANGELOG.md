@@ -2,6 +2,25 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [Unreleased]
+
+---
+
+## [v1.0.0-alpha.7.4] — 2026-11-29
+
+Family members can now use the optional setup guide to install an audiobook app and connect it to Audiobookshelf.
+
+### Audiobook setup
+
+- **Listen to your audiobooks** recommends AudioBooth for iPhone/iPad and Absorb for Android, with store links, QR codes on computers and a copyable Audiobookshelf server address.
+- Sign-in instructions follow the server's enabled password and SSO methods. The step appears when Audiobookshelf is configured and ready, reuses existing setup progress and reminders, and can be skipped or revisited from **Setup guide**.
+- **Publishing** settings explain the address members use on their phones and the required mobile SSO redirects. The deployment runbook covers matching existing accounts and checking registration permissions.
+
+### Upgrading
+
+- No database migrations or new dependencies.
+- Check the public Audiobookshelf address in **Settings → Publishing**. It must be reachable from members' phones.
+- For mobile SSO, add `audiobooth://oauth` and `absorb://oauth` to Audiobookshelf's **Allowed Mobile Redirect URIs** and check the identity provider's HTTPS callbacks. See the [deployment runbook](docs/06-deployment-and-recovery.md) for account matching, registration and device checks. The guide does not change authentication settings or provision accounts.
 
 ---
 

@@ -6,6 +6,7 @@ public static class SetupStepNames
     public const string Formats = "Formats";
     public const string Kindle = "Kindle";
     public const string Messaging = "Messaging";
+    public const string Audiobooks = "Audiobooks";
 }
 
 /// <param name="ShouldOpenWizard">True only until this account has first been checked, when something is unset.</param>
@@ -18,7 +19,11 @@ public sealed record UserSetupResponse(
     IReadOnlyList<UserSetupStepResponse> Steps,
     IReadOnlyList<string> ReminderSteps,
     KindleGuidanceResponse? Kindle,
-    MessagingGuidanceResponse? Messaging);
+    MessagingGuidanceResponse? Messaging,
+    AudiobookGuidanceResponse? Audiobooks = null);
+
+public sealed record AudiobookGuidanceResponse(
+    string ServerUrl, bool LocalEnabled, bool OpenIdEnabled, string OpenIdButtonText);
 
 public sealed record UserSetupStepResponse(
     string Step, bool IsAvailable, bool IsSet, bool IsCompleted, bool IsSkipped);

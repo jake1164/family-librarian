@@ -35,7 +35,9 @@
     private string CurrentPath =>
         Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/').ToLowerInvariant();
 
-    private string Message => (Steps.Contains(SetupStepNames.Kindle), Steps.Contains(SetupStepNames.Messaging)) switch
+    private string Message => Steps.Contains(SetupStepNames.Audiobooks)
+        ? "You can now set up your audiobook app" + (Steps.Count > 1 ? " and other library features." : ".")
+        : (Steps.Contains(SetupStepNames.Kindle), Steps.Contains(SetupStepNames.Messaging)) switch
     {
         (true, true) => "You can now send books to your Kindle and message the Librarian.",
         (true, false) => "You can now send books to your Kindle.",

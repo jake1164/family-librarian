@@ -341,6 +341,13 @@ can be skipped.
   enabled, Kindle when [Kindle delivery](#targeted-kindle-delivery) is configured,
   and messaging when the Matrix bot connection is enabled. With nothing to offer,
   the guide does not open.
+- **Listen to your audiobooks** appears when Audiobookshelf is enabled, its saved
+  connection test passes, a suitable phone-facing URL exists, and its public
+  login status advertises local or OIDC authentication. The optional step offers
+  AudioBooth for iPhone/iPad and Absorb for Android, with locally generated store
+  QR codes on wider screens and tappable store links on phones. Members may skip
+  installation, skip the step, or continue after reviewing the guide. Completion
+  records that the guide was reviewed, not that a phone has authenticated.
 - It opens by itself once, and only from the home page; a link to any other page
   goes where it says. **Setup guide** in the settings menu reopens it.
 - Afterwards, and for accounts that existed before this feature, a dismissible
@@ -381,6 +388,64 @@ changes how books are sent or messages delivered.
 
 Before inviting the family, walk through the guide once yourself with a new test
 account on a real phone.
+
+### Audiobook app setup and sign-in
+
+In **Settings → Publishing → Audiobookshelf**, save the address members can use
+from their phones under **Public URL**. A root or subpath is supported. If this
+is blank, the guide can reuse an HTTPS API address with a qualified DNS hostname;
+single-label, `.internal`, `.local`, IP and plain-HTTP API addresses need an
+explicit public URL. Credentials, query strings, fragments and loopback addresses
+are never offered by this guide. Check reachability from the phone's network.
+
+Family Librarian reads Audiobookshelf's unauthenticated `/status` on the server;
+only the enabled authentication methods and OIDC button label reach members.
+Successful results are cached for 30 seconds, failures for 5 seconds, with a
+three-second request timeout. When both methods are enabled, the guide prefers
+SSO. Local-only installations are told to use their Audiobookshelf credentials.
+No Family Librarian password, API token or account list is shared with the apps.
+
+Family Librarian's own OIDC sign-in links by issuer and subject, with its
+configured matching claim used as email for initial account matching. That
+creates or links **Family Librarian** accounts only. Audiobookshelf and CWA
+manage their own OIDC accounts and registration policies separately. Seeing
+the audiobook guide does not grant access to Audiobookshelf.
+
+For mobile SSO, an administrator must verify the following outside Family
+Librarian; the guide does not change these settings:
+
+1. In **Audiobookshelf → Settings → Authentication**, enable native OIDC against
+   the household identity provider. Add `audiobooth://oauth` and `absorb://oauth`
+   to **Allowed Mobile Redirect URIs**. These custom schemes belong in ABS.
+2. In the identity provider's ABS client, allow the HTTPS callbacks formed from
+   the external ABS address: `/auth/openid/callback` and
+   `/auth/openid/mobile-redirect` (include the deployment's subpath if used).
+   Authentik uses strict authorization redirect entries for these addresses;
+   keep its separate logout settings appropriate to its installed version.
+3. Check **Match existing users by** before the first SSO login. With username
+   matching, ABS usernames must equal Authentik's `preferred_username`; with
+   email matching, verify the email values and verification claims. Keep the
+   identity provider's stable subject mode. Linking should retain the existing
+   account, listening history and restrictions.
+4. ABS **Auto Register** can create an account at the first successful OIDC
+   login. It is not Family Librarian provisioning. Confirm identity-provider
+   application access, default permissions, library/tag restrictions and child
+   account access before relying on it. An unmatched login with registration
+   disabled needs an administrator; do not create a second unrestricted account
+   to work around matching. Disabling a Family Librarian account does not revoke
+   a separate ABS account or ABS-issued mobile session.
+
+See the [ABS OIDC documentation](https://audiobookshelf.org/docs/documentation/server-management/oidc-authentication/)
+and [Authentik integration guide](https://integrations.goauthentik.io/media/audiobookshelf/).
+The public status cannot establish the configured issuer, registration policy,
+matching rule, mobile allowlist or a particular member's permissions. Members
+are therefore told to ask the librarian if they lack access or sign-in fails.
+
+Before inviting members, test both apps on real devices: store installation,
+browser-to-app SSO return, an existing restricted account retaining its ID and
+permissions, the intended first-login registration policy, offline downloads
+and listening-progress sync. These external app and identity-provider flows
+are not proven by Family Librarian's automated UI tests.
 
 ## Chat assistant
 
