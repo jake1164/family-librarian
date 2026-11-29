@@ -5,6 +5,23 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ---
 
+## [v1.0.0-alpha.7.3] — 2026-11-29
+
+Books with accented titles or author names now match releases and library files that leave the accents out.
+
+### Fixes
+
+- A release or library file labeled "Cafe" now matches a request for "Café", and the other way around. This applies to accents on Latin letters in titles and author names. Previously one accent difference was treated as a typo, so the release was not chosen confidently, and two or more could stop it matching at all.
+- Accented and unaccented spellings of series names, language words such as "ungekürzt" and abridged-edition markers are recognized too.
+- Marks in other writing systems still distinguish letters. Letters such as "ø" and "ß", and Project Gutenberg catalogue search, are unchanged.
+
+### Upgrading
+
+- No database migrations and no new settings.
+- External providers: Family Librarian still sends the title as its catalogue spells it. If a source matches text literally, update the provider to also search the unaccented spelling, or releases without accents will not be returned. See the [provider protocol](docs/04-external-provider-http-protocol.md).
+
+---
+
 ## [v1.0.0-alpha.7.2] — 2026-11-28
 
 New family members get a setup guide, administrators can limit and pause new book searches and downloads, on/off settings save as soon as you click them, and a stuck Project Gutenberg catalogue refresh is fixed.
