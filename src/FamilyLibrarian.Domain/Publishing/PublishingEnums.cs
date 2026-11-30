@@ -1,5 +1,12 @@
 namespace FamilyLibrarian.Domain.Publishing;
 
+public enum CwaCapability
+{
+    Ingest = 1,
+    Opds = 2,
+    Ereader = 3
+}
+
 public enum CwaTransportMode
 {
     Local = 1,

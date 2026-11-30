@@ -119,10 +119,61 @@ public sealed class ConversationLatencyTests
     {
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
-        var tools = Tools(new FakeSearch(token => Task.Delay(Timeout.Infinite, token).ContinueWith(_ => Empty(), TaskScheduler.Default)),
-            new FakeAvailability(_ => NeverCompletes<CandidateAvailabilityResult>()));
+        var search = new FakeSearch(_ => Task.FromResult(Empty()));
+        var tools = Tools(search, new FakeAvailability(_ => NeverCompletes<CandidateAvailabilityResult>()));
 
-        await Assert.ThrowsAsync<OperationCanceledException>(() => tools.SearchBooksAsync("dune", 5, cancelled.Token));
+        var exception = await Assert.ThrowsAsync<OperationCanceledException>(() => tools.SearchBooksAsync("dune", 5, cancelled.Token));
+        Assert.AreEqual(cancelled.Token, exception.CancellationToken);
+        Assert.AreEqual(0, search.Calls, "An already-cancelled operation must not start a lookup.");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CallerCancellationDuringAnImmediateLookupWinsOverAResultOrTimeout(bool throwsTimeout)
+    {
+        using var cancelled = new CancellationTokenSource();
+        var recorder = new Recorder();
+        var search = new FakeSearch(_ =>
+        {
+            cancelled.Cancel();
+            return throwsTimeout
+                ? Task.FromException<CatalogSearchOutcome>(new TimeoutException())
+                : Task.FromResult(Found());
+        });
+        var tools = Tools(search, new FakeAvailability(_ => NeverCompletes<CandidateAvailabilityResult>()), recorder);
+
+        var exception = await Assert.ThrowsAsync<OperationCanceledException>(() => tools.SearchBooksAsync("dune", 5, cancelled.Token));
+
+        Assert.AreEqual(cancelled.Token, exception.CancellationToken);
+        Assert.AreEqual(1, search.Calls);
+        Assert.IsEmpty(recorder.Steps, "Caller cancellation must not be reported as a successful lookup or source timeout.");
+    }
+
+    [TestMethod]
+    public async Task CallerCancellationWhileWaitingForAnUncooperativeLookupStillPropagates()
+    {
+        using var cancelled = new CancellationTokenSource();
+        var pending = new TaskCompletionSource<CatalogSearchOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recorder = new Recorder();
+        var search = new FakeSearch(_ => pending.Task);
+        var tools = new ConversationBookTools(new User(), search, null!, null!, null!,
+            new FakeAvailability(_ => NeverCompletes<CandidateAvailabilityResult>()), null!, recorder,
+            new ConversationTimeBudgets(TimeSpan.FromMinutes(1), Tiny.Availability, Tiny.Details));
+
+        var lookup = tools.SearchBooksAsync("dune", 5, cancelled.Token);
+        try
+        {
+            Assert.AreEqual(1, search.Calls);
+            cancelled.Cancel();
+            var exception = await Assert.ThrowsAsync<OperationCanceledException>(() => lookup);
+            Assert.AreEqual(cancelled.Token, exception.CancellationToken);
+            Assert.IsEmpty(recorder.Steps);
+        }
+        finally
+        {
+            pending.TrySetResult(Empty());
+        }
     }
 
     [TestMethod]

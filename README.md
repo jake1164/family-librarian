@@ -181,7 +181,10 @@ in the family help cards and check audiobook sign-in as described in [First-time
 setup](docs/06-deployment-and-recovery.md#first-time-setup-for-family-members) so
 people see the right addresses and sign-in steps.
 
-For Kindle delivery, configure **Ebook delivery**, then opt in on an ebook
+Administrators enable **Settings → Publishing → Send to Kindle through CWA**
+and complete its setup guide, including CWA's outgoing mail and the family
+sender instructions. Kindle delivery has its own switch and sign-in status,
+separate from ebook publishing and OPDS. Members configure **Ebook delivery**, then opt in on an ebook
 request or choose **Send to Kindle** for a book already in the library.
 **My Kindle deliveries** includes both paths, receipt confirmation, failures,
 and retry history. Receipt notifications link to the particular attempt.

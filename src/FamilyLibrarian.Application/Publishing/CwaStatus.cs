@@ -35,7 +35,11 @@ public sealed record CwaStatus(
     DateTimeOffset? EreaderServiceAccountPasswordSetAtUtc,
     DateTimeOffset? LastTestedAtUtc,
     bool? LastTestSucceeded,
-    string? LastTestMessage)
+    string? LastTestMessage,
+    bool IsEreaderDeliveryEnabled = false,
+    CwaCapabilityHealth? IngestHealth = null,
+    CwaCapabilityHealth? OpdsHealth = null,
+    CwaCapabilityHealth? EreaderHealth = null)
 {
     /// <summary>
     /// True once ingest delivery has enough to enable. Mirrors the ingest part of
@@ -58,5 +62,8 @@ public sealed record CwaStatus(
     /// and of whether CWA ingest/OPDS is enabled, since this is a separate capability.
     /// </summary>
     public bool IsEreaderDeliveryConfigured =>
+        !string.IsNullOrWhiteSpace(OpdsBaseUrl) &&
         !string.IsNullOrWhiteSpace(EreaderServiceAccountUsername) && HasEreaderServiceAccountPassword;
 }
+
+public sealed record CwaCapabilityHealth(DateTimeOffset? TestedAtUtc, bool? Succeeded, string? Message);

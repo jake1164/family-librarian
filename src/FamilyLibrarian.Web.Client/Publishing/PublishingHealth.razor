@@ -1,0 +1,25 @@
+@using FamilyLibrarian.Contracts.Publishing
+@using FamilyLibrarian.Web.Client.Theme
+
+<MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
+         Color="@MediaTypeVisuals.PublishingHealthColor(Enabled, Configured, Health?.Succeeded, Checking)">
+    @(Enabled && Configured && !Checking && Health?.Succeeded == true ? PassedLabel :
+        MediaTypeVisuals.PublishingHealthLabel(Enabled, Configured, Health?.Succeeded, Checking))
+</MudChip>
+@if (Health?.TestedAtUtc is { } tested)
+{
+    <MudText Typo="Typo.caption" Class="mt-2 d-block">Saved settings checked @tested.ToLocalTime().ToString("g"). @Health.Message</MudText>
+}
+@if (DraftChanged)
+{
+    <MudText Typo="Typo.body2" Class="mt-2">Unsaved changes. This status describes the saved settings.</MudText>
+}
+
+@code {
+    [Parameter] public bool Enabled { get; set; } = true;
+    [Parameter] public bool Configured { get; set; } = true;
+    [Parameter] public bool Checking { get; set; }
+    [Parameter] public bool DraftChanged { get; set; }
+    [Parameter] public string PassedLabel { get; set; } = "Check passed";
+    [Parameter] public PublishingCapabilityHealthResponse? Health { get; set; }
+}

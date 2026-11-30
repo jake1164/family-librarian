@@ -34,6 +34,59 @@ internal static class CwaSettingsEndpoints
         cwaSettings.MapPost("/test", TestAllCwaConnectionsAsync);
         cwaSettings.MapPost("/test-ingest", TestCwaIngestConnectionAsync);
         cwaSettings.MapPost("/test-opds", TestCwaOpdsConnectionAsync);
+        cwaSettings.MapPut("/connection", SetConnectionAsync);
+        cwaSettings.MapPut("/ingest", SetIngestAsync);
+        cwaSettings.MapPut("/opds", SetOpdsAsync);
+        cwaSettings.MapPut("/kindle", SetKindleAsync);
+        cwaSettings.MapPut("/kindle/enabled", SetKindleEnabledAsync);
+        cwaSettings.MapPost("/check-ingest", CheckIngestAsync);
+        cwaSettings.MapPost("/check-opds", CheckOpdsAsync);
+        cwaSettings.MapPost("/check-kindle", CheckKindleAsync);
+    }
+
+    private static async Task<IResult> SetConnectionAsync(SetCwaConnectionRequest request,
+        CwaSettingsService service, CancellationToken cancellationToken) =>
+        ToCwaResult(await service.SetConnectionSettingsAsync(request.BaseUrl, request.PublicUrl, cancellationToken));
+
+    private static async Task<IResult> SetIngestAsync(SetCwaIngestRequest request,
+        CwaSettingsService service, CancellationToken cancellationToken)
+    {
+        if (!Enum.TryParse<CwaTransportMode>(request.TransportMode, true, out var mode) || !Enum.IsDefined(mode) ||
+            !Enum.TryParse<CwaSftpAuthenticationMode>(request.SftpAuthenticationMode, true, out var authentication) || !Enum.IsDefined(authentication))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["cwa"] = ["The transport or SFTP authentication mode is not valid."] });
+        }
+        return ToCwaResult(await service.SetIngestSettingsAsync(new(mode, request.LocalIngestPath, request.SftpHost,
+            request.SftpPort, request.SftpUsername, request.SftpIngestPath, authentication, request.SftpPrivateKey,
+            request.SftpPassphrase, request.SftpPassword, request.TrustedSftpHostKeyFingerprint), cancellationToken));
+    }
+
+    private static async Task<IResult> SetOpdsAsync(SetCwaOpdsRequest request,
+        CwaSettingsService service, CancellationToken cancellationToken) =>
+        ToCwaResult(await service.SetOpdsSettingsAsync(request.Username, request.Password, cancellationToken));
+
+    private static async Task<IResult> SetKindleAsync(SetCwaEreaderRequest request,
+        CwaSettingsService service, CancellationToken cancellationToken) =>
+        ToCwaResult(await service.SetEreaderSettingsAsync(request.Username, request.Password, cancellationToken));
+
+    private static async Task<IResult> SetKindleEnabledAsync(SetPublishingEnabledRequest request,
+        CwaSettingsService service, CancellationToken cancellationToken) =>
+        ToCwaResult(await service.SetEreaderEnabledAsync(request.Enabled, cancellationToken));
+
+    private static Task<IResult> CheckIngestAsync(CwaSettingsService service, CancellationToken cancellationToken) =>
+        CheckCapabilityAsync(CwaCapability.Ingest, service, cancellationToken);
+
+    private static Task<IResult> CheckOpdsAsync(CwaSettingsService service, CancellationToken cancellationToken) =>
+        CheckCapabilityAsync(CwaCapability.Opds, service, cancellationToken);
+
+    private static Task<IResult> CheckKindleAsync(CwaSettingsService service, CancellationToken cancellationToken) =>
+        CheckCapabilityAsync(CwaCapability.Ereader, service, cancellationToken);
+
+    private static async Task<IResult> CheckCapabilityAsync(CwaCapability capability,
+        CwaSettingsService service, CancellationToken cancellationToken)
+    {
+        var result = await service.TestCapabilityAsync(capability, cancellationToken);
+        return Results.Ok(new PublishingConnectionTestResponse(result.Outcome.Succeeded, result.Outcome.Message));
     }
 
     private static async Task<IResult> GetCwaSettingsAsync(
@@ -219,5 +272,12 @@ internal static class CwaSettingsEndpoints
         status.LastTestSucceeded,
         status.LastTestMessage,
         status.IsIngestConfigured,
-        status.IsEreaderDeliveryConfigured);
+        status.IsEreaderDeliveryConfigured,
+        status.IsEreaderDeliveryEnabled,
+        ToHealthResponse(status.IngestHealth),
+        ToHealthResponse(status.OpdsHealth),
+        ToHealthResponse(status.EreaderHealth));
+
+    private static PublishingCapabilityHealthResponse? ToHealthResponse(CwaCapabilityHealth? health) => health is null
+        ? null : new(health.TestedAtUtc, health.Succeeded, health.Message);
 }

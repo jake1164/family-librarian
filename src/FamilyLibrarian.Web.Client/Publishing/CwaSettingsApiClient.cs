@@ -18,6 +18,30 @@ public sealed class CwaSettingsApiClient(HttpClient httpClient, AntiforgeryToken
     public Task<CwaResult> SetSettingsAsync(SetCwaSettingsRequest request, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Put, $"{BasePath}/", request, cancellationToken);
 
+    public Task<CwaResult> SetConnectionAsync(SetCwaConnectionRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Put, $"{BasePath}/connection", request, cancellationToken);
+
+    public Task<CwaResult> SetIngestAsync(SetCwaIngestRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Put, $"{BasePath}/ingest", request, cancellationToken);
+
+    public Task<CwaResult> SetOpdsAsync(SetCwaOpdsRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Put, $"{BasePath}/opds", request, cancellationToken);
+
+    public Task<CwaResult> SetKindleAsync(SetCwaEreaderRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Put, $"{BasePath}/kindle", request, cancellationToken);
+
+    public Task<CwaResult> SetKindleEnabledAsync(bool enabled, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Put, $"{BasePath}/kindle/enabled", new SetPublishingEnabledRequest(enabled), cancellationToken);
+
+    public Task<PublishingConnectionTestResponse?> CheckIngestAsync(CancellationToken cancellationToken = default) =>
+        TestAsync("check-ingest", null, cancellationToken);
+
+    public Task<PublishingConnectionTestResponse?> CheckOpdsAsync(CancellationToken cancellationToken = default) =>
+        TestAsync("check-opds", null, cancellationToken);
+
+    public Task<PublishingConnectionTestResponse?> CheckKindleAsync(CancellationToken cancellationToken = default) =>
+        TestAsync("check-kindle", null, cancellationToken);
+
     public Task<CwaResult> SetSftpPrivateKeyAsync(string value, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Put, $"{BasePath}/sftp-key", new SetPublishingSecretRequest(value), cancellationToken);
 

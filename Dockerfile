@@ -39,7 +39,19 @@ ENV ASPNETCORE_URLS=http://+:8080
 # behind Ubuntu security fixes (CVE-2026-109518, fixed in 2.8.4ubuntu0.1); the
 # CI Trivy scan gates on fixable HIGH/CRITICAL findings. --only-upgrade is a
 # no-op once the base image already ships the fixed version.
-RUN apt-get update \
+# Use Ubuntu's Azure mirror over HTTPS, retaining Ubuntu's signing keys.
+# Bound archive retries and fail an incomplete index refresh at its source.
+RUN sed -i \
+        -e '/^URIs:/ s|http://|https://|g' \
+        -e '/^URIs:/ s|https://archive\.ubuntu\.com/ubuntu/|https://azure.archive.ubuntu.com/ubuntu/|g' \
+        -e '/^URIs:/ s|https://security\.ubuntu\.com/ubuntu/|https://azure.archive.ubuntu.com/ubuntu/|g' \
+        /etc/apt/sources.list.d/ubuntu.sources \
+    && printf '%s\n' \
+        'Acquire::Retries "3";' \
+        'Acquire::https::Timeout "30";' \
+        'APT::Update::Error-Mode "any";' \
+        > /etc/apt/apt.conf.d/80-family-librarian-build \
+    && apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade apt libapt-pkg6.0t64 \
     && apt-get install -y --no-install-recommends bzip2 libgssapi-krb5-2 \
     && rm -rf /var/lib/apt/lists/* \

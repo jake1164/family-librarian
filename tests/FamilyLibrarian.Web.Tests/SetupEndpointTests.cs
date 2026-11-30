@@ -46,7 +46,7 @@ public sealed class SetupEndpointTests
         Assert.IsTrue(seen.WizardSeen);
         Assert.IsFalse(seen.ShouldOpenWizard);
 
-        await ConfigureKindleDeliveryAsync(admin);
+        await ConfigureKindleDeliveryAsync(fixture, admin);
 
         var later = await GetMineAsync(user);
         Assert.IsFalse(later.ShouldOpenWizard);
@@ -67,7 +67,7 @@ public sealed class SetupEndpointTests
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         using var user = await WithTokenAsync(await fixture.CreateUserClientAsync());
         using var admin = await WithTokenAsync(await fixture.CreateAdminClientAsync());
-        await ConfigureKindleDeliveryAsync(admin);
+        await ConfigureKindleDeliveryAsync(fixture, admin);
 
         var added = await user.PutAsJsonAsync(
             "/api/v1/me/delivery/kindle", new SetKindleAddressRequest("reader@kindle.com", null, true));
@@ -106,7 +106,7 @@ public sealed class SetupEndpointTests
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         using var user = await WithTokenAsync(await fixture.CreateUserClientAsync());
         using var admin = await WithTokenAsync(await fixture.CreateAdminClientAsync());
-        await ConfigureKindleDeliveryAsync(admin);
+        await ConfigureKindleDeliveryAsync(fixture, admin);
         await ConfigureMatrixAsync(fixture);
 
         Assert.AreEqual(HttpStatusCode.Forbidden, (await user.GetAsync(Guidance)).StatusCode);
@@ -194,7 +194,7 @@ public sealed class SetupEndpointTests
     private static async Task<UserSetupResponse> GetMineAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<UserSetupResponse>(Mine))!;
 
-    private static async Task ConfigureKindleDeliveryAsync(HttpClient admin)
+    private static async Task ConfigureKindleDeliveryAsync(WebTestFixture fixture, HttpClient admin)
     {
         var settings = await admin.PutAsJsonAsync("/api/v1/admin/publishing/cwa/", new SetCwaSettingsRequest(
             "Local", "/data/cwa-ingest", null, null, null, null, "PrivateKey", "http://cwa.example.test", null, null,
@@ -204,6 +204,15 @@ public sealed class SetupEndpointTests
             "/api/v1/admin/publishing/cwa/ereader-service-account-password",
             new SetPublishingSecretRequest("delivery-password"));
         Assert.AreEqual(HttpStatusCode.OK, password.StatusCode);
+        var configured = await admin.GetFromJsonAsync<CwaSettingsResponse>("/api/v1/admin/publishing/cwa/");
+        Assert.IsNotNull(configured);
+        Assert.IsFalse(configured.IsEreaderDeliveryEnabled, "Saving credentials alone must not enable Kindle.");
+        // Seed enablement explicitly; the real switch's sign-in test needs CWA.
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var cwa = await database.CwaSettings.SingleAsync();
+        cwa.SetEreaderDeliveryEnabled(true, null, DateTimeOffset.UtcNow);
+        await database.SaveChangesAsync();
     }
 
     // Saved directly: enabling through the endpoint would need a live homeserver to pass the connection test.
