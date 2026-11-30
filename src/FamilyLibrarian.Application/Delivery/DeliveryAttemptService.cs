@@ -257,8 +257,8 @@ public sealed class DeliveryAttemptService(
         bool confirmPossibleDuplicate = false)
     {
         var attempt = await repository.FindAsync(attemptId, cancellationToken);
-        if (attempt is null || !DeliveryRetryPolicy.CanRetry(attempt.Status, attempt.ConfirmationStatus) ||
-            (attempt.Status == DeliveryAttemptStatus.SubmissionUnknown && !confirmPossibleDuplicate))
+        if (attempt is null || !DeliveryRetryPolicy.CanAdminRetry(attempt.Status, attempt.ConfirmationStatus) ||
+            (DeliveryRetryPolicy.RequiresAdminDuplicateConfirmation(attempt.Status, attempt.ConfirmationStatus) && !confirmPossibleDuplicate))
         {
             return false;
         }

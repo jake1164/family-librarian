@@ -846,7 +846,9 @@ personal delivery API, irrespective of whether `RequestId` exists. History
 exposes the latest attempt ID, retry eligibility, earliest automatic retry time
 and exhaustion. Receipt notifications link directly to the attempt. The admin
 support projection adds recipient identity, stored title, receipt state/time and
-supersession; admins may explicitly retry Submitted + ReportedMissing, while
+supersession; admins may explicitly retry Submitted + ReportedMissing, or
+resend Submitted + Unconfirmed after duplicate confirmation. The latter leaves
+the recipient's receipt answer unchanged and requires `confirmPossibleDuplicate=true`.
 Submitted + Confirmed is not retryable. Request withdrawal or disabled targets
 still prevent dispatch through the shared eligibility check.
 

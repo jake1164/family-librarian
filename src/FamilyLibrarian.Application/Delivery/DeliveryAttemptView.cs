@@ -10,8 +10,8 @@ namespace FamilyLibrarian.Application.Delivery;
 /// null for the existing-book fast path, which has no <c>BookRequest</c> at
 /// all. Requester identity is joined here specifically because this is an
 /// administrator-only view (mirroring <c>AdminBookRequestView</c>) -- the
-/// recipient's Kindle address itself is never included; it lives only on
-/// <c>DeliveryTarget</c>, which this view does not join.
+/// current Kindle target is included for support, explicitly separate from
+/// historical send evidence: attempts did not retain the dispatched address.
 /// </remarks>
 public sealed record DeliveryAttemptView(
     Guid Id,
@@ -30,9 +30,15 @@ public sealed record DeliveryAttemptView(
     DeliveryConfirmationStatus ConfirmationStatus,
     DateTimeOffset? ConfirmedAtUtc,
     bool IsLatest,
-    bool IsRetryable)
+    bool IsRetryable,
+    string Provider,
+    string BookFormat,
+    bool Convert,
+    DateTimeOffset? StartedAtUtc,
+    string? CurrentTargetAddress,
+    bool? CurrentTargetEnabled)
 {
-    public bool CanRetry => IsLatest && DeliveryRetryPolicy.CanRetry(Status, ConfirmationStatus);
+    public bool CanRetry => IsLatest && DeliveryRetryPolicy.CanAdminRetry(Status, ConfirmationStatus);
     public DateTimeOffset? NextAutomaticRetryAtUtc => DeliveryRetryPolicy.NextAutomaticRetryAt(
         Status, IsRetryable, AttemptNumber, CompletedAtUtc, IsLatest);
     public bool AutomaticRetriesExhausted => IsLatest && Status == DeliveryAttemptStatus.Failed &&

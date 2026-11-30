@@ -13,6 +13,14 @@ public static class DeliveryRetryPolicy
         status is DeliveryAttemptStatus.Failed or DeliveryAttemptStatus.SubmissionUnknown ||
         (status == DeliveryAttemptStatus.Submitted && confirmation == DeliveryConfirmationStatus.ReportedMissing);
 
+    public static bool CanAdminRetry(DeliveryAttemptStatus status, DeliveryConfirmationStatus confirmation) =>
+        CanRetry(status, confirmation) ||
+        (status == DeliveryAttemptStatus.Submitted && confirmation == DeliveryConfirmationStatus.Unconfirmed);
+
+    public static bool RequiresAdminDuplicateConfirmation(DeliveryAttemptStatus status, DeliveryConfirmationStatus confirmation) =>
+        status == DeliveryAttemptStatus.SubmissionUnknown ||
+        (status == DeliveryAttemptStatus.Submitted && confirmation == DeliveryConfirmationStatus.Unconfirmed);
+
     public static DateTimeOffset? NextAutomaticRetryAt(DeliveryAttemptStatus status, bool retryable,
         int attemptNumber, DateTimeOffset? completedAt, bool latest) =>
         latest && status == DeliveryAttemptStatus.Failed && retryable && attemptNumber < MaxAttempts && completedAt is { } completed

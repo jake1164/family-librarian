@@ -620,16 +620,24 @@ latest one. Repeated retry commands on an old attempt cannot create another send
 | --- | --- |
 | Waiting to send / Sending | Durable work exists. The worker recovers pending work at startup and every five minutes. |
 | Delivery failed | Read the reason. Login/configuration problems require correction; safely retryable failures show their earliest retry time or exhaustion. Recipient eligibility is rechecked before dispatch. |
-| Sent — receipt unconfirmed | CWA acknowledged the submission. Check CWA's mail task/logs, Amazon rejection/verification messages, the approved sender and recipient address, and the device's connectivity/sync. This is not proof of arrival. |
+| Sent — receipt unconfirmed | CWA acknowledged the queued submission. Check CWA's mail task/logs, Amazon rejection/verification messages, the approved sender and recipient address, and the device's connectivity/sync. This is not proof of successful SMTP delivery or arrival. An administrator can choose **Resend to Kindle**, then **Confirm resend** after checking for a possible duplicate. |
 | Sent, but not received | The recipient reported missing. The latest attempt offers Retry to the owner and administrator after investigating the cause. |
 | Received | The recipient confirmed arrival; no retry is offered. |
-| Send outcome unknown | Submission may have succeeded. Check receipt and CWA activity before selecting **Resend (may create a duplicate)**. This state never automatically retries. |
+| Send outcome unknown | Submission may have succeeded. Check receipt and CWA activity before choosing a resend and confirming the possible duplicate (**Resend to Kindle** in Publishing activity). This state never automatically retries. |
 | Cancelled / Superseded | No send will be resumed from that row. Inspect the latest attempt and current target/account/participation settings. |
 
 In **Publishing activity → Ebooks → Kindle**, administrators see the stored book
 title (or library reference for older untitled rows), recipient identity, attempt
 number, submission and receipt states, receipt time, supersession and automatic
-retry timing/exhaustion. Only the latest eligible attempt offers Retry. Open
+retry timing/exhaustion. **Send details and attempt history** includes earlier
+attempts and their failures, queued/started/completed times, format, conversion
+choice and library reference. The current saved Kindle address is shown for
+support; historical attempts did not retain the address used, so it is not proof
+of a past send's destination. CWA's later SMTP task outcome is not available to
+Family Librarian. A `Name or service not known` mail-task error points to hostname
+resolution: check CWA's SMTP hostname and DNS from its container before retrying.
+Only the latest eligible attempt offers Retry or Resend. Confirmed receipt is
+never overwritten by an administrator's resend. Open
 pages refresh on committed delivery changes and reconnect; one participant's
 receipt does not broadcast to other participants of the shared request.
 

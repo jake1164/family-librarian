@@ -28,6 +28,70 @@ namespace FamilyLibrarian.Web.Tests;
 public sealed class PublishingQueueEndpointTests
 {
     [TestMethod]
+    public async Task AdminUnconfirmedResendRequiresExplicitConsentAndPreservesHistoryAndPrivacy()
+    {
+        await using var isolated = await WebTestFixture.CreateAsync();
+        var fixture = WebTestFixture.Require(isolated);
+        await using var factory = new FamilyLibrarianAppFactory(fixture.ConnectionString, services =>
+        {
+            services.RemoveAll<IEbookDeliveryProvider>();
+            services.AddSingleton<IEbookDeliveryProvider>(new DeterministicEbookDeliveryProvider());
+        });
+        using var admin = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsAdminAsync(admin);
+        using var owner = await fixture.CreateUserClientAsync();
+        owner.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(owner));
+        Guid id;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var user = await database.Users.SingleAsync(row => row.Email == WebTestFixture.UserEmail);
+            var now = DateTimeOffset.UtcNow;
+            var target = new DeliveryTarget(user.Id, DeliveryTargetProvider.CwaKindleEmail, "Kindle", "current@kindle.com", now);
+            var attempt = new DeliveryAttempt(null, user.Id, target.Id, "cwa", "42", "epub", false, 3, now, "Support book");
+            attempt.TransitionTo(DeliveryAttemptStatus.Submitting, now);
+            attempt.TransitionTo(DeliveryAttemptStatus.Submitted, now);
+            database.DeliveryTargets.Add(target);
+            database.DeliveryAttempts.Add(attempt);
+            await database.SaveChangesAsync();
+            id = attempt.Id;
+        }
+        var retryPath = $"/api/v1/admin/publishing/delivery-attempts/{id}/retry";
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await owner.PostAsync(retryPath + "?confirmPossibleDuplicate=true", null)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await admin.PostAsync(retryPath + "?confirmPossibleDuplicate=true", null)).StatusCode);
+        admin.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(admin));
+        Assert.IsFalse((await admin.PostAsync(retryPath, null)).IsSuccessStatusCode);
+
+        var queue = await admin.GetFromJsonAsync<PublishingQueueResponse>("/api/v1/admin/publishing/queue");
+        var sent = queue!.DeliveryAttempts.Single(a => a.Id == id);
+        Assert.IsTrue(sent.CanRetry);
+        Assert.AreEqual("current@kindle.com", sent.CurrentTargetAddress);
+        Assert.AreEqual(true, sent.CurrentTargetEnabled);
+        Assert.AreEqual("cwa", sent.Provider);
+        Assert.AreEqual("epub", sent.BookFormat);
+        Assert.IsFalse(sent.Convert);
+        Assert.IsNotNull(sent.StartedAtUtc);
+        Assert.IsNotNull(sent.CompletedAtUtc);
+
+        (await admin.PostAsync(retryPath + "?confirmPossibleDuplicate=true", null)).EnsureSuccessStatusCode();
+        (await admin.PostAsync(retryPath + "?confirmPossibleDuplicate=true", null)).EnsureSuccessStatusCode();
+        queue = await admin.GetFromJsonAsync<PublishingQueueResponse>("/api/v1/admin/publishing/queue");
+        var history = queue!.DeliveryAttempts.Where(a => a.DeliveryId == sent.DeliveryId).ToArray();
+        Assert.HasCount(2, history, "A repeated stale command reuses the successor.");
+        Assert.AreEqual("Unconfirmed", history.Single(a => a.Id == id).ConfirmationStatus);
+        Assert.IsNull(history.Single(a => a.Id == id).ConfirmedAtUtc);
+        Assert.IsFalse(history.Single(a => a.Id == id).CanRetry);
+        var latest = history.Single(a => a.IsLatest);
+        Assert.AreEqual(4, latest.AttemptNumber);
+        Assert.AreEqual("Submitted", latest.Status);
+
+        (await owner.PostAsync($"/api/v1/me/delivery/kindle/attempts/{latest.Id}/confirm-received", null)).EnsureSuccessStatusCode();
+        Assert.IsFalse((await admin.PostAsync($"/api/v1/admin/publishing/delivery-attempts/{latest.Id}/retry?confirmPossibleDuplicate=true", null)).IsSuccessStatusCode);
+        var personal = await owner.GetStringAsync($"/api/v1/me/delivery/kindle/attempts/{id}");
+        Assert.IsFalse(personal.Contains("currentTargetAddress", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public async Task PersonalHistoryIsPrivateAndAdminsCanSupportReportedMissingStandaloneBooks()
     {
         await using var isolated = await WebTestFixture.CreateAsync();

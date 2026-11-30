@@ -89,5 +89,11 @@ internal static class PublishingQueueEndpoints
         view.CanRetry,
         view.NextAutomaticRetryAtUtc,
         view.AutomaticRetriesExhausted,
-        view.NeedsAttention);
+        view.NeedsAttention,
+        view.Provider,
+        view.BookFormat,
+        view.Convert,
+        view.StartedAtUtc,
+        view.CurrentTargetAddress,
+        view.CurrentTargetEnabled);
 }

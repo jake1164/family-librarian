@@ -176,11 +176,26 @@ else
                     }
                     @if (attempt.CanRetry)
                     {
-                        <MudButton Variant="Variant.Outlined" Class="mt-2" Disabled="@(busyId == attempt.Id)"
-                                   OnClick="@(() => RetryDeliveryAttemptAsync(attempt.Id, attempt.Status == "SubmissionUnknown"))">
-                            @(attempt.Status == "SubmissionUnknown" ? "Resend (may create a duplicate)" : "Retry")
-                        </MudButton>
+                        @if (resendConfirmationId == attempt.Id)
+                        {
+                            <MudAlert Severity="Severity.Warning" Class="mt-2">
+                                CWA may already have emailed this book. Check its email tasks/logs and the Kindle first.
+                                Resending uses the recipient's current saved Kindle address and may create a duplicate.
+                                <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">Current saved Kindle address: @(attempt.CurrentTargetAddress ?? "Unavailable")</MudText>
+                                <MudButton Color="Color.Primary" Disabled="@(busyId is not null)"
+                                           OnClick="@(() => RetryDeliveryAttemptAsync(attempt.Id, true))">Confirm resend</MudButton>
+                                <MudButton Disabled="@(busyId is not null)" OnClick="@(() => resendConfirmationId = null)">Cancel</MudButton>
+                            </MudAlert>
+                        }
+                        else
+                        {
+                            <MudButton Variant="Variant.Outlined" Class="mt-2" Disabled="@(busyId is not null)"
+                                       OnClick="@(() => RequestRetryAsync(attempt))">
+                                @(RequiresDuplicateConfirmation(attempt) ? "Resend to Kindle" : "Retry")
+                            </MudButton>
+                        }
                     }
+                    <KindleAttemptHistory Attempts="@AttemptHistory(attempt.DeliveryId)" />
                 </MudPaper>
             }
         </MudStack>
@@ -192,6 +207,22 @@ else
     private bool loadFailed;
     private Guid? busyId;
     private bool showOnlyAttention;
+    private Guid? resendConfirmationId;
+
+    private IReadOnlyList<DeliveryAttemptResponse> AttemptHistory(Guid deliveryId) =>
+        queue?.DeliveryAttempts.Where(a => a.DeliveryId == deliveryId).OrderByDescending(a => a.AttemptNumber).ToArray() ?? [];
+
+    private static bool RequiresDuplicateConfirmation(DeliveryAttemptResponse attempt) =>
+        attempt.Status == "SubmissionUnknown" ||
+        (attempt.Status == "Submitted" && attempt.ConfirmationStatus == "Unconfirmed");
+
+    private Task RequestRetryAsync(DeliveryAttemptResponse attempt)
+    {
+        if (busyId is not null) return Task.CompletedTask;
+        if (!RequiresDuplicateConfirmation(attempt)) return RetryDeliveryAttemptAsync(attempt.Id, false);
+        resendConfirmationId = attempt.Id;
+        return Task.CompletedTask;
+    }
 
     private int AttentionCount => queue?.DeliveryAttempts.Count(a => a.NeedsAttention) ?? 0;
 
@@ -272,6 +303,7 @@ else
 
     private async Task RetryDeliveryAttemptAsync(Guid id, bool confirmPossibleDuplicate)
     {
+        if (busyId is not null) return;
         busyId = id;
         try
         {
@@ -281,6 +313,8 @@ else
                 Snackbar.Failed("That retry could not be sent.");
                 return;
             }
+            resendConfirmationId = null;
+            Snackbar.Add("Delivery attempt processed. Check its updated status below.", Severity.Info);
         }
         catch (HttpRequestException)
         {
