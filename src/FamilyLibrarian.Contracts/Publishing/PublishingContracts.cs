@@ -47,7 +47,11 @@ public sealed record CwaSettingsResponse(
     bool? LastTestSucceeded,
     string? LastTestMessage,
     bool IsIngestConfigured,
-    bool IsEreaderDeliveryConfigured);
+    bool IsEreaderDeliveryConfigured,
+    bool IsEreaderDeliveryEnabled = false,
+    PublishingCapabilityHealthResponse? IngestHealth = null,
+    PublishingCapabilityHealthResponse? OpdsHealth = null,
+    PublishingCapabilityHealthResponse? EreaderHealth = null);
 
 public sealed record SetCwaSettingsRequest(
     string TransportMode,

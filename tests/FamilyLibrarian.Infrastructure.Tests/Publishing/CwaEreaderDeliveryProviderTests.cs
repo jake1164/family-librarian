@@ -18,6 +18,20 @@ public sealed class CwaEreaderDeliveryProviderTests
     private static readonly DateTimeOffset Now = new(2026, 9, 7, 12, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
+    public async Task DisabledKindleBlocksDispatchWithCredentialsRetained()
+    {
+        var context = new TestContext();
+        context.Configure();
+        context.Settings.SetEreaderDeliveryEnabled(false, null, Now);
+
+        Assert.IsFalse(await context.Provider.CanDeliverAsync(CancellationToken.None));
+        var result = await context.Provider.DeliverAsync("42", "EPUB", false, "reader@kindle.com", CancellationToken.None);
+        Assert.AreEqual(EbookDeliveryStatus.NotConfigured, result.Status);
+        Assert.IsNull(context.SessionClient.LastSettings, "A disabled feature must never contact CWA to dispatch.");
+        Assert.IsTrue(context.Settings.HasEreaderServiceAccountPassword);
+    }
+
+    [TestMethod]
     public async Task NoSettingsRowAtAllIsNotConfiguredAndDoesNotThrow()
     {
         var context = new TestContext();
@@ -145,6 +159,7 @@ public sealed class CwaEreaderDeliveryProviderTests
                 CwaSftpAuthenticationMode.PrivateKey, "https://cwa.example.test", null, null, "service-account",
                 null, Now);
             Settings.SetEreaderServiceAccountPassword("protected-password", 1, null, null, Now);
+            Settings.SetEreaderDeliveryEnabled(true, null, Now);
             SettingsStore.Settings = Settings;
         }
     }

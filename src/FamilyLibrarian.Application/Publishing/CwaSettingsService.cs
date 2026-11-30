@@ -6,13 +6,14 @@ using FamilyLibrarian.Domain.Publishing;
 namespace FamilyLibrarian.Application.Publishing;
 
 /// <summary>The administrative commands behind the CWA settings panel, mirroring <c>ProviderAdminService</c>'s shape.</summary>
-public sealed class CwaSettingsService(
+public sealed partial class CwaSettingsService(
     ICwaSettingsStore store,
     ICredentialProtector protector,
     ICwaConnectionTester connectionTester,
     IAuditWriter audit,
     ICurrentUser currentUser,
-    IClock clock)
+    IClock clock,
+    ICwaEreaderSessionClient? ereaderSessionClient = null)
 {
     private const string SftpPrivateKeyPurpose = PublishingSecretPurposes.CwaSftpPrivateKey;
     private const string SftpPassphrasePurpose = PublishingSecretPurposes.CwaSftpPassphrase;
@@ -245,9 +246,25 @@ public sealed class CwaSettingsService(
         CancellationToken cancellationToken)
     {
         var settings = await store.GetOrCreateAsync(cancellationToken);
-        var outcome = await connectionTester.TestAsync(settings, target, cancellationToken);
-
-        settings.RecordTestResult(outcome.Succeeded, outcome.Message, currentUser.UserId, clock.UtcNow);
+        ConnectionTestOutcome outcome;
+        if (target == CwaConnectionTestTarget.All)
+        {
+            var ingest = await TestSavedCapabilityAsync(settings, CwaCapability.Ingest, cancellationToken);
+            var opds = await TestSavedCapabilityAsync(settings, CwaCapability.Opds, cancellationToken);
+            outcome = new ConnectionTestOutcome(ingest.Succeeded && opds.Succeeded,
+                $"Ingest: {ingest.Message} OPDS: {opds.Message}",
+                ingest.RequiresSftpHostKeyTrust, ingest.SftpHostKeyFingerprint);
+            settings.RecordTestResult(outcome.Succeeded, outcome.Message, currentUser.UserId, clock.UtcNow);
+        }
+        else
+        {
+            outcome = await TestSavedCapabilityAsync(settings,
+                target == CwaConnectionTestTarget.Ingest ? CwaCapability.Ingest : CwaCapability.Opds, cancellationToken);
+            if (!outcome.Succeeded)
+            {
+                settings.RecordTestResult(false, outcome.Message, currentUser.UserId, clock.UtcNow);
+            }
+        }
         await store.SaveChangesAsync(cancellationToken);
 
         await audit.WriteAsync(
@@ -448,7 +465,11 @@ public sealed class CwaSettingsService(
             settings.EreaderServiceAccountPasswordSetAtUtc,
             settings.LastTestedAtUtc,
             settings.LastTestSucceeded,
-            settings.LastTestMessage);
+            settings.LastTestMessage,
+            settings.IsEreaderDeliveryEnabled,
+            new(settings.IngestLastTestedAtUtc, settings.IngestLastTestSucceeded, settings.IngestLastTestMessage),
+            new(settings.OpdsLastTestedAtUtc, settings.OpdsLastTestSucceeded, settings.OpdsLastTestMessage),
+            new(settings.EreaderLastTestedAtUtc, settings.EreaderLastTestSucceeded, settings.EreaderLastTestMessage));
 
     private static string? GetDeliveryConfigurationError(
         CwaTransportMode transportMode,
@@ -548,14 +569,13 @@ public sealed class CwaSettingsService(
             return requirementError;
         }
 
-        // LastTestSucceeded is reset to null by every settings/secret mutation
-        // (CwaSettings.ResetTestResult()), so this is specifically "a successful
+        // LastTestSucceeded is reset by changes to ingest or OPDS, so this is specifically "a successful
         // test for the *currently saved* configuration," not a stale pass from
         // before the last edit.
         if (settings.LastTestSucceeded != true)
         {
             return "Test the connection (ingest and OPDS) and confirm it succeeds before enabling CWA. " +
-                   "Any settings change since the last test invalidates it.";
+                   "An ingest or OPDS settings change since the last test invalidates it.";
         }
 
         return null;

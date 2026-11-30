@@ -227,6 +227,15 @@ ingest connection test. A deployment with a working ingest transport but no
 reachable OPDS endpoint will keep re-acquiring books CWA already has and will
 never confirm that an ingested file actually imported successfully.
 
+In **Settings → Publishing**, enter the shared server address under **CWA
+connection**. Configure the ingest transport under **Publish ebooks to CWA**
+and catalog credentials under **CWA catalog / OPDS**. The publishing switch
+requires saved ingest and OPDS settings and a passing combined check. Each
+section saves only its own fields and credentials. Ingest, OPDS and Kindle
+have independent check results and timestamps; changing a connection or
+credential invalidates the checks that depend on it. An ingest write check
+does not prove that a book imported, and an OPDS check does not test Kindle.
+
 Audiobookshelf is the initial permanent audiobook store. Back up its persistent
 configuration and library volumes separately from PostgreSQL, and test their
 restore with the same care. These are initial adapters, not an exclusive list:
@@ -358,7 +367,8 @@ Two cards hold what members are told. Everything in them is visible to **every
 signed-in user**, so never enter a password or registration token. Neither card
 changes how books are sent or messages delivered.
 
-**Settings → Publishing → Kindle setup help for family members**
+**Settings → Publishing → Send to Kindle through CWA → Set up Kindle delivery
+→ Kindle setup help for family members**
 
 - **Kindle sender address:** the From address in CWA's email settings, which each
   member approves in Amazon. While it is blank, members are told to ask an
@@ -576,22 +586,35 @@ Communications SMTP settings serve a different purpose.
    differ from the service account's own saved address. These checks are
    enforced by CWA's [targeted-send route](https://github.com/crocodilestick/Calibre-Web-Automated/blob/main/cps/web.py).
    Labels vary by installed CWA release; verify those permissions after an upgrade.
-3. In Family Librarian **Publishing settings**, expand CWA and configure its
-   base URL in the OPDS section, then save the dedicated **E-reader delivery
-   service account** username/password. Catalog OPDS credentials are separate.
+3. In Family Librarian **Publishing settings**, save the site root under **CWA
+   connection**. Open **Send to Kindle through CWA → Set up Kindle delivery**
+   and save the dedicated service account username/password. This save changes
+   only the Kindle account. Catalog OPDS credentials are separate.
    CWA ingest configuration is also separate from sending an existing book.
    The e-reader account requires a reachable form-login endpoint; an interactive
    SSO-only login is not sufficient for this integration.
-   Until the base URL, username and password are all saved, **Ebook delivery**
+   Until Kindle is enabled with a saved base URL, username and password, **Ebook delivery**
    says Kindle delivery isn't available: users can't add a Kindle address or
    run the sign-in test, and book pages offer no Kindle sends. An address saved
    earlier is kept and can still be edited or disabled.
-4. On the same page, fill in **Kindle setup help for family members**; see
+4. In that Kindle section, fill in **Kindle setup help for family members**; see
    [First-time setup](#first-time-setup-for-family-members).
-5. Use **Ebook delivery → Test service sign-in** to verify saved credentials.
+5. Use **Test service sign-in** in the Kindle section to verify saved credentials,
+   then enable **Send to Kindle**. Enabling also checks the saved sign-in.
    This does not verify send permissions, mail delivery, or on-device arrival.
    Make the first actual send with one intended recipient and one suitable book,
    then confirm it on the device before broad use.
+
+The Kindle switch is independent of ebook publishing and is enforced by the
+host when determining availability and dispatching a send. Turning it off
+retains credentials, member targets and attempt history; new sends are refused.
+An already dispatched CWA mail task cannot be recalled by turning the switch
+off. New installations start with Kindle off. The upgrade preserves availability
+for installations that already had all three required Kindle connection fields;
+it does not label those credentials as tested. The setup checklist marks CWA
+mail configuration, permissions and Amazon approval as manual checks. The
+background health check tests sign-in for enabled Kindle delivery even when
+ebook publishing is off, and never sends a book.
 
 ### Recipient setup and use
 

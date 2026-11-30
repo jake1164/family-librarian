@@ -14,7 +14,7 @@
 
 <MudText Typo="Typo.h4" GutterBottom="true">Publishing settings</MudText>
 <MudText Typo="Typo.body1" Class="mb-4">
-    Configure where approved files are published. Publishing activity is shown
+    Configure ebook publishing, catalog access, Kindle delivery and audiobook publishing separately. Activity is shown
     separately in the administrator workspace. Live health updates preserve unsaved form values.
     Save to apply your edits; reload this page to load configuration changes made by another administrator.
 </MudText>
@@ -29,60 +29,37 @@ else if (cwa is null)
 }
 else
 {
-    // Needs setup: ingest delivery isn't configured enough for SetEnabledAsync to
-    // accept turning CWA on.
-    var cwaNeedsSetup = !cwa.IsIngestConfigured;
-    // The delivery/OPDS panels track Enabled directly — off means collapsed to
-    // just the name and description. expandedSetup covers the one case that
-    // would otherwise be a dead end: flipping the switch while unconfigured
-    // (see SetCwaEnabledAsync) reveals the panels instead of calling an API
-    // that would only reject it.
-    var cwaExpanded = cwa.IsEnabled || expandedSetup.Contains("cwa");
+    <MudPaper Class="pa-4 mb-4" Elevation="1" id="cwa-connection">
+        <MudText Typo="Typo.h6">CWA connection</MudText>
+        <MudText Typo="Typo.body2" Class="my-2">One server address shared by ebook publishing, the OPDS catalog and Kindle delivery. Each capability below has its own setup and checks.</MudText>
+        <MudText Typo="Typo.body2">@(string.IsNullOrWhiteSpace(cwa.OpdsBaseUrl) ? "No CWA server address saved." : $"Saved server: {cwa.OpdsBaseUrl}")</MudText>
+        <MudButton OnClick="@(() => ToggleSetup("connection"))" Color="Color.Primary" aria-expanded="@expandedSetup.Contains("connection")">Configure CWA connection</MudButton>
+        @if (expandedSetup.Contains("connection"))
+        {
+            <MudStack Spacing="3" Class="mt-3">
+                <MudTextField Immediate="true" T="string" Label="CWA site root URL" @bind-Value="cwaOpdsBaseUrl" Placeholder="https://books.example.com" HelperText="The address Family Librarian connects to. Include any site subpath, but do not add /opds." Disabled="@cwaBusy" />
+                <MudTextField Immediate="true" T="string" Label="Public URL (optional)" @bind-Value="cwaPublicUrl" Placeholder="https://books.example.com" HelperText="The address family members open in a browser, if different. Blank reuses the site root URL." Disabled="@cwaBusy" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@cwaBusy" OnClick="SaveCwaConnectionAsync">Save CWA connection</MudButton>
+            </MudStack>
+        }
+        @if (ConnectionDirty)
+        {
+            <MudText Typo="Typo.body2">Unsaved connection changes. Tests and enable switches use the saved address.</MudText>
+        }
+    </MudPaper>
 
-    <MudPaper Class="pa-4 mb-6" Elevation="1">
-        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-            <MudText Typo="Typo.h6">CWA (ebook library)</MudText>
-            @if (cwaNeedsSetup)
-            {
-                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">
-                    Needs setup
-                </MudChip>
-            }
-            else if (cwa.IsEnabled)
-            {
-                <MudChip T="string" Size="Size.Small" Color="@CwaHealthColor">@CwaHealthLabel</MudChip>
-            }
-
+    <MudPaper Class="pa-4 mb-4" Elevation="1" id="cwa-publishing">
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
+            <MudText Typo="Typo.h6">Publish ebooks to CWA</MudText>
             <MudSpacer />
-
-            <SettingSwitch Value="cwa.IsEnabled" Changing="SetCwaEnabledAsync" Disabled="@cwaBusy" AlignEnd="true"
-                           WorkingText="@(cwa.LastTestSucceeded == true ? "Saving…" : "Testing the connection…")"
-                           Label="@(cwa.IsEnabled ? "Enabled" : "Disabled")" aria-label="CWA" />
+            <SettingSwitch Value="cwa.IsEnabled" Changing="SetCwaEnabledAsync" Disabled="@cwaBusy" AlignEnd="true" Label="@(cwa.IsEnabled ? "Enabled" : "Disabled")" WorkingText="Testing saved publishing settings…" aria-label="CWA" />
         </MudStack>
-
-        @if (!cwaExpanded)
+        <MudText Typo="Typo.body2" Class="my-2">Place approved ebooks in CWA's watched ingest directory using a mounted path or SFTP. Enabling publishing also requires the OPDS catalog below. This switch does not control Kindle delivery.</MudText>
+        <PublishingHealth Enabled="cwa.IsEnabled" Configured="cwa.IsIngestConfigured" Health="cwa.IngestHealth" Checking="cwaHealthChecking" DraftChanged="IngestDirty" PassedLabel="Ingest writable" />
+        <MudButton Color="Color.Primary" OnClick="@(() => ToggleSetup("cwa"))" aria-expanded="@expandedSetup.Contains("cwa")">Configure ebook publishing</MudButton>
+        @if (expandedSetup.Contains("cwa"))
         {
-            <MudText Typo="Typo.body2" Class="mt-3 mb-3">
-                Publish approved ebooks straight into CWA's library, over a local path or SFTP,
-                with an OPDS connection to verify imports.
-            </MudText>
-        }
-        @if (!cwa.IsEnabled)
-        {
-            <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="@(() => ToggleSetup("cwa"))">
-                @(cwaExpanded ? "Hide CWA settings" : "Show CWA settings")
-            </MudButton>
-        }
-        @if (cwaExpanded)
-        {
-        <MudDivider Class="my-3" />
-
-        <MudPaper Outlined="true" Class="pa-4 mb-4">
-            <MudText Typo="Typo.h6" GutterBottom="true">Ebook delivery</MudText>
-            <MudText Typo="Typo.body2" Class="mb-3">
-                Choose how Family Librarian places an approved ebook in CWA's ingest directory.
-                Test checks the values currently in this form without saving them. Save is the only action that stores delivery settings or credentials.
-            </MudText>
+            <MudText Typo="Typo.body2" Class="my-3">Save applies only ingest settings and its credentials. The local/SFTP test uses this form without saving. Test publishing setup checks saved ingest and OPDS together; it never tests Kindle.</MudText>
             <MudSelect T="string" Label="Delivery method" @bind-Value="cwaTransportMode" Disabled="@cwaBusy">
                 <MudSelectItem Value="@("Local")">Local path (same host / mounted share)</MudSelectItem>
                 <MudSelectItem Value="@("Sftp")">SFTP (remote host)</MudSelectItem>
@@ -107,8 +84,8 @@ else
                     </MudSelect>
                     @if (cwaSftpAuthenticationMode == "Password")
                     {
-                        <MudText Typo="Typo.body2">@(cwa.HasSftpPassword ? "A password is stored. This field is intentionally blank: leave it blank to keep the stored password, enter a value to replace it, or use Remove stored password." : "Enter the SFTP password. It will be stored when you save or test delivery.")</MudText>
-                        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.body2">@(cwa.HasSftpPassword ? "A password is stored. This field is intentionally blank: leave it blank to keep the stored password, enter a value to replace it, or use Remove stored password." : "Enter the SFTP password. It will be stored when you save ingest settings.")</MudText>
+                        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" AlignItems="AlignItems.Center">
                             <MudTextField Immediate="true" T="string" @bind-Value="cwaSftpPasswordDraft" Label="SFTP password"
                                           InputType="InputType.Password" autocomplete="new-password"
                                           Disabled="@cwaBusy" Class="flex-grow-1" />
@@ -120,10 +97,10 @@ else
                     }
                     else
                     {
-                        <MudText Typo="Typo.body2">@(cwa.HasSftpPrivateKey ? $"A private key ending in {cwa.SftpPrivateKeyHint} is stored. Enter a value only to replace it." : "Enter a private key. It will be stored when you save or test delivery.")</MudText>
+                        <MudText Typo="Typo.body2">@(cwa.HasSftpPrivateKey ? $"A private key ending in {cwa.SftpPrivateKeyHint} is stored. Enter a value only to replace it." : "Enter a private key. It will be stored when you save ingest settings.")</MudText>
                         <MudTextField Immediate="true" T="string" @bind-Value="cwaSftpPrivateKeyDraft" Label="Private key (PEM or OpenSSH)"
                                       Lines="4" Disabled="@cwaBusy" />
-                        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+                        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" AlignItems="AlignItems.Center">
                             <MudTextField Immediate="true" T="string" @bind-Value="cwaSftpPassphraseDraft" Label="Key passphrase (optional)"
                                           InputType="InputType.Password" autocomplete="new-password"
                                           Disabled="@cwaBusy" Class="flex-grow-1" />
@@ -155,9 +132,9 @@ else
                 </MudStack>
             }
 
-            <MudStack Row="true" Spacing="2" Class="mt-4">
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mt-4">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@cwaBusy"
-                           OnClick="SaveCwaIngestAsync">Save delivery settings</MudButton>
+                           OnClick="SaveCwaIngestAsync">Save ingest settings</MudButton>
                 <MudButton Variant="Variant.Outlined" Disabled="@cwaBusy"
                            OnClick="SaveAndTestCwaIngestAsync">@CwaIngestTestButtonLabel</MudButton>
             </MudStack>
@@ -167,97 +144,74 @@ else
                     @cwaIngestTestResult.Message
                 </MudAlert>
             }
-        </MudPaper>
-
-        <MudPaper Outlined="true" Class="pa-4">
-            <MudText Typo="Typo.h6" GutterBottom="true">Optional import verification (OPDS)</MudText>
-            <MudText Typo="Typo.body2" Class="mb-3">
-                OPDS is CWA's HTTP catalog and is separate from SFTP delivery. Enter CWA's site root,
-                not its <code>/opds</code> page: for example, <code>https://books.example.com</code>,
-                not <code>https://books.example.com/opds</code>. Family Librarian adds the
-                <code>/opds/search/...</code> path itself. The OPDS test checks the current form values
-                without saving them.
-            </MudText>
-            <MudStack Spacing="3">
-                <MudTextField Immediate="true" T="string" Label="CWA site root URL" @bind-Value="cwaOpdsBaseUrl"
-                              Placeholder="https://books.example.com"
-                              HelperText="Enter the CWA site root; do not add /opds."
-                              Disabled="@cwaBusy" />
-                <MudTextField Immediate="true" T="string" Label="Public URL (optional)" @bind-Value="cwaPublicUrl"
-                              Placeholder="https://books.example.com"
-                              HelperText="Only needed when family members reach CWA at a different address than the one above -- e.g. the site root URL is a Docker-internal hostname Family Librarian's backend uses, but browsers need the LAN/public address instead. Leave blank to reuse the site root URL for the 'CWA library' link and book deep links."
-                              Disabled="@cwaBusy" />
-                <MudTextField Immediate="true" T="string" Label="OPDS username" @bind-Value="cwaOpdsUsername" Disabled="@cwaBusy" />
-                <MudText Typo="Typo.body2">@(cwa.HasOpdsPassword ? "An OPDS password is stored. This field is intentionally blank: leave it blank to keep it, or enter a value to replace it." : "No OPDS password is stored.")</MudText>
-                <MudTextField Immediate="true" T="string" @bind-Value="cwaOpdsPasswordDraft" Label="OPDS password"
-                              InputType="InputType.Password" autocomplete="new-password" Disabled="@cwaBusy" />
-            </MudStack>
-            <MudStack Row="true" Spacing="2" Class="mt-4">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@cwaBusy"
-                           OnClick="SaveCwaOpdsAsync">Save OPDS settings</MudButton>
-                <MudButton Variant="Variant.Outlined"
-                           Disabled="@(cwaBusy || string.IsNullOrWhiteSpace(cwaOpdsBaseUrl))"
-                           OnClick="TestCwaOpdsAsync">Test OPDS</MudButton>
-            </MudStack>
-            @if (cwaOpdsTestResult is not null)
-            {
-                <MudAlert Severity="@(cwaOpdsTestResult.Succeeded ? Severity.Success : Severity.Warning)" Class="mt-3">
-                    @cwaOpdsTestResult.Message
-                </MudAlert>
-            }
-        </MudPaper>
-
-        <MudPaper Outlined="true" Class="pa-4 mt-4">
-            <MudText Typo="Typo.h6" GutterBottom="true">E-reader delivery service account</MudText>
-            <MudText Typo="Typo.body2" Class="mb-3">
-                A dedicated CWA account Family Librarian signs in as to send an owned book to a
-                family member's Kindle -- separate from the OPDS catalog credential above, and
-                independent of whether CWA ingest/OPDS is enabled. Give it its own account rather
-                than reusing another login; it does not need to be an administrator.
-                In CWA, allow downloads and additional eReader email addresses for this account,
-                configure its outgoing mail server, and keep Auto-Send off. Each recipient must
-                approve CWA's sender address in Amazon's personal document settings.
-            </MudText>
-            <MudStack Spacing="3">
-                <MudTextField Immediate="true" T="string" Label="Service account username" @bind-Value="cwaEreaderServiceAccountUsername" Disabled="@cwaBusy" />
-                <MudText Typo="Typo.body2">@(cwa.HasEreaderServiceAccountPassword ? "A service account password is stored. This field is intentionally blank: leave it blank to keep it, or enter a value to replace it." : "No service account password is stored.")</MudText>
-                <MudTextField Immediate="true" T="string" @bind-Value="cwaEreaderServiceAccountPasswordDraft" Label="Service account password"
-                              InputType="InputType.Password" autocomplete="new-password" Disabled="@cwaBusy" />
-            </MudStack>
-            <MudStack Row="true" Spacing="2" Class="mt-4">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@cwaBusy"
-                           OnClick="SaveCwaEreaderAsync">Save e-reader delivery settings</MudButton>
-            </MudStack>
-        </MudPaper>
-
-        <MudPaper Outlined="true" Class="pa-4 mt-4">
-            <MudText Typo="Typo.h6" GutterBottom="true">Test saved settings</MudText>
-            <MudText Typo="Typo.body2" Class="mb-3">
-                Checks the saved delivery and OPDS settings together and records the result. You do
-                not have to run it first: turning CWA on runs it for you when the saved settings have
-                not passed yet. It does not use unsaved values in this form.
-            </MudText>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@cwaBusy"
-                       OnClick="TestCwaConnectionAsync">Test saved connection</MudButton>
+            <MudButton Variant="Variant.Outlined" Disabled="@(cwaBusy || IngestDirty || ConnectionDirty || OpdsDirty)" OnClick="TestCwaConnectionAsync">Test publishing setup</MudButton>
             @if (cwaConnectionTestResult is not null)
             {
-                <MudAlert Severity="@(cwaConnectionTestResult.Succeeded ? Severity.Success : Severity.Warning)" Class="mt-3">
-                    @cwaConnectionTestResult.Message
-                </MudAlert>
+                <MudAlert Severity="@(cwaConnectionTestResult.Succeeded ? Severity.Success : Severity.Warning)" Class="mt-3">@cwaConnectionTestResult.Message</MudAlert>
             }
-            else if (cwa.LastTestedAtUtc is { } lastTestedAtUtc)
+        }
+    </MudPaper>
+
+    <MudPaper Class="pa-4 mb-4" Elevation="1" id="cwa-opds">
+        <MudText Typo="Typo.h6">CWA catalog / OPDS</MudText>
+        <MudText Typo="Typo.body2" Class="my-2">Checks which books CWA already owns and verifies new imports. Required for CWA publishing. Uses the shared CWA address above and its own catalog credentials.</MudText>
+        <PublishingHealth Configured="@(!string.IsNullOrWhiteSpace(cwa.OpdsBaseUrl))" Health="cwa.OpdsHealth" Checking="cwaHealthChecking" DraftChanged="@(ConnectionDirty || OpdsDirty)" PassedLabel="Catalog reachable" />
+        <MudButton Color="Color.Primary" OnClick="@(() => ToggleSetup("opds"))" aria-expanded="@expandedSetup.Contains("opds")">Configure OPDS catalog</MudButton>
+        @if (expandedSetup.Contains("opds"))
+        {
+            <MudStack Spacing="3" Class="mt-3">
+                <MudTextField Immediate="true" T="string" Label="OPDS username" @bind-Value="cwaOpdsUsername" Disabled="@cwaBusy" />
+                <MudText Typo="Typo.body2">@(cwa.HasOpdsPassword ? "A password is stored. Leave blank to keep it." : "No OPDS password is stored. Enter credentials if CWA requires them.")</MudText>
+                <MudTextField Immediate="true" T="string" Label="OPDS password" @bind-Value="cwaOpdsPasswordDraft" InputType="InputType.Password" autocomplete="new-password" Disabled="@cwaBusy" />
+            </MudStack>
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mt-4">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@cwaBusy" OnClick="SaveCwaOpdsAsync">Save OPDS settings</MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="@(cwaBusy || ConnectionDirty || OpdsDirty)" OnClick="CheckSavedOpdsAsync">Test saved OPDS</MudButton>
+            </MudStack>
+            <MudText Typo="Typo.caption" Class="mt-2">Save this section and the shared connection before testing. Passing OPDS does not verify ingest or Kindle.</MudText>
+        }
+    </MudPaper>
+
+    <MudPaper Class="pa-4 mb-6" Elevation="1" id="cwa-kindle">
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
+            <MudText Typo="Typo.h6">Send to Kindle through CWA</MudText>
+            <MudSpacer />
+            <SettingSwitch Value="cwa.IsEreaderDeliveryEnabled" Changing="SetKindleEnabledAsync" Disabled="@cwaBusy" AlignEnd="true" Label="@(cwa.IsEreaderDeliveryEnabled ? "Enabled" : "Disabled")" WorkingText="Testing service sign-in…" aria-label="Send to Kindle" />
+        </MudStack>
+        <MudText Typo="Typo.body2" Class="my-2">Send a specific library book to a member who chooses Kindle delivery. Optional and independent of importing new ebooks. Turning this off prevents new sends and keeps delivery history.</MudText>
+        <PublishingHealth Enabled="cwa.IsEreaderDeliveryEnabled" Configured="cwa.IsEreaderDeliveryConfigured" Health="cwa.EreaderHealth" DraftChanged="@(ConnectionDirty || KindleDirty)" PassedLabel="Service sign-in passed" />
+        <MudButton Color="Color.Primary" OnClick="@(() => ToggleSetup("kindle"))" aria-expanded="@expandedSetup.Contains("kindle")">Set up Kindle delivery</MudButton>
+        @if (kindleSetupOpened)
+        {
+            <div hidden="@(!expandedSetup.Contains("kindle"))">
+            @if (string.IsNullOrWhiteSpace(cwa.OpdsBaseUrl))
             {
-                <MudText Typo="Typo.caption" Class="mt-3">
-                    Last tested @lastTestedAtUtc.ToLocalTime().ToString("g") —
-                    @(cwa.LastTestSucceeded == true ? "succeeded." : "failed.")
-                    @cwa.LastTestMessage
-                </MudText>
+                <MudAlert Severity="Severity.Warning" Class="my-3">Save the shared CWA connection above first. Kindle needs that address even when ebook publishing is off.</MudAlert>
             }
-        </MudPaper>
+            <CwaKindleSetupChecklist CwaPublicUrl="@(cwa.PublicUrl ?? cwa.OpdsBaseUrl)" />
+            <MudStack Spacing="3" Class="mt-3">
+                <MudTextField Immediate="true" T="string" Label="Service account username" @bind-Value="cwaEreaderServiceAccountUsername" Disabled="@cwaBusy" />
+                <MudText Typo="Typo.body2">@(cwa.HasEreaderServiceAccountPassword ? "A service account password is stored. Leave blank to keep it." : "No service account password is stored.")</MudText>
+                <MudTextField Immediate="true" T="string" Label="Service account password" @bind-Value="cwaEreaderServiceAccountPasswordDraft" InputType="InputType.Password" autocomplete="new-password" Disabled="@cwaBusy" />
+            </MudStack>
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mt-4">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@cwaBusy" OnClick="SaveCwaEreaderAsync">Save Kindle service account</MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="@(cwaBusy || ConnectionDirty || KindleDirty || !cwa.IsEreaderDeliveryConfigured)" OnClick="CheckSavedKindleAsync">Test service sign-in</MudButton>
+            </MudStack>
+            <MudText Typo="Typo.body2" Class="mt-3">This test uses saved settings and sends no email or book. It cannot verify sending permissions, CWA's mail server, Amazon approval or arrival on a device.</MudText>
+            <KindleGuidancePanel />
+            <MudText Typo="Typo.h6" Class="mt-4">Verify a real book delivery</MudText>
+            <MudText Typo="Typo.body2" Class="my-2">After enabling Kindle, choose one intended recipient and one suitable book already in CWA. The recipient sets up their address in Ebook delivery, opens the book and chooses Send to Kindle. Check CWA's mail tasks if it does not arrive, then confirm Received in My Kindle deliveries.</MudText>
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2">
+                <MudButton Href="/settings/ebook-delivery" Variant="Variant.Outlined">Set up my Kindle address</MudButton>
+                <MudButton Href="/" Variant="Variant.Outlined">Choose a library book</MudButton>
+                <MudButton Href="/admin/publishing" Variant="Variant.Outlined">View publishing activity</MudButton>
+            </MudStack>
+            <MudAlert Severity="Severity.Info" Class="mt-3">CWA accepting a send means it queued the request. Only the recipient confirming arrival establishes that the book reached their Kindle. A previous receipt does not prove current mail settings work.</MudAlert>
+            </div>
         }
     </MudPaper>
 }
-
 @if (audiobookshelfLoadFailed)
 {
     <MudAlert Severity="Severity.Error">We could not load the Audiobookshelf settings.</MudAlert>
@@ -274,7 +228,7 @@ else
     var audiobookshelfExpanded = audiobookshelf.IsEnabled || expandedSetup.Contains("audiobookshelf");
 
     <MudPaper Class="pa-4 mb-6" Elevation="1">
-        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
             <MudText Typo="Typo.h6">Audiobookshelf</MudText>
             @if (audiobookshelfNeedsSetup)
             {
@@ -319,12 +273,12 @@ else
 
             <MudText Typo="Typo.subtitle2">API token</MudText>
             <MudText Typo="Typo.body2">@(audiobookshelf.HasApiToken ? $"A token ending in {audiobookshelf.ApiTokenHint} was saved {audiobookshelf.ApiTokenSetAtUtc?.ToLocalTime().ToString("f")}." : "No token is stored yet.")</MudText>
-            <MudStack Row="true" Spacing="2">
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2">
                 <MudTextField Immediate="true" T="string" @bind-Value="audiobookshelfApiTokenDraft" Label="Replace API token" InputType="InputType.Password" Disabled="@audiobookshelfBusy" Class="flex-grow-1" />
                 @if (audiobookshelf.HasApiToken) { <MudButton Variant="Variant.Outlined" Color="Color.Error" Disabled="@audiobookshelfBusy" OnClick="ClearAudiobookshelfApiTokenAsync">Remove</MudButton> }
             </MudStack>
 
-            <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" AlignItems="AlignItems.Center">
                 <MudButton Variant="Variant.Outlined" Disabled="@(audiobookshelfBusy || string.IsNullOrWhiteSpace(audiobookshelfBaseUrl))" OnClick="DiscoverAudiobookshelfLibrariesAsync">Discover libraries</MudButton>
                 @if (audiobookshelfDiscoveryError is not null) { <MudText Typo="Typo.body2" Color="Color.Error">@audiobookshelfDiscoveryError</MudText> }
             </MudStack>
@@ -378,29 +332,36 @@ else
     </MudPaper>
 }
 
-<KindleGuidancePanel />
 
 @code {
     private readonly SettingsSnapshot draft = new();
-    private object CwaFields => new { cwaTransportMode, cwaLocalIngestPath, cwaSftpHost, cwaSftpPort, cwaSftpUsername,
-        cwaSftpIngestPath, cwaSftpAuthenticationMode, cwaOpdsBaseUrl, cwaPublicUrl, cwaOpdsUsername, cwaEreaderServiceAccountUsername };
+    private object ConnectionFields => new { cwaOpdsBaseUrl, cwaPublicUrl };
+    private object IngestFields => new { cwaTransportMode, cwaLocalIngestPath, cwaSftpHost, cwaSftpPort, cwaSftpUsername, cwaSftpIngestPath, cwaSftpAuthenticationMode };
+    private object OpdsFields => new { cwaOpdsUsername };
+    private object KindleFields => new { cwaEreaderServiceAccountUsername };
+    private bool ConnectionDirty => draft.HasChanges("connection", ConnectionFields);
+    private bool IngestDirty => draft.HasChanges("ingest", IngestFields) || new[] { cwaSftpPrivateKeyDraft, cwaSftpPassphraseDraft, cwaSftpPasswordDraft, cwaApprovedSftpHostKeyFingerprint }.Any(value => !string.IsNullOrEmpty(value));
+    private bool OpdsDirty => draft.HasChanges("opds", OpdsFields) || !string.IsNullOrEmpty(cwaOpdsPasswordDraft);
+    private bool KindleDirty => draft.HasChanges("kindle", KindleFields) || !string.IsNullOrEmpty(cwaEreaderServiceAccountPasswordDraft);
     private object AbsFields => new { audiobookshelfBaseUrl, audiobookshelfPublicUrl, audiobookshelfLibraryId, audiobookshelfFolderId };
     private bool HasUnsavedChanges => CwaDirty || AudiobookshelfDirty;
     // Destinations ("cwa", "audiobookshelf") whose settings are showing while they
     // are off: opened with the Show settings button, or by a refused attempt to
     // turn one on, so what needs fixing is on screen.
     private readonly HashSet<string> expandedSetup = new(StringComparer.OrdinalIgnoreCase);
-    private void Expand(string destinationId) => expandedSetup.Add(destinationId);
+    private bool kindleSetupOpened;
+    private void Expand(string destinationId)
+    {
+        if (destinationId == "kindle") kindleSetupOpened = true;
+        expandedSetup.Add(destinationId);
+    }
     private void Collapse(string destinationId) => expandedSetup.Remove(destinationId);
     private void ToggleSetup(string destinationId)
     {
-        if (!expandedSetup.Remove(destinationId)) expandedSetup.Add(destinationId);
+        if (!expandedSetup.Remove(destinationId)) Expand(destinationId);
     }
 
-    private bool CwaDirty => draft.HasChanges("cwa", CwaFields) ||
-        new[] { cwaSftpPrivateKeyDraft, cwaSftpPassphraseDraft, cwaSftpPasswordDraft, cwaOpdsPasswordDraft,
-            cwaEreaderServiceAccountPasswordDraft, cwaApprovedSftpHostKeyFingerprint }
-        .Any(value => !string.IsNullOrEmpty(value));
+    private bool CwaDirty => ConnectionDirty || IngestDirty || OpdsDirty || KindleDirty;
     private bool AudiobookshelfDirty => draft.HasChanges("abs", AbsFields) || !string.IsNullOrEmpty(audiobookshelfApiTokenDraft);
 
     private CwaSettingsResponse? cwa;
@@ -408,7 +369,7 @@ else
     private string cwaTransportMode = "Local", cwaSftpAuthenticationMode = "PrivateKey";
     private string? cwaLocalIngestPath, cwaSftpHost, cwaSftpUsername, cwaSftpIngestPath, cwaSftpPrivateKeyDraft, cwaSftpPassphraseDraft, cwaSftpPasswordDraft, cwaPendingSftpHostKeyFingerprint, cwaApprovedSftpHostKeyFingerprint, cwaOpdsBaseUrl, cwaPublicUrl, cwaOpdsUsername, cwaOpdsPasswordDraft, cwaEreaderServiceAccountUsername, cwaEreaderServiceAccountPasswordDraft;
     private int? cwaSftpPort;
-    private PublishingConnectionTestResponse? cwaIngestTestResult, cwaOpdsTestResult, cwaConnectionTestResult;
+    private PublishingConnectionTestResponse? cwaIngestTestResult, cwaConnectionTestResult;
     private AudiobookshelfSettingsResponse? audiobookshelf;
     private bool audiobookshelfLoadFailed, audiobookshelfBusy;
     private string? audiobookshelfBaseUrl, audiobookshelfPublicUrl, audiobookshelfLibraryId, audiobookshelfFolderId, audiobookshelfApiTokenDraft;
@@ -418,18 +379,6 @@ else
 
     private bool cwaHealthChecking;
     private bool audiobookshelfHealthChecking;
-
-    private string CwaHealthLabel => cwaHealthChecking
-        ? "Checking…"
-        : cwa?.LastTestedAtUtc is null
-            ? "Not tested yet"
-            : cwa.LastTestSucceeded == true ? "Healthy" : "Degraded";
-
-    private Color CwaHealthColor => cwaHealthChecking
-        ? Color.Info
-        : cwa?.LastTestedAtUtc is null
-            ? Color.Default
-            : cwa.LastTestSucceeded == true ? Color.Success : Color.Error;
 
     private string AudiobookshelfHealthLabel => audiobookshelfHealthChecking
         ? "Checking…"
@@ -464,7 +413,7 @@ else
     private async Task RefreshHealthOnConnectAsync()
     {
         var checks = new List<Task>();
-        if (cwa is { IsEnabled: true })
+        if (cwa is { IsEnabled: true } or { IsEreaderDeliveryEnabled: true })
         {
             checks.Add(RefreshCwaHealthAsync());
         }
@@ -491,7 +440,8 @@ else
         StateHasChanged();
         try
         {
-            await CwaApi.TestConnectionAsync();
+            if (cwa?.IsEnabled == true) await CwaApi.TestConnectionAsync();
+            if (cwa?.IsEreaderDeliveryEnabled == true) await CwaApi.CheckKindleAsync();
             if (!isDisposed)
             {
                 cwa = await CwaApi.GetAsync();
@@ -551,13 +501,13 @@ else
     }
 
     private async Task LoadCwaAsync(bool initializeFields = false) { try { cwa = await CwaApi.GetAsync(); if (initializeFields) ApplyCwaFields(cwa); cwaLoadFailed = false; } catch (HttpRequestException) { cwaLoadFailed = true; } }
-    private void ApplyCwaFields(CwaSettingsResponse? settings) { if (settings is null) return; cwaTransportMode = settings.TransportMode; cwaLocalIngestPath = settings.LocalIngestPath; cwaSftpHost = settings.SftpHost; cwaSftpPort = settings.SftpPort; cwaSftpUsername = settings.SftpUsername; cwaSftpIngestPath = settings.SftpIngestPath; cwaSftpAuthenticationMode = settings.SftpAuthenticationMode; if (!string.IsNullOrWhiteSpace(settings.SftpHostKeyFingerprint)) cwaPendingSftpHostKeyFingerprint = null; cwaOpdsBaseUrl = settings.OpdsBaseUrl; cwaPublicUrl = settings.PublicUrl; cwaOpdsUsername = settings.OpdsUsername; cwaEreaderServiceAccountUsername = settings.EreaderServiceAccountUsername; draft.Accept("cwa", CwaFields); }
+    private void ApplyCwaFields(CwaSettingsResponse? settings) { if (settings is null) return; cwaTransportMode = settings.TransportMode; cwaLocalIngestPath = settings.LocalIngestPath; cwaSftpHost = settings.SftpHost; cwaSftpPort = settings.SftpPort; cwaSftpUsername = settings.SftpUsername; cwaSftpIngestPath = settings.SftpIngestPath; cwaSftpAuthenticationMode = settings.SftpAuthenticationMode; if (!string.IsNullOrWhiteSpace(settings.SftpHostKeyFingerprint)) cwaPendingSftpHostKeyFingerprint = null; cwaOpdsBaseUrl = settings.OpdsBaseUrl; cwaPublicUrl = settings.PublicUrl; cwaOpdsUsername = settings.OpdsUsername; cwaEreaderServiceAccountUsername = settings.EreaderServiceAccountUsername; draft.Accept("connection", ConnectionFields); draft.Accept("ingest", IngestFields); draft.Accept("opds", OpdsFields); draft.Accept("kindle", KindleFields); }
     private string CwaIngestTestButtonLabel => cwaTransportMode == "Sftp" ? "Test SFTP" : "Test local path";
     private async Task SetCwaEnabledAsync(SettingSwitchChange change)
     {
-        if (change.Value && CwaDirty)
+        if (change.Value && (ConnectionDirty || IngestDirty || OpdsDirty))
         {
-            Expand("cwa");
+            Expand("cwa"); Expand("opds"); Expand("connection");
             change.Refuse("Save your CWA changes first. Turning CWA on uses the saved settings.");
             return;
         }
@@ -568,7 +518,7 @@ else
             var result = await CwaApi.SetEnabledAsync(change.Value);
             if (!result.Succeeded)
             {
-                Expand("cwa");
+                Expand("cwa"); Expand("opds");
                 change.Refuse(result.Error);
                 // A test run by the refused change is recorded, so show it.
                 cwa = await CwaApi.GetAsync();
@@ -616,23 +566,90 @@ else
         return Task.CompletedTask;
     }
 
-    private async Task SaveCwaAsync(string savedMessage)
+    private Task SaveCwaConnectionAsync() => SaveCwaSectionAsync("connection", () => CwaApi.SetConnectionAsync(new(cwaOpdsBaseUrl, cwaPublicUrl)));
+    private Task SaveCwaIngestAsync() => SaveCwaSectionAsync("ingest", () => CwaApi.SetIngestAsync(new(cwaTransportMode, cwaLocalIngestPath,
+        cwaSftpHost, cwaSftpPort, cwaSftpUsername, cwaSftpIngestPath, cwaSftpAuthenticationMode,
+        cwaSftpPrivateKeyDraft, cwaSftpPassphraseDraft, cwaSftpPasswordDraft, CurrentCwaSftpHostKeyFingerprint)));
+    private Task SaveCwaOpdsAsync() => SaveCwaSectionAsync("opds", () => CwaApi.SetOpdsAsync(new(cwaOpdsUsername, cwaOpdsPasswordDraft)));
+    private Task SaveCwaEreaderAsync() => SaveCwaSectionAsync("kindle", () => CwaApi.SetKindleAsync(new(cwaEreaderServiceAccountUsername, cwaEreaderServiceAccountPasswordDraft)));
+
+    private async Task SaveCwaSectionAsync(string section, Func<Task<CwaResult>> save)
     {
         cwaBusy = true;
         try
         {
-            if (await SaveCurrentCwaSettingsAsync())
+            var result = await save();
+            if (!AcceptCwaResult(result) || cwa is null) return;
+            switch (section)
             {
-                Snackbar.Saved(savedMessage);
+                case "connection":
+                    cwaOpdsBaseUrl = cwa.OpdsBaseUrl; cwaPublicUrl = cwa.PublicUrl;
+                    draft.Accept(section, ConnectionFields);
+                    break;
+                case "ingest":
+                    cwaSftpPrivateKeyDraft = cwaSftpPassphraseDraft = cwaSftpPasswordDraft = cwaApprovedSftpHostKeyFingerprint = null;
+                    cwaIngestTestResult = null;
+                    draft.Accept(section, IngestFields);
+                    break;
+                case "opds":
+                    cwaOpdsUsername = cwa.OpdsUsername; cwaOpdsPasswordDraft = null;
+                    draft.Accept(section, OpdsFields);
+                    break;
+                case "kindle":
+                    cwaEreaderServiceAccountUsername = cwa.EreaderServiceAccountUsername; cwaEreaderServiceAccountPasswordDraft = null;
+                    draft.Accept(section, KindleFields);
+                    break;
             }
+            cwaConnectionTestResult = null;
+            Snackbar.Saved(section switch { "connection" => "CWA connection saved.", "ingest" => "Ingest settings saved.", "opds" => "OPDS settings saved.", _ => "Kindle service account saved." });
         }
-        finally
-        {
-            cwaBusy = false;
-        }
+        catch (HttpRequestException) { Snackbar.Failed("The settings could not be saved. Your draft is kept; try again."); }
+        finally { cwaBusy = false; }
     }
 
-    private Task SaveCwaIngestAsync() => SaveCwaAsync("Saved the CWA delivery settings.");
+    private async Task SetKindleEnabledAsync(SettingSwitchChange change)
+    {
+        if (change.Value && (ConnectionDirty || KindleDirty))
+        {
+            Expand("kindle"); Expand("connection");
+            change.Refuse("Save the CWA connection and Kindle service account changes first.");
+            return;
+        }
+        cwaBusy = true;
+        try
+        {
+            var result = await CwaApi.SetKindleEnabledAsync(change.Value);
+            if (!result.Succeeded)
+            {
+                Expand("kindle");
+                if (string.IsNullOrWhiteSpace(cwa?.OpdsBaseUrl)) Expand("connection");
+                change.Refuse(result.Error);
+                await LoadCwaAsync();
+                return;
+            }
+            cwa = result.Settings;
+            if (!change.Value) Collapse("kindle");
+            Snackbar.Saved(change.Value ? "Kindle delivery enabled. Verify a real book delivery next." : "Kindle delivery disabled.");
+        }
+        finally { cwaBusy = false; }
+    }
+
+    private Task CheckSavedOpdsAsync() => CheckSavedCapabilityAsync(CwaApi.CheckOpdsAsync);
+    private Task CheckSavedKindleAsync() => CheckSavedCapabilityAsync(CwaApi.CheckKindleAsync);
+
+    private async Task CheckSavedCapabilityAsync(Func<CancellationToken, Task<PublishingConnectionTestResponse?>> check)
+    {
+        cwaBusy = true;
+        try
+        {
+            var result = await check(CancellationToken.None);
+            if (result is null) Snackbar.Failed("The check could not be run. Try again.");
+            else if (!result.Succeeded) Snackbar.Failed(result.Message);
+            await LoadCwaAsync();
+        }
+        catch (HttpRequestException) { Snackbar.Failed("The check could not be run. Try again."); }
+        finally { cwaBusy = false; }
+    }
     private async Task SaveAndTestCwaIngestAsync()
     {
         cwaBusy = true;
@@ -668,30 +685,6 @@ else
         }
     }
 
-    private Task SaveCwaOpdsAsync() => SaveCwaAsync("Saved the CWA OPDS settings.");
-    private Task SaveCwaEreaderAsync() => SaveCwaAsync("Saved the e-reader delivery settings.");
-    private async Task TestCwaOpdsAsync()
-    {
-        cwaBusy = true;
-        try
-        {
-            cwaOpdsTestResult = await CwaApi.TestOpdsAsync(new TestCwaOpdsRequest(
-                cwaOpdsBaseUrl,
-                cwaOpdsUsername,
-                cwaOpdsPasswordDraft));
-            if (cwaOpdsTestResult is null)
-            {
-                Snackbar.Failed("The OPDS test could not be run.");
-                return;
-            }
-
-        }
-        finally
-        {
-            cwaBusy = false;
-        }
-    }
-
     private async Task TestCwaConnectionAsync()
     {
         cwaBusy = true;
@@ -713,95 +706,6 @@ else
         {
             cwaBusy = false;
         }
-    }
-
-    /// <summary>Saves everything typed in the CWA settings, so no Save button leaves a typed secret behind.</summary>
-    private async Task<bool> SaveCurrentCwaSettingsAsync()
-    {
-        var settingsResult = await CwaApi.SetSettingsAsync(new SetCwaSettingsRequest(
-            cwaTransportMode,
-            cwaLocalIngestPath,
-            cwaSftpHost,
-            cwaSftpPort,
-            cwaSftpUsername,
-            cwaSftpIngestPath,
-            cwaSftpAuthenticationMode,
-            cwaOpdsBaseUrl,
-            cwaPublicUrl,
-            cwaOpdsUsername,
-            cwaEreaderServiceAccountUsername));
-        if (!AcceptCwaResult(settingsResult))
-        {
-            return false;
-        }
-
-        if (cwaTransportMode == "Sftp")
-        {
-            if (cwaSftpAuthenticationMode == "Password" && !string.IsNullOrWhiteSpace(cwaSftpPasswordDraft))
-            {
-                if (!AcceptCwaResult(await CwaApi.SetSftpPasswordAsync(cwaSftpPasswordDraft)))
-                {
-                    return false;
-                }
-
-                cwaSftpPasswordDraft = null;
-            }
-            else if (cwaSftpAuthenticationMode == "PrivateKey")
-            {
-                if (!string.IsNullOrWhiteSpace(cwaSftpPrivateKeyDraft))
-                {
-                    if (!AcceptCwaResult(await CwaApi.SetSftpPrivateKeyAsync(cwaSftpPrivateKeyDraft)))
-                    {
-                        return false;
-                    }
-
-                    cwaSftpPrivateKeyDraft = null;
-                }
-
-                if (!string.IsNullOrWhiteSpace(cwaSftpPassphraseDraft))
-                {
-                    if (!AcceptCwaResult(await CwaApi.SetSftpPassphraseAsync(cwaSftpPassphraseDraft)))
-                    {
-                        return false;
-                    }
-
-                    cwaSftpPassphraseDraft = null;
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(cwaApprovedSftpHostKeyFingerprint))
-            {
-                if (!AcceptCwaResult(await CwaApi.TrustSftpHostKeyAsync(cwaApprovedSftpHostKeyFingerprint)))
-                {
-                    return false;
-                }
-
-                cwaApprovedSftpHostKeyFingerprint = null;
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(cwaOpdsPasswordDraft))
-        {
-            if (!AcceptCwaResult(await CwaApi.SetOpdsPasswordAsync(cwaOpdsPasswordDraft)))
-            {
-                return false;
-            }
-
-            cwaOpdsPasswordDraft = null;
-        }
-
-        if (!string.IsNullOrWhiteSpace(cwaEreaderServiceAccountPasswordDraft))
-        {
-            if (!AcceptCwaResult(await CwaApi.SetEreaderServiceAccountPasswordAsync(cwaEreaderServiceAccountPasswordDraft)))
-            {
-                return false;
-            }
-
-            cwaEreaderServiceAccountPasswordDraft = null;
-        }
-
-        ApplyCwaFields(settingsResult.Settings);
-        return true;
     }
 
     private string? CurrentCwaSftpHostKeyFingerprint

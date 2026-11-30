@@ -1818,6 +1818,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.ToTable("cwa_settings", "publishing");
             entity.HasKey(settings => settings.Id);
             entity.Property(settings => settings.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(settings => settings.IsEreaderDeliveryEnabled).HasColumnName("is_ereader_delivery_enabled");
+            entity.Property(settings => settings.IngestLastTestedAtUtc).HasColumnName("ingest_last_tested_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(settings => settings.IngestLastTestSucceeded).HasColumnName("ingest_last_test_succeeded");
+            entity.Property(settings => settings.IngestLastTestMessage).HasColumnName("ingest_last_test_message").HasMaxLength(512);
+            entity.Property(settings => settings.OpdsLastTestedAtUtc).HasColumnName("opds_last_tested_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(settings => settings.OpdsLastTestSucceeded).HasColumnName("opds_last_test_succeeded");
+            entity.Property(settings => settings.OpdsLastTestMessage).HasColumnName("opds_last_test_message").HasMaxLength(512);
+            entity.Property(settings => settings.EreaderLastTestedAtUtc).HasColumnName("ereader_last_tested_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(settings => settings.EreaderLastTestSucceeded).HasColumnName("ereader_last_test_succeeded");
+            entity.Property(settings => settings.EreaderLastTestMessage).HasColumnName("ereader_last_test_message").HasMaxLength(512);
             entity.Property(settings => settings.IsEnabled).HasColumnName("is_enabled");
             entity.Property(settings => settings.TransportMode).HasColumnName("transport_mode").HasConversion<string>().HasMaxLength(32);
             entity.Property(settings => settings.LocalIngestPath).HasColumnName("local_ingest_path").HasMaxLength(1_024);

@@ -752,6 +752,7 @@ public sealed class SetupWizardBrowserTests
             cwa.SetEreaderServiceAccountPassword(
                 protector.Protect(PublishingSecretPurposes.CwaEreaderServiceAccountPassword, "delivery-password"),
                 protector.FormatVersion, null, null, now);
+            cwa.SetEreaderDeliveryEnabled(true, null, now);
 
             var matrix = new MatrixSettings(now);
             matrix.SetSettings("http://matrix-internal.example.test", "@librarian:example.test", null, now);

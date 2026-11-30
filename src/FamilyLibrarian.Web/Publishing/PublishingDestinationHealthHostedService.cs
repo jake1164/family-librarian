@@ -64,13 +64,20 @@ public sealed partial class PublishingDestinationHealthHostedService(
     {
         var store = services.GetRequiredService<ICwaSettingsStore>();
         var settings = await store.FindAsync(cancellationToken);
-        if (settings is not { IsEnabled: true })
+        if (settings is null)
         {
             return;
         }
 
         var service = services.GetRequiredService<CwaSettingsService>();
-        await service.TestConnectionAsync(CwaConnectionTestTarget.All, cancellationToken);
+        if (settings.IsEnabled)
+        {
+            await service.TestConnectionAsync(CwaConnectionTestTarget.All, cancellationToken);
+        }
+        if (settings.IsEreaderDeliveryEnabled)
+        {
+            await service.TestCapabilityAsync(FamilyLibrarian.Domain.Publishing.CwaCapability.Ereader, cancellationToken);
+        }
     }
 
     private static async Task CheckAudiobookshelfAsync(IServiceProvider services, CancellationToken cancellationToken)

@@ -1,0 +1,20 @@
+<MudText Typo="Typo.h6" Class="mt-4">Prepare CWA for Kindle delivery</MudText>
+<MudText Typo="Typo.body2" Class="my-2">These are steps to complete in CWA and Amazon. They are manual checks; saving credentials here does not verify them.</MudText>
+<ol class="pl-6">
+    <li class="mb-2"><strong>Configure CWA's outgoing email.</strong> In CWA's administrator email settings, enter the SMTP hostname, port, encryption, login and password required by your mail provider. Run CWA's email test and confirm arrival. Family Librarian's Communications SMTP sends notifications, not books. If CWA reports a hostname error, check that CWA's container can resolve and reach the mail server.</li>
+    <li class="mb-2"><strong>Create a dedicated CWA service account.</strong> Allow downloads, access to the intended books, and additional eReader email addresses. A normal account is sufficient; administrator access is unnecessary. Use a local form login that Family Librarian can sign into, even if members use SSO. Permission labels can vary by CWA version.</li>
+    <li class="mb-2"><strong>Keep CWA Auto-Send off for relevant users.</strong> Automatic sending on import bypasses the member's chosen recipient and Family Librarian's delivery tracking.</li>
+    <li class="mb-2"><strong>Save and test the service account below.</strong> Then turn on Send to Kindle. Enabling tests the saved sign-in without sending a book.</li>
+    <li class="mb-2"><strong>Prepare recipient instructions.</strong> Set CWA's actual From address and the Amazon store below. Each member approves that sender in Amazon and saves their own Send-to-Kindle address. Amazon approval must be checked by that member.</li>
+</ol>
+<MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="my-3">
+    @if (!string.IsNullOrWhiteSpace(CwaPublicUrl))
+    {
+        <MudButton Href="@CwaPublicUrl" Target="_blank" rel="noopener noreferrer" Variant="Variant.Outlined">Open CWA</MudButton>
+    }
+    <MudLink Href="https://github.com/crocodilestick/Calibre-Web-Automated/wiki/Auto-Send-System" Target="_blank" rel="noopener noreferrer">CWA email and Auto-Send guide</MudLink>
+</MudStack>
+
+@code {
+    [Parameter] public string? CwaPublicUrl { get; set; }
+}

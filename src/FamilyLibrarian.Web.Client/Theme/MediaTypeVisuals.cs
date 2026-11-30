@@ -15,6 +15,22 @@ namespace FamilyLibrarian.Web.Client.Theme;
 /// </summary>
 public static class MediaTypeVisuals
 {
+    public static string PublishingHealthLabel(bool enabled, bool configured, bool? succeeded, bool checking = false) =>
+        !enabled ? "Off" : !configured ? "Needs setup" : checking ? "Checking…" : succeeded switch
+        {
+            true => "Check passed",
+            false => "Check failed",
+            _ => "Not checked"
+        };
+
+    public static Color PublishingHealthColor(bool enabled, bool configured, bool? succeeded, bool checking = false) =>
+        !enabled ? Color.Default : !configured ? Color.Warning : checking ? Color.Info : succeeded switch
+        {
+            true => Color.Success,
+            false => Color.Error,
+            _ => Color.Default
+        };
+
     public static Color GutenbergCatalogColor(string status) => status switch
     {
         "Queued" or "CheckingUpdates" or "Downloading" or "Decompressing" or "Parsing" or "Importing" or "Purging" => Color.Info,

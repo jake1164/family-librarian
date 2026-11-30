@@ -48,6 +48,17 @@ neutral. Unknown submissions show **Resend (may create a duplicate)** so the
 explicit action communicates its consequence. Do not label an acknowledged
 submission as confirmed receipt.
 
+## Publishing capability checks
+
+Publishing settings use `Publishing/PublishingHealth.razor`, with labels and
+colors in `MediaTypeVisuals.PublishingHealthLabel` / `PublishingHealthColor`.
+Off is neutral, missing setup is amber, checking is blue, a failed check is red,
+and a passed check is green. Each capability names the evidence: **Ingest
+writable**, **Catalog reachable**, or **Service sign-in passed**. These are
+checks of saved settings, not evidence of book import, SMTP success or device
+receipt. Show when a draft differs from the checked settings and keep the
+capabilities' results separate.
+
 ## Availability badges are a separate vocabulary from status
 
 A search-result availability badge (`AvailabilityBadges` in

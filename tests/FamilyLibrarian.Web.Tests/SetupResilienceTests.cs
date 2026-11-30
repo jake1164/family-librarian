@@ -327,6 +327,7 @@ public sealed class SetupResilienceTests
         cwa.SetEreaderServiceAccountPassword(
             protector.Protect(PublishingSecretPurposes.CwaEreaderServiceAccountPassword, "delivery-password"),
             protector.FormatVersion, null, null, Now);
+        cwa.SetEreaderDeliveryEnabled(true, null, Now);
         return cwa;
     }
 

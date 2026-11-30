@@ -4395,6 +4395,19 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
 
+                    b.Property<string>("EreaderLastTestMessage")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("ereader_last_test_message");
+
+                    b.Property<bool?>("EreaderLastTestSucceeded")
+                        .HasColumnType("boolean")
+                        .HasColumnName("ereader_last_test_succeeded");
+
+                    b.Property<DateTimeOffset?>("EreaderLastTestedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ereader_last_tested_at_utc");
+
                     b.Property<int>("EreaderServiceAccountPasswordFormatVersion")
                         .HasColumnType("integer")
                         .HasColumnName("ereader_service_account_password_format_version");
@@ -4413,9 +4426,26 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(256)")
                         .HasColumnName("ereader_service_account_username");
 
+                    b.Property<string>("IngestLastTestMessage")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("ingest_last_test_message");
+
+                    b.Property<bool?>("IngestLastTestSucceeded")
+                        .HasColumnType("boolean")
+                        .HasColumnName("ingest_last_test_succeeded");
+
+                    b.Property<DateTimeOffset?>("IngestLastTestedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ingest_last_tested_at_utc");
+
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("boolean")
                         .HasColumnName("is_enabled");
+
+                    b.Property<bool>("IsEreaderDeliveryEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_ereader_delivery_enabled");
 
                     b.Property<string>("LastTestMessage")
                         .HasMaxLength(512)
@@ -4439,6 +4469,19 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)")
                         .HasColumnName("opds_base_url");
+
+                    b.Property<string>("OpdsLastTestMessage")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("opds_last_test_message");
+
+                    b.Property<bool?>("OpdsLastTestSucceeded")
+                        .HasColumnType("boolean")
+                        .HasColumnName("opds_last_test_succeeded");
+
+                    b.Property<DateTimeOffset?>("OpdsLastTestedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("opds_last_tested_at_utc");
 
                     b.Property<int>("OpdsPasswordFormatVersion")
                         .HasColumnType("integer")

@@ -319,7 +319,7 @@ public sealed class LiveUpdatesBrowserTests
         await Assertions.Expect(owner.Locator("[data-attempt-id]")).ToHaveCountAsync(1);
 
         await admin.GotoAsync(new Uri(client.BaseAddress!, "/settings/publishing").ToString());
-        await admin.GetByRole(AriaRole.Switch).First.ClickAsync();
+        await admin.GetByRole(AriaRole.Button, new() { Name = "Set up Kindle delivery", Exact = true }).ClickAsync();
         var username = admin.GetByLabel("Service account username", new() { Exact = true });
         var password = admin.GetByLabel("Service account password", new() { Exact = true });
         await username.FillAsync("unsaved-kindle-service");

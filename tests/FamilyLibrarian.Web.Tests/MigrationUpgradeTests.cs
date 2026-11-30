@@ -24,6 +24,43 @@ namespace FamilyLibrarian.Web.Tests;
 public sealed class MigrationUpgradeTests
 {
     [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    public async Task CwaCapabilityUpgradePreservesOnlyPreviouslyConfiguredKindleAvailability(bool hasAccount, bool hasUrl)
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var migrations = database.Database.GetMigrations().ToList();
+        var index = migrations.FindIndex(m => m.EndsWith("_SeparateCwaCapabilitySettings", StringComparison.Ordinal));
+        Assert.IsTrue(index > 0);
+        await database.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
+        var id = Guid.NewGuid();
+        var username = hasAccount ? "delivery-service" : null;
+        var password = hasAccount ? "existing-protected-value" : null;
+        var url = hasUrl ? "https://books.example.test" : null;
+        var now = DateTimeOffset.UtcNow;
+        await database.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO publishing.cwa_settings
+            (id, is_enabled, transport_mode, sftp_authentication_mode, opds_base_url,
+             ereader_service_account_username, protected_ereader_service_account_password,
+             ereader_service_account_password_format_version, sftp_private_key_format_version,
+             sftp_passphrase_format_version, sftp_password_format_version, opds_password_format_version,
+             created_at_utc, updated_at_utc)
+            VALUES ({id}, false, 'Local', 'PrivateKey', {url}, {username}, {password}, 1, 0, 0, 0, 0, {now}, {now})
+            """);
+        await database.Database.MigrateAsync();
+        var saved = await database.CwaSettings.AsNoTracking().SingleAsync();
+        Assert.AreEqual(hasAccount && hasUrl, saved.IsEreaderDeliveryEnabled);
+        Assert.AreEqual(password, saved.ProtectedEreaderServiceAccountPassword);
+        Assert.IsFalse(saved.IsEnabled, "Sending an existing book remains independent of ingest.");
+        Assert.IsNull(saved.EreaderLastTestedAtUtc, "Old combined tests never proved Kindle sign-in.");
+        Assert.IsNull(saved.OpdsLastTestedAtUtc);
+        Assert.IsFalse(database.Database.HasPendingModelChanges());
+    }
+
+    [TestMethod]
     public async Task NewModelSettingsUse1024WhileStored512LimitsAndTheMigrationModelStayUnchanged()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());

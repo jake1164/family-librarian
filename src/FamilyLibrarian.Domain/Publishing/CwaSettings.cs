@@ -33,6 +33,18 @@ public sealed class CwaSettings
 
     public bool IsEnabled { get; private set; }
 
+    public bool IsEreaderDeliveryEnabled { get; private set; }
+
+    public DateTimeOffset? IngestLastTestedAtUtc { get; private set; }
+    public bool? IngestLastTestSucceeded { get; private set; }
+    public string? IngestLastTestMessage { get; private set; }
+    public DateTimeOffset? OpdsLastTestedAtUtc { get; private set; }
+    public bool? OpdsLastTestSucceeded { get; private set; }
+    public string? OpdsLastTestMessage { get; private set; }
+    public DateTimeOffset? EreaderLastTestedAtUtc { get; private set; }
+    public bool? EreaderLastTestSucceeded { get; private set; }
+    public string? EreaderLastTestMessage { get; private set; }
+
     public CwaTransportMode TransportMode { get; private set; }
 
     public string? LocalIngestPath { get; private set; }
@@ -143,6 +155,12 @@ public sealed class CwaSettings
         Touch(actorUserId, updatedAtUtc);
     }
 
+    public void SetEreaderDeliveryEnabled(bool enabled, Guid? actorUserId, DateTimeOffset updatedAtUtc)
+    {
+        IsEreaderDeliveryEnabled = enabled;
+        Touch(actorUserId, updatedAtUtc);
+    }
+
     public void SetSettings(
         CwaTransportMode transportMode,
         string? localIngestPath,
@@ -162,6 +180,23 @@ public sealed class CwaSettings
         var sftpEndpointChanged = !string.Equals(SftpHost, normalizedSftpHost, StringComparison.OrdinalIgnoreCase)
             || SftpPort != sftpPort;
 
+        var ingestChanged = TransportMode != transportMode || LocalIngestPath != Trim(localIngestPath) ||
+            SftpHost != normalizedSftpHost || SftpPort != sftpPort || SftpUsername != Trim(sftpUsername) ||
+            SftpIngestPath != Trim(sftpIngestPath) || SftpAuthenticationMode != sftpAuthenticationMode;
+        var opdsChanged = OpdsBaseUrl != Trim(opdsBaseUrl) || OpdsUsername != Trim(opdsUsername);
+        if (ingestChanged)
+        {
+            ResetCapabilityTest(CwaCapability.Ingest);
+        }
+        if (opdsChanged)
+        {
+            ResetCapabilityTest(CwaCapability.Opds);
+        }
+        if (OpdsBaseUrl != Trim(opdsBaseUrl) || EreaderServiceAccountUsername != Trim(ereaderServiceAccountUsername))
+        {
+            ResetCapabilityTest(CwaCapability.Ereader);
+        }
+
         TransportMode = transportMode;
         LocalIngestPath = Trim(localIngestPath);
         SftpHost = normalizedSftpHost;
@@ -178,7 +213,7 @@ public sealed class CwaSettings
             ClearSftpHostKeyTrust();
         }
 
-        ResetTestResult();
+        if (ingestChanged || opdsChanged) ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
 
@@ -190,6 +225,7 @@ public sealed class CwaSettings
         SftpPrivateKeyFormatVersion = formatVersion;
         SftpPrivateKeyHint = hint;
         SftpPrivateKeySetAtUtc = updatedAtUtc;
+        ResetCapabilityTest(CwaCapability.Ingest);
         ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
@@ -200,6 +236,7 @@ public sealed class CwaSettings
         SftpPrivateKeyFormatVersion = 0;
         SftpPrivateKeyHint = null;
         SftpPrivateKeySetAtUtc = null;
+        ResetCapabilityTest(CwaCapability.Ingest);
         ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
@@ -212,6 +249,7 @@ public sealed class CwaSettings
         SftpPassphraseFormatVersion = formatVersion;
         SftpPassphraseHint = hint;
         SftpPassphraseSetAtUtc = updatedAtUtc;
+        ResetCapabilityTest(CwaCapability.Ingest);
         ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
@@ -222,6 +260,7 @@ public sealed class CwaSettings
         SftpPassphraseFormatVersion = 0;
         SftpPassphraseHint = null;
         SftpPassphraseSetAtUtc = null;
+        ResetCapabilityTest(CwaCapability.Ingest);
         ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
@@ -234,6 +273,7 @@ public sealed class CwaSettings
         SftpPasswordFormatVersion = formatVersion;
         SftpPasswordHint = hint;
         SftpPasswordSetAtUtc = updatedAtUtc;
+        ResetCapabilityTest(CwaCapability.Ingest);
         ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
@@ -244,6 +284,7 @@ public sealed class CwaSettings
         SftpPasswordFormatVersion = 0;
         SftpPasswordHint = null;
         SftpPasswordSetAtUtc = null;
+        ResetCapabilityTest(CwaCapability.Ingest);
         ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
@@ -257,6 +298,7 @@ public sealed class CwaSettings
 
         SftpHostKeyFingerprint = fingerprint.Trim();
         SftpHostKeyTrustedAtUtc = updatedAtUtc;
+        ResetCapabilityTest(CwaCapability.Ingest);
         ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
@@ -269,6 +311,7 @@ public sealed class CwaSettings
         OpdsPasswordFormatVersion = formatVersion;
         OpdsPasswordHint = hint;
         OpdsPasswordSetAtUtc = updatedAtUtc;
+        ResetCapabilityTest(CwaCapability.Opds);
         ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
@@ -279,6 +322,7 @@ public sealed class CwaSettings
         OpdsPasswordFormatVersion = 0;
         OpdsPasswordHint = null;
         OpdsPasswordSetAtUtc = null;
+        ResetCapabilityTest(CwaCapability.Opds);
         ResetTestResult();
         Touch(actorUserId, updatedAtUtc);
     }
@@ -291,7 +335,7 @@ public sealed class CwaSettings
         EreaderServiceAccountPasswordFormatVersion = formatVersion;
         EreaderServiceAccountPasswordHint = hint;
         EreaderServiceAccountPasswordSetAtUtc = updatedAtUtc;
-        ResetTestResult();
+        ResetCapabilityTest(CwaCapability.Ereader);
         Touch(actorUserId, updatedAtUtc);
     }
 
@@ -301,7 +345,7 @@ public sealed class CwaSettings
         EreaderServiceAccountPasswordFormatVersion = 0;
         EreaderServiceAccountPasswordHint = null;
         EreaderServiceAccountPasswordSetAtUtc = null;
-        ResetTestResult();
+        ResetCapabilityTest(CwaCapability.Ereader);
         Touch(actorUserId, updatedAtUtc);
     }
 
@@ -311,6 +355,48 @@ public sealed class CwaSettings
         LastTestSucceeded = succeeded;
         LastTestMessage = Truncate(message, 512);
         Touch(actorUserId, testedAtUtc);
+    }
+
+    public void RecordCapabilityTest(CwaCapability capability, bool succeeded, string? message,
+        Guid? actorUserId, DateTimeOffset testedAtUtc)
+    {
+        switch (capability)
+        {
+            case CwaCapability.Ingest:
+                IngestLastTestedAtUtc = testedAtUtc;
+                IngestLastTestSucceeded = succeeded;
+                IngestLastTestMessage = Truncate(message, 512);
+                break;
+            case CwaCapability.Opds:
+                OpdsLastTestedAtUtc = testedAtUtc;
+                OpdsLastTestSucceeded = succeeded;
+                OpdsLastTestMessage = Truncate(message, 512);
+                break;
+            case CwaCapability.Ereader:
+                EreaderLastTestedAtUtc = testedAtUtc;
+                EreaderLastTestSucceeded = succeeded;
+                EreaderLastTestMessage = Truncate(message, 512);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(capability));
+        }
+        Touch(actorUserId, testedAtUtc);
+    }
+
+    private void ResetCapabilityTest(CwaCapability capability)
+    {
+        switch (capability)
+        {
+            case CwaCapability.Ingest:
+                IngestLastTestedAtUtc = null; IngestLastTestSucceeded = null; IngestLastTestMessage = null;
+                break;
+            case CwaCapability.Opds:
+                OpdsLastTestedAtUtc = null; OpdsLastTestSucceeded = null; OpdsLastTestMessage = null;
+                break;
+            case CwaCapability.Ereader:
+                EreaderLastTestedAtUtc = null; EreaderLastTestSucceeded = null; EreaderLastTestMessage = null;
+                break;
+        }
     }
 
     private void ResetTestResult()

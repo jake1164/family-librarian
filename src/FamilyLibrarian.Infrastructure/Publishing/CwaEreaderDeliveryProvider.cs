@@ -90,7 +90,7 @@ public sealed class CwaEreaderDeliveryProvider(
             : null;
 
     private static bool IsConfigured(CwaSettings? settings) =>
-        settings is not null &&
+        settings is { IsEreaderDeliveryEnabled: true } &&
         !string.IsNullOrWhiteSpace(settings.EreaderServiceAccountUsername) &&
         settings.HasEreaderServiceAccountPassword &&
         !string.IsNullOrWhiteSpace(settings.OpdsBaseUrl);
