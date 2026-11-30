@@ -778,6 +778,9 @@
             "Failed" when gutenbergCatalogStatus.IsReady =>
                 "The latest refresh failed, but the previous local catalogue is still searchable.",
             "Failed" => "The local catalogue is unavailable until a refresh succeeds.",
+            // The host explains which source was checked and how old its data is.
+            "SourceNotUpdated" => gutenbergCatalogStatus.ProgressMessage ??
+                "No newer catalogue is available. The existing local snapshot remains searchable.",
             "Completed" when gutenbergCatalogStatus.IsReady => "The local catalogue is ready for automatic request lookup.",
             _ => "The local catalogue has not been downloaded yet."
         };

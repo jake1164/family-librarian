@@ -20,7 +20,14 @@ immediately. Closing the browser does not cancel accepted work. Manual, startup
 and daily checks share the same importer and ordered fallback sources for the full
 archive, daily feed and individual book records. A gap beyond the daily feed's
 coverage triggers a full import; the newest successful full or incremental check
-determines that gap.
+determines that gap. A full import counts only up to the date of the archive it
+used. A daily feed older than the coverage window also leads to the full-archive
+path.
+
+A mirror can stop updating while it stays reachable. If the archive a source
+offers is not newer than the imported one, nothing is downloaded and the page
+reports **Source not updated**. The last successful check does not move, and
+later checks try again.
 
 The page reports the current phase, source host, download bytes and import counts.
 A download that receives no bytes for two minutes fails with an explanation;
