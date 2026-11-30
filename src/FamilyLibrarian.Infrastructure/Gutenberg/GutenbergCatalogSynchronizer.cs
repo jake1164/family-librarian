@@ -77,6 +77,13 @@ internal sealed partial class GutenbergCatalogSynchronizer(
         try
         {
             var updates = await DownloadRecentUpdatesAsync(cancellationToken);
+            if (updates is null)
+            {
+                // A feed older than the window it has to cover cannot show that
+                // the catalogue is current. The archive may still be newer.
+                return await SynchronizeAsync(cancellationToken);
+            }
+
             var generationId = state.ActiveGenerationId!.Value;
             var books = new List<GutenbergCatalogBookEntity>(updates.Count);
             // Start each record at the source that last answered, so a source
@@ -201,8 +208,18 @@ internal sealed partial class GutenbergCatalogSynchronizer(
                 0,
                 cancellationToken);
             using var response = archiveSource.Response;
+            var sourceModified = response.Content.Headers.LastModified;
+            if (state.ActiveGenerationId is not null &&
+                sourceModified is { } offered &&
+                ImportedArchiveDate(state) is { } imported &&
+                offered <= imported)
+            {
+                // Disposing the unread response abandons the body. Importing it
+                // would at best repeat the active catalogue and at worst roll it back.
+                return await RecordSourceNotUpdatedAsync(state, archiveSource, offered, startedAt, cancellationToken);
+            }
+
             state.LastArchiveSizeBytes = response.Content.Headers.ContentLength;
-            state.LastSourceModifiedUtc = response.Content.Headers.LastModified;
             state.LastProgressUtc = timeProvider.GetUtcNow();
             await database.SaveChangesAsync(cancellationToken);
 
@@ -321,6 +338,9 @@ internal sealed partial class GutenbergCatalogSynchronizer(
 
             state.ActiveGenerationId = generationId;
             state.LastSuccessfulSyncUtc = timeProvider.GetUtcNow();
+            // Saved only here so that a failed download is never mistaken for an
+            // imported archive.
+            state.LastSourceModifiedUtc = sourceModified;
             state.BookCount = bookCount;
             state.FormatCount = formatCount;
             ResetImportProgress(state, timeProvider.GetUtcNow());
@@ -384,12 +404,58 @@ internal sealed partial class GutenbergCatalogSynchronizer(
             return true;
         }
 
-        var lastSuccessfulCheck = GutenbergCatalogRepository.LatestSuccessfulCheck(state);
-        return lastSuccessfulCheck is null ||
-            timeProvider.GetUtcNow() - lastSuccessfulCheck > TimeSpan.FromHours(options.Value.MaximumIncrementalGapHours);
+        var coveredThrough = CoveredThrough(state);
+        return coveredThrough is null || IsOlderThanDailyCoverage(coveredThrough.Value);
     }
 
-    private async Task<IReadOnlyList<int>> DownloadRecentUpdatesAsync(CancellationToken cancellationToken)
+    // A full import is only as current as its archive, which a lagging source may
+    // have published long before the download. An incremental check, which
+    // requires a current feed, covers up to when it ran.
+    private static DateTimeOffset? CoveredThrough(GutenbergCatalogSyncStateEntity state)
+    {
+        var latestCheck = GutenbergCatalogRepository.LatestSuccessfulCheck(state);
+        return latestCheck == state.LastSuccessfulSyncUtc
+            ? ImportedArchiveDate(state) ?? latestCheck
+            : latestCheck;
+    }
+
+    // Earlier releases saved the source date before the download finished. A date
+    // later than the last successful import cannot belong to that import.
+    private static DateTimeOffset? ImportedArchiveDate(GutenbergCatalogSyncStateEntity state) =>
+        state.LastSourceModifiedUtc is { } modified &&
+        state.LastSuccessfulSyncUtc is { } importedAt &&
+        modified <= importedAt
+            ? modified
+            : null;
+
+    private bool IsOlderThanDailyCoverage(DateTimeOffset value) =>
+        timeProvider.GetUtcNow() - value > TimeSpan.FromHours(options.Value.MaximumIncrementalGapHours);
+
+    // This is neither a success nor a failure. No checkpoint moves, so the next
+    // check still knows the catalogue has a gap to close.
+    private async Task<GutenbergCatalogSyncResult> RecordSourceNotUpdatedAsync(
+        GutenbergCatalogSyncStateEntity state,
+        GutenbergCatalogSourceResponse source,
+        DateTimeOffset sourceModified,
+        DateTimeOffset startedAt,
+        CancellationToken cancellationToken)
+    {
+        var primaryNote = source.SourceIndex == 0 ? string.Empty : " The primary source is unavailable.";
+        state.Status = "SourceNotUpdated";
+        state.ProgressMessage = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{source.Source.Host} has no catalogue newer than the one already imported (source dated {sourceModified.UtcDateTime:yyyy-MM-dd} UTC).{primaryNote} Nothing was downloaded. Your local catalogue is searchable, and later checks will try again.");
+        state.FailureMessage = null;
+        ResetImportProgress(state, timeProvider.GetUtcNow());
+        state.LastDuration = timeProvider.GetUtcNow() - startedAt;
+        await database.SaveChangesAsync(cancellationToken);
+
+        LogSourceNotUpdated(source.Source.Host, sourceModified);
+        return new GutenbergCatalogSyncResult(true, GutenbergCatalogRepository.ToStatus(state, null));
+    }
+
+    /// <summary>Returns null when the feed is too old to show that the catalogue is current.</summary>
+    private async Task<IReadOnlyList<int>?> DownloadRecentUpdatesAsync(CancellationToken cancellationToken)
     {
         var feedSource = await GetFromSourcesAsync(
             options.Value.RecentUpdatesFeedUrls.Select(url => new Uri(url, UriKind.Absolute)).ToArray(),
@@ -406,6 +472,14 @@ internal sealed partial class GutenbergCatalogSynchronizer(
             IgnoreProcessingInstructions = true
         });
         var document = XDocument.Load(reader, LoadOptions.None);
+        // A feed that states no date at all cannot be judged and is accepted.
+        if ((ReadFeedDate(document) ?? response.Content.Headers.LastModified) is { } published &&
+            IsOlderThanDailyCoverage(published))
+        {
+            LogStaleFeed(feedSource.Source.Host, published);
+            return null;
+        }
+
         return document.Descendants("item")
             .Select(item => item.Element("link")?.Value.Trim())
             .Select(TryGetGutenbergIdFromLink)
@@ -413,6 +487,19 @@ internal sealed partial class GutenbergCatalogSynchronizer(
             .Select(id => id!.Value)
             .Distinct()
             .ToArray();
+    }
+
+    private static DateTimeOffset? ReadFeedDate(XDocument document)
+    {
+        var channel = document.Root?.Element("channel");
+        var value = channel?.Element("lastBuildDate")?.Value ?? channel?.Element("pubDate")?.Value;
+        return DateTimeOffset.TryParse(
+            value?.Trim(),
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out var parsed)
+            ? parsed
+            : null;
     }
 
     private async Task<GutenbergCatalogSourceResponse> GetFromSourcesAsync(
@@ -738,6 +825,12 @@ internal sealed partial class GutenbergCatalogSynchronizer(
 
     [LoggerMessage(EventId = 907, Level = LogLevel.Warning, Message = "gutenberg.catalog.source.fallback: the primary source was unavailable; served by {SourceHost} ({SourcePath}).")]
     private partial void LogFallbackSourceUsed(string sourceHost, string sourcePath);
+
+    [LoggerMessage(EventId = 908, Level = LogLevel.Warning, Message = "gutenberg.catalog.source.not-updated: {SourceHost} offers no archive newer than the imported one (dated {SourceModified}).")]
+    private partial void LogSourceNotUpdated(string sourceHost, DateTimeOffset sourceModified);
+
+    [LoggerMessage(EventId = 909, Level = LogLevel.Warning, Message = "gutenberg.catalog.feed.stale: {SourceHost} served a daily feed dated {PublishedAt}.")]
+    private partial void LogStaleFeed(string sourceHost, DateTimeOffset publishedAt);
 
     [LoggerMessage(EventId = 904, Level = LogLevel.Warning, Message = "gutenberg.catalog.import.retrying: attempt {Attempt} of {MaximumAttempts}.")]
     private partial void LogImportRetrying(int attempt, int maximumAttempts, Exception exception);

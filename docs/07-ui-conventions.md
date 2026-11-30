@@ -78,7 +78,9 @@ switch. Media-type icon still comes from the shared `MediaTypeVisuals.Icon`.
 The Sources page's catalogue phase uses `Gutenberg/GutenbergCatalogStatusChip`,
 with labels and colors defined in `MediaTypeVisuals.GutenbergCatalogLabel` and
 `GutenbergCatalogColor`. Queued/checking/downloading/decompressing/importing are
-blue, retries are amber, completed is green and failed is red. Download progress
+blue, retries and "Source not updated" are amber, completed is green and failed
+is red. "Source not updated" means a source answered but had nothing newer than
+the imported catalogue; it must not read as current or as failed. Download progress
 shows bytes and uses a determinate bar only when the source supplies a total;
 record counts are shown during checking/importing rather than during download.
 

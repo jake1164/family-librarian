@@ -88,6 +88,11 @@ public sealed class LiveUpdatesBrowserTests
         await Assertions.Expect(page.GetByText("Imported so far: 250 books · 1,000 formats.", new() { Exact = true })).ToBeVisibleAsync();
         await PhaseAsync("Completed");
         await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Refresh now", Exact = true })).ToBeEnabledAsync();
+        await PhaseAsync("SourceNotUpdated");
+        await Assertions.Expect(page.GetByText("Source not updated", new() { Exact = true })).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByText("No newer catalogue is available. The existing local snapshot remains searchable.", new() { Exact = true })).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Refresh now", Exact = true })).ToBeEnabledAsync();
+        await Assertions.Expect(page.GetByText("Latest refresh failed", new() { Exact = true })).ToHaveCountAsync(0);
         Assert.IsTrue(errors.IsEmpty, string.Join(Environment.NewLine, errors));
     }
 

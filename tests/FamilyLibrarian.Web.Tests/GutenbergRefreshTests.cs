@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -23,6 +24,8 @@ public sealed class GutenbergRefreshTests
     private static WebTestFixture? _fixture;
     private static readonly string[] IncrementalRequests = ["primary.example/feed", "fallback.example/feed", "primary.example/rdf/1/pg1.rdf", "fallback.example/rdf/1/pg1.rdf"];
     private static readonly string[] ArchiveRequests = ["primary.example/archive", "fallback.example/archive"];
+    private static readonly string[] FeedThenArchiveRequests =
+        ["primary.example/feed", "fallback.example/feed", "primary.example/archive", "fallback.example/archive"];
     // One RDF book in a deterministic V7 tar, compressed with bzip2.
     private static readonly byte[] Archive = Convert.FromBase64String(
         "QlpoOTFBWSZTWaWGeLcAAPJfgsiAWAv/twUAFCA/79/wEAAACDABSMGEkqGmmjIbUeoDIZNAANGglCmUMQGgDRp6gNMhoAEkhAU/IFD00jNQaABjUxRYQMGi4IHOhMsWO6gYGp4tITYsnh9qZFumvTmhrHz01q98ZAIMPJF3IvZ8RgVDoyZ0RKdCEbnXlYknZ7mL/HYszyiVcES3bCZcwDIIoQoUR3lkStRrRaajQQiUjgMqkThkqNYVErCzDFnsHMUSeyUl+WWB/cOwHJZm5mZrdAD1IjaxnEDGi0bf7jxL2yDhYkqgkKV7CrIhZtNJI5VA48IIf2kCvuUQhMfaYSoRkWaWLlsnRUjUigLxxaoUHPX3szY9eFNIXE8bnFSbaMOK9lBcGYPcPSWGJuLnvEwwoBHVSXk7iWaIpNNWEi8wDmHVAmMgmdeREAd09lIo3p2GiMs4JfxdyRThQkKWGeLc");
@@ -248,6 +251,136 @@ public sealed class GutenbergRefreshTests
     }
 
     [TestMethod]
+    [DataRow(0)]
+    [DataRow(-48)]
+    public async Task AnArchiveThatIsNotNewerIsNeitherDownloadedNorCountedAsACheck(int offeredHoursFromImported)
+    {
+        var imported = DaysAgo(15);
+        await using var body = new PausedStream(Archive);
+        var handler = new CatalogHandler { Body = body, ArchiveModified = imported.AddHours(offeredHoursFromImported) };
+        await using var factory = CreateFactory(handler);
+        var generation = await SeedAsync(factory, "Failed", sourceModified: imported);
+        var before = await StateAsync(factory);
+        using var worker = Worker(factory);
+
+        // Twice: an unchanged source must leave the gap open for the next check.
+        for (var check = 0; check < 2; check++)
+        {
+            await worker.CheckForUpdatesAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        var status = await StatusAsync(factory);
+        Assert.AreEqual("SourceNotUpdated", status.Status, status.FailureMessage);
+        Assert.IsNull(status.FailureMessage);
+        StringAssert.Contains(status.ProgressMessage!, "fallback.example has no catalogue newer");
+        StringAssert.Contains(status.ProgressMessage!, "The primary source is unavailable.");
+        Assert.AreEqual(0L, status.DownloadedBytes);
+        Assert.AreEqual(before.LastSuccessfulSyncUtc, status.LastSuccessfulCheckUtc);
+        Assert.IsFalse(body.Waiting.Task.IsCompleted, "The archive body must not be read.");
+        var after = await StateAsync(factory);
+        Assert.AreEqual(generation, after.ActiveGenerationId);
+        Assert.AreEqual(imported, after.LastSourceModifiedUtc);
+        Assert.IsNull(after.LastSuccessfulIncrementalSyncUtc);
+        CollectionAssert.AreEqual(ArchiveRequests.Concat(ArchiveRequests).ToArray(), handler.Requests);
+        Assert.IsTrue((await factory.Services.GetRequiredService<GutenbergCatalogRefreshCoordinator>().QueueAsync(false, CancellationToken.None)).Accepted);
+    }
+
+    [TestMethod]
+    public async Task ANewerArchiveIsImportedAndItsDateIsRemembered()
+    {
+        var offered = DaysAgo(10);
+        await using var factory = CreateFactory(new CatalogHandler { ArchiveModified = offered });
+        await SeedAsync(factory, "Completed", sourceModified: DaysAgo(15));
+        using var worker = Worker(factory);
+
+        await worker.CheckForUpdatesAsync(CancellationToken.None);
+
+        var status = await StatusAsync(factory);
+        Assert.AreEqual("Completed", status.Status, status.FailureMessage);
+        Assert.AreEqual(offered, (await StateAsync(factory)).LastSourceModifiedUtc);
+    }
+
+    [TestMethod]
+    public async Task ADateSavedAfterTheLastImportDoesNotCountAsImported()
+    {
+        // Earlier releases saved the date of an archive whose download then failed.
+        var neverImported = DaysAgo(1);
+        var handler = new CatalogHandler { ArchiveModified = neverImported };
+        await using var factory = CreateFactory(handler);
+        await SeedAsync(factory, "Failed", sourceModified: neverImported);
+        using var worker = Worker(factory);
+
+        await worker.CheckForUpdatesAsync(CancellationToken.None);
+
+        Assert.AreEqual("Completed", (await StatusAsync(factory)).Status);
+        CollectionAssert.AreEqual(ArchiveRequests, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task AFailedDownloadLeavesTheImportedArchiveDateAlone()
+    {
+        var imported = DaysAgo(15);
+        await using var truncated = new MemoryStream(Archive[..20]);
+        await using var factory = CreateFactory(new CatalogHandler { Body = truncated, ArchiveModified = DaysAgo(10) });
+        await SeedAsync(factory, "Completed", sourceModified: imported);
+        using var worker = Worker(factory);
+
+        await worker.CheckForUpdatesAsync(CancellationToken.None);
+
+        Assert.AreEqual("Failed", (await StatusAsync(factory)).Status);
+        Assert.AreEqual(imported, (await StateAsync(factory)).LastSourceModifiedUtc);
+    }
+
+    [TestMethod]
+    public async Task ARecentImportOfAnOldArchiveDoesNotRelyOnTheDailyFeed()
+    {
+        var imported = DaysAgo(15);
+        var handler = new CatalogHandler { ArchiveModified = imported };
+        await using var factory = CreateFactory(handler);
+        await SeedAsync(factory, "Completed", recent: true, sourceModified: imported);
+        using var worker = Worker(factory);
+
+        await worker.CheckForUpdatesAsync(CancellationToken.None);
+
+        Assert.AreEqual("SourceNotUpdated", (await StatusAsync(factory)).Status);
+        CollectionAssert.AreEqual(ArchiveRequests, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task AStaleDailyFeedDoesNotCountAsASuccessfulCheck()
+    {
+        var imported = DaysAgo(0).AddHours(-2);
+        var handler = new CatalogHandler { ArchiveModified = imported, FeedBuilt = DaysAgo(15) };
+        await using var factory = CreateFactory(handler);
+        await SeedAsync(factory, "Completed", recent: true, sourceModified: imported);
+        var before = await StateAsync(factory);
+        using var worker = Worker(factory);
+
+        await worker.CheckForUpdatesAsync(CancellationToken.None);
+
+        var status = await StatusAsync(factory);
+        Assert.AreEqual("SourceNotUpdated", status.Status, status.FailureMessage);
+        Assert.AreEqual(before.LastSuccessfulSyncUtc, status.LastSuccessfulCheckUtc);
+        Assert.IsNull((await StateAsync(factory)).LastSuccessfulIncrementalSyncUtc);
+        CollectionAssert.AreEqual(FeedThenArchiveRequests, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task ACurrentDailyFeedStillAdvancesTheCheck()
+    {
+        var handler = new CatalogHandler { FeedBuilt = DaysAgo(0).AddHours(-3) };
+        await using var factory = CreateFactory(handler);
+        await SeedAsync(factory, "Completed", recent: true);
+        using var worker = Worker(factory);
+
+        await worker.CheckForUpdatesAsync(CancellationToken.None);
+
+        Assert.AreEqual("Completed", (await StatusAsync(factory)).Status);
+        Assert.IsNotNull((await StateAsync(factory)).LastSuccessfulIncrementalSyncUtc);
+        CollectionAssert.AreEqual(IncrementalRequests, handler.Requests);
+    }
+
+    [TestMethod]
     [TestCategory("Migration")]
     public async Task ProgressMigrationPreservesTheExistingCatalogueAndDefaultsNewFields()
     {
@@ -293,12 +426,23 @@ public sealed class GutenbergRefreshTests
             });
         });
 
+    // Whole seconds, because HTTP and feed dates carry no fraction.
+    private static DateTimeOffset DaysAgo(int days) =>
+        DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddDays(-days).ToUnixTimeSeconds());
+
+    private static async Task<GutenbergCatalogSyncStateEntity> StateAsync(FamilyLibrarianAppFactory factory)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<AppDbContext>()
+            .Set<GutenbergCatalogSyncStateEntity>().AsNoTracking().SingleAsync();
+    }
+
     private static GutenbergCatalogHostedService Worker(FamilyLibrarianAppFactory factory) => new(
         factory.Services.GetRequiredService<GutenbergCatalogRefreshCoordinator>(),
         factory.Services.GetRequiredService<IOptions<GutenbergCatalogOptions>>(),
         factory.Services.GetRequiredService<TimeProvider>(), NullLogger<GutenbergCatalogHostedService>.Instance);
 
-    private static async Task<Guid> SeedAsync(FamilyLibrarianAppFactory factory, string status, bool recent = false)
+    private static async Task<Guid> SeedAsync(FamilyLibrarianAppFactory factory, string status, bool recent = false, DateTimeOffset? sourceModified = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -307,7 +451,8 @@ public sealed class GutenbergRefreshTests
         database.Add(new GutenbergCatalogSyncStateEntity
         {
             Status = status, ActiveGenerationId = status == "NeverSynced" ? null : generation,
-            LastSuccessfulSyncUtc = DateTimeOffset.UtcNow.AddHours(recent ? -1 : -72)
+            LastSuccessfulSyncUtc = DateTimeOffset.UtcNow.AddHours(recent ? -1 : -72),
+            LastSourceModifiedUtc = sourceModified
         });
         await database.SaveChangesAsync();
         return generation;
@@ -333,6 +478,8 @@ public sealed class GutenbergRefreshTests
         public List<string> Requests { get; } = [];
         public Stream? Body { get; init; }
         public bool AllUnavailable { get; init; }
+        public DateTimeOffset? ArchiveModified { get; init; }
+        public DateTimeOffset? FeedBuilt { get; init; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var uri = request.RequestUri!;
@@ -342,12 +489,18 @@ public sealed class GutenbergRefreshTests
             HttpContent content = uri.AbsolutePath switch
             {
                 "/archive" => Body is not null ? new StreamContent(Body) : new ByteArrayContent(Archive),
-                "/feed" => new StringContent("<rss><channel><item><link>https://www.gutenberg.org/ebooks/1</link></item></channel></rss>", Encoding.UTF8, "application/rss+xml"),
+                "/feed" => new StringContent($"<rss><channel>{BuildDate()}<item><link>https://www.gutenberg.org/ebooks/1</link></item></channel></rss>", Encoding.UTF8, "application/rss+xml"),
                 _ => new StringContent(Rdf, Encoding.UTF8, "application/rdf+xml")
             };
             if (uri.AbsolutePath == "/archive") content.Headers.ContentLength = Archive.Length;
+            if (uri.AbsolutePath == "/archive") content.Headers.LastModified = ArchiveModified;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         }
+
+        // The numeric-offset form the real feed publishes.
+        private string BuildDate() => FeedBuilt is { } built
+            ? $"<lastBuildDate>{built.ToOffset(TimeSpan.FromHours(-5)).ToString("ddd, dd MMM yyyy HH:mm:ss", CultureInfo.InvariantCulture)} -0500</lastBuildDate>"
+            : string.Empty;
     }
 
     private sealed class BlockedStatusCatalog : IGutenbergCatalog
