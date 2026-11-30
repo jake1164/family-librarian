@@ -261,14 +261,19 @@ public sealed partial class ConversationBookTools(
     private static async Task<T?> WithinBudgetAsync<T>(Func<CancellationToken, Task<T>> work, TimeSpan budget, CancellationToken cancellationToken)
         where T : class
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limited.CancelAfter(budget);
         try
         {
-            return await work(limited.Token).WaitAsync(budget, cancellationToken);
+            var result = await work(limited.Token).WaitAsync(budget, cancellationToken);
+            // WaitAsync can return an already-completed lookup without observing caller cancellation.
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
         }
         catch (TimeoutException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
