@@ -170,7 +170,13 @@ public sealed record DeliveryAttemptResponse(
     bool CanRetry,
     DateTimeOffset? NextAutomaticRetryAtUtc,
     bool AutomaticRetriesExhausted,
-    bool NeedsAttention);
+    bool NeedsAttention,
+    string Provider,
+    string BookFormat,
+    bool Convert,
+    DateTimeOffset? StartedAtUtc,
+    string? CurrentTargetAddress,
+    bool? CurrentTargetEnabled);
 
 public sealed record PublishingQueueResponse(
     IReadOnlyList<LibraryImportResponse> LibraryImports,

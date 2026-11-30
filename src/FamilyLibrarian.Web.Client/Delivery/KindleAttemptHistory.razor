@@ -1,0 +1,48 @@
+@using FamilyLibrarian.Contracts.Publishing
+
+<details class="mt-3">
+    <summary>Send details and attempt history (@Attempts.Count)</summary>
+    <MudText Typo="Typo.body2" Class="my-2">
+        CWA acknowledges a queued send. Family Librarian cannot see the later SMTP task result,
+        Amazon acceptance, or arrival on the device. Check CWA's email tasks/logs for mail errors,
+        then Amazon rejection or verification messages, the approved sender, and Kindle sync.
+    </MudText>
+    @if (Attempts.MaxBy(a => a.AttemptNumber) is { } current)
+    {
+        <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">
+            Current saved Kindle address: @(current.CurrentTargetAddress ?? "No saved target")
+            (@(current.CurrentTargetEnabled == true ? "enabled" : "disabled or unavailable")).
+            The address used for these past attempts was not recorded; the saved address may have changed.
+        </MudText>
+    }
+    <ol class="pl-4">
+        @foreach (var attempt in Attempts.OrderByDescending(a => a.AttemptNumber))
+        {
+            <li class="mt-3" data-history-attempt-id="@attempt.Id" style="overflow-wrap: anywhere;">
+                <MudText Typo="Typo.subtitle2">Attempt @attempt.AttemptNumber @(attempt.IsLatest ? "(latest)" : "(superseded)") — @MediaTypeVisuals.KindleLabel(attempt.Status, attempt.ConfirmationStatus)</MudText>
+                <dl>
+                    <dt>Queued</dt><dd>@Time(attempt.CreatedAtUtc)</dd>
+                    <dt>Started</dt><dd>@Time(attempt.StartedAtUtc)</dd>
+                    <dt>Handoff completed</dt><dd>@Time(attempt.CompletedAtUtc)</dd>
+                    <dt>Selected format</dt><dd>@attempt.BookFormat · Conversion requested: @(attempt.Convert ? "Yes" : "No")</dd>
+                    <dt>Library reference</dt><dd>@attempt.Provider · Book @attempt.ExternalBookId</dd>
+                    <dt>Attempt ID</dt><dd>@attempt.Id</dd>
+                    @if (attempt.ConfirmedAtUtc is { } confirmed)
+                    {
+                        <dt>Recipient answer updated</dt><dd>@Time(confirmed)</dd>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(attempt.FailureReason))
+                    {
+                        <dt>Recorded problem</dt><dd>@attempt.FailureReason</dd>
+                    }
+                </dl>
+            </li>
+        }
+    </ol>
+</details>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<DeliveryAttemptResponse> Attempts { get; set; } = [];
+
+    private static string Time(DateTimeOffset? value) => value?.ToLocalTime().ToString("G") ?? "Not recorded";
+}

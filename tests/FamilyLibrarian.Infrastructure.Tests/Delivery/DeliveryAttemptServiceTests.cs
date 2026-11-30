@@ -422,6 +422,50 @@ public sealed class DeliveryAttemptServiceTests
     }
 
     [TestMethod]
+    public async Task AdminCanExplicitlyResendUnconfirmedSubmissionWithoutInventingAReceiptAnswer()
+    {
+        var context = new TestContext();
+        var target = context.SeedEnabledTarget();
+        var sent = new DeliveryAttempt(null, target.UserId, target.Id, "cwa", "42", "epub", false, 3, Now);
+        sent.TransitionTo(DeliveryAttemptStatus.Submitting, Now);
+        sent.TransitionTo(DeliveryAttemptStatus.Submitted, Now);
+        context.DeliveryAttempts.Add(sent);
+
+        Assert.IsFalse(await context.Service.AdminRetryAsync(sent.Id, CancellationToken.None));
+        Assert.AreEqual(0, context.Provider.SendCount);
+        Assert.IsTrue(await context.Service.AdminRetryAsync(sent.Id, CancellationToken.None, confirmPossibleDuplicate: true));
+        Assert.AreEqual(1, context.Provider.SendCount);
+        Assert.HasCount(2, context.DeliveryAttempts.Rows);
+        var retry = context.DeliveryAttempts.Rows.Single(row => row.Id != sent.Id);
+        Assert.AreEqual(sent.DeliveryId, retry.DeliveryId);
+        Assert.AreEqual(4, retry.AttemptNumber);
+        Assert.AreEqual(DeliveryConfirmationStatus.Unconfirmed, sent.ConfirmationStatus);
+        Assert.IsNull(sent.ConfirmedAtUtc);
+
+        await context.Service.AdminRetryAsync(sent.Id, CancellationToken.None, confirmPossibleDuplicate: true);
+        Assert.AreEqual(1, context.Provider.SendCount, "A stale command must not create another successor.");
+        retry.ConfirmReceived(Now);
+        Assert.IsFalse(await context.Service.AdminRetryAsync(retry.Id, CancellationToken.None, confirmPossibleDuplicate: true));
+    }
+
+    [TestMethod]
+    public async Task AdminResendStillRechecksTheRecipientsEnabledTarget()
+    {
+        var context = new TestContext();
+        var target = context.SeedEnabledTarget();
+        var sent = new DeliveryAttempt(null, target.UserId, target.Id, "cwa", "42", "epub", false, 1, Now);
+        sent.TransitionTo(DeliveryAttemptStatus.Submitting, Now);
+        sent.TransitionTo(DeliveryAttemptStatus.Submitted, Now);
+        context.DeliveryAttempts.Add(sent);
+        target.SetEnabled(false, Now);
+
+        await context.Service.AdminRetryAsync(sent.Id, CancellationToken.None, confirmPossibleDuplicate: true);
+
+        Assert.AreEqual(0, context.Provider.SendCount);
+        Assert.AreEqual(DeliveryAttemptStatus.Cancelled, context.DeliveryAttempts.Rows.Last().Status);
+    }
+
+    [TestMethod]
     public async Task ASuccessfulSubmissionRecordsAConfirmationRequestNotification()
     {
         var context = new TestContext();

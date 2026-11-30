@@ -307,6 +307,21 @@ public sealed class LiveUpdatesBrowserTests
         var adminSent = admin.Locator($"[data-attempt-id='{sentId}']");
         await Assertions.Expect(ownerSent.GetByText("Sent — receipt unconfirmed", new() { Exact = true })).ToBeVisibleAsync();
         await Assertions.Expect(adminSent.GetByText("Sent — receipt unconfirmed", new() { Exact = true })).ToBeVisibleAsync();
+        await adminSent.GetByRole(AriaRole.Button, new() { Name = "Resend to Kindle", Exact = true }).ClickAsync();
+        await Assertions.Expect(adminSent.GetByRole(AriaRole.Button, new() { Name = "Confirm resend", Exact = true })).ToBeVisibleAsync();
+        await adminSent.GetByRole(AriaRole.Button, new() { Name = "Cancel", Exact = true }).ClickAsync();
+        await Assertions.Expect(adminSent.GetByRole(AriaRole.Button, new() { Name = "Confirm resend", Exact = true })).ToHaveCountAsync(0);
+        await admin.SetViewportSizeAsync(390, 844);
+        var historyToggle = adminSent.Locator("summary");
+        await historyToggle.ClickAsync();
+        await Assertions.Expect(adminSent.Locator("[data-history-attempt-id]")).ToHaveCountAsync(2);
+        await Assertions.Expect(adminSent.GetByText("offline", new() { Exact = true })).ToBeVisibleAsync();
+        await Assertions.Expect(adminSent.GetByText("Current saved Kindle address:", new() { Exact = false })).ToBeVisibleAsync();
+        Assert.IsTrue(await admin.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth + 1"),
+            "Kindle history must fit a phone viewport.");
+        await historyToggle.ClickAsync();
+        await Assertions.Expect(adminSent.Locator("[data-history-attempt-id]").First).ToBeHiddenAsync();
+        await admin.SetViewportSizeAsync(1280, 900);
         await ownerSent.GetByRole(AriaRole.Button, new() { Name = "Not received", Exact = true }).ClickAsync();
         await Assertions.Expect(adminSent.GetByText("Sent, but not received", new() { Exact = true })).ToBeVisibleAsync();
         await Assertions.Expect(adminSent.GetByRole(AriaRole.Button, new() { Name = "Retry", Exact = true })).ToBeVisibleAsync();

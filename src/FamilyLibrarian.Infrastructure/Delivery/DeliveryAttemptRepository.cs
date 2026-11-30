@@ -35,6 +35,8 @@ public sealed class DeliveryAttemptRepository(AppDbContext database) : IDelivery
         var query =
             from attempt in database.DeliveryAttempts
             join user in database.Users on attempt.UserId equals user.Id
+            join target in database.DeliveryTargets on attempt.DeliveryTargetId equals target.Id into targetJoin
+            from target in targetJoin.DefaultIfEmpty()
             join request in database.BookRequests on attempt.RequestId equals request.Id into requestJoin
             from request in requestJoin.DefaultIfEmpty()
             join work in database.Works on request.WorkId equals work.Id into workJoin
@@ -58,7 +60,13 @@ public sealed class DeliveryAttemptRepository(AppDbContext database) : IDelivery
                 attempt.ConfirmedAtUtc,
                 !database.DeliveryAttempts.Any(later => later.DeliveryId == attempt.DeliveryId &&
                     later.AttemptNumber > attempt.AttemptNumber),
-                attempt.IsRetryable);
+                attempt.IsRetryable,
+                attempt.Provider,
+                attempt.BookFormat,
+                attempt.Convert,
+                attempt.StartedAtUtc,
+                target == null ? null : target.Address,
+                target == null ? (bool?)null : target.IsEnabled);
 
         return await query.ToArrayAsync(cancellationToken);
     }
