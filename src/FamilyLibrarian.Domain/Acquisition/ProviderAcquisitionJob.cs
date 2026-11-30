@@ -258,6 +258,26 @@ public sealed class ProviderAcquisitionJob
     /// <summary>When the job most recently left <see cref="ProviderAcquisitionJobLifecycleState.Waiting"/>.</summary>
     public DateTimeOffset? LeftWaitingAtUtc { get; private set; }
 
+    /// <summary>The total length of the waits that have ended. A wait still going on is not included.</summary>
+    public TimeSpan AccumulatedWaiting { get; private set; }
+
+    /// <summary>When the job was first running, or null if it never has been.</summary>
+    public DateTimeOffset? FirstRanAtUtc { get; private set; }
+
+    /// <summary>
+    /// The job's age without the time it spent waiting on a person, which is not the provider's to answer for.
+    /// </summary>
+    public TimeSpan ActiveAge(DateTimeOffset atUtc)
+    {
+        var waited = AccumulatedWaiting;
+        if (LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting && WaitingSinceUtc is { } since && atUtc > since)
+        {
+            waited += atUtc - since;
+        }
+
+        return atUtc - CreatedAtUtc - waited;
+    }
+
     public uint Version { get; private set; }
 
     public IReadOnlyCollection<ProviderAcquisitionJobOutput> Outputs => _outputs;
@@ -463,8 +483,18 @@ public sealed class ProviderAcquisitionJob
         }
         else if (!isWaiting && wasWaiting)
         {
+            if (WaitingSinceUtc is { } since && atUtc > since)
+            {
+                AccumulatedWaiting += atUtc - since;
+            }
+
             LeftWaitingAtUtc = atUtc;
             WaitingSinceUtc = null;
+        }
+
+        if (to == ProviderAcquisitionJobLifecycleState.Running)
+        {
+            FirstRanAtUtc ??= atUtc;
         }
 
         LifecycleState = to;
@@ -520,6 +550,8 @@ public static class ProviderAcquisitionJobLifecycleTransitions
         ],
         [ProviderAcquisitionJobLifecycleState.Running] =
         [
+            // A provider may put a job back in its queue, for example while it waits for something it depends on.
+            ProviderAcquisitionJobLifecycleState.Queued,
             ProviderAcquisitionJobLifecycleState.Running,
             ProviderAcquisitionJobLifecycleState.Waiting,
             ProviderAcquisitionJobLifecycleState.Completed,
@@ -528,6 +560,8 @@ public static class ProviderAcquisitionJobLifecycleTransitions
         ],
         [ProviderAcquisitionJobLifecycleState.Waiting] =
         [
+            // After an approval or another human step, the job may be queued again before it runs.
+            ProviderAcquisitionJobLifecycleState.Queued,
             ProviderAcquisitionJobLifecycleState.Running,
             ProviderAcquisitionJobLifecycleState.Waiting,
             ProviderAcquisitionJobLifecycleState.Completed,

@@ -270,6 +270,7 @@ Request:
 | Field | Required | Notes |
 |---|---|---|
 | `mediaType` | yes | Always `"ebook"` or `"audiobook"` (lowercase) today; treat as an open string going forward. |
+| `administratorInitiated` | no | `true` only when an administrator explicitly asked for this search: the administrator's own search of one provider for a request, or the search that re-checks a copy inside an acquisition the administrator started. Family Librarian omits it, and never sends `false`, for everything else: browsing and search badges (whose results can be shared between users), automatic fulfillment, scheduled rechecks, upgrade scans and search suggestions. Treat a search without it as automatic. A provider with sources it may use only at an administrator's request can offer them to these searches alone; it must still apply its own checks at `/acquire`, because this field says who asked to search, not that any download was approved. Older providers can ignore it. |
 | `work.title` | yes | |
 | `work.authors` | no (array, possibly empty) | Each entry `{name, role}`. `role` is an open string (`author`, `editor`, `narrator`, `translator`, `contributor`, `other`, ...) — an unrecognized role must not break your parsing. Do not assume exactly one author. |
 | `work.series` | no (array, possibly empty) | Each entry `{name, position}`. `position` is a flexible string — expect `"6"`, `"1.5"`, `"0"`, `"prequel"`, `"novella"`, etc., never a constrained numeric. A book may belong to more than one series. |

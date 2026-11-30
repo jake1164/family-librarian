@@ -118,6 +118,10 @@ public sealed class ExternalCandidateAvailabilityChecker(
     /// — a caller re-deriving a single option to fetch needs the real error,
     /// while <see cref="FindAsync"/>'s own aggregation loop degrades it.
     /// </summary>
+    /// <param name="administratorInitiated">
+    /// True only for a search an administrator explicitly asked for. Such a search must come through this method or
+    /// <see cref="SearchVariantAsync"/>, never the coalesced browsing path, so its results reach no other caller.
+    /// </param>
     /// <param name="exclusions">
     /// Candidates the caller has already tried and ruled out, including any
     /// record that is the same release as one that failed, so the confirmed
@@ -128,7 +132,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
         Domain.Providers.ExternalProvider provider, BookIdentity identity,
         RequestMediaType mediaType, CancellationToken cancellationToken,
         Providers.ExternalCandidateExclusions? exclusions = null,
-        Acquisition.SearchVariantRef? variant = null)
+        Acquisition.SearchVariantRef? variant = null,
+        bool administratorInitiated = false)
     {
         // No variant is the base search, exactly as before variants existed. A variant is the one search that found a
         // candidate, re-run to re-derive it; one the current catalog data no longer plans yields nothing.
@@ -140,7 +145,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
         return search is null
             ? []
             : SelectOneStrictCandidate(
-                await SearchVariantAsync(provider, identity, mediaType, search, cancellationToken), mediaType, exclusions);
+                await SearchVariantAsync(provider, identity, mediaType, search, cancellationToken, administratorInitiated),
+                mediaType, exclusions);
     }
 
     /// <summary>
@@ -151,7 +157,7 @@ public sealed class ExternalCandidateAvailabilityChecker(
     /// </summary>
     public async Task<IReadOnlyList<FulfillmentOption>> SearchVariantAsync(
         Domain.Providers.ExternalProvider provider, BookIdentity identity, RequestMediaType mediaType,
-        Acquisition.SearchVariant variant, CancellationToken cancellationToken)
+        Acquisition.SearchVariant variant, CancellationToken cancellationToken, bool administratorInitiated = false)
     {
         using var activity = searchTracker?.Begin(provider.ProviderId);
         var apiKey = provider.HasApiKey
@@ -166,7 +172,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
                 Guid.NewGuid(), mediaType, variant.Work, variant.Edition,
                 mediaType == RequestMediaType.Ebook
                     ? new Providers.ExternalProviderSearchConstraints(Formats: Providers.ExternalEbookFormatPolicy.SearchFormats)
-                    : null),
+                    : null,
+                AdministratorInitiated: administratorInitiated),
             cancellationToken);
 
         var partial = candidates is Providers.PartialSearchResults<Providers.ExternalProviderCandidate>;

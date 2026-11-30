@@ -281,6 +281,12 @@ public sealed class ExternalProviderClient(IHttpClientFactory httpClientFactory)
             ["edition"] = request.Edition is null ? null : SerializeEdition(request.Edition)
         };
 
+        // Sent only when true: a provider treats a search without it as automatic.
+        if (request.AdministratorInitiated)
+        {
+            payload["administratorInitiated"] = true;
+        }
+
         if (request.Constraints is not null)
         {
             payload["constraints"] = SerializeConstraints(request.Constraints);

@@ -24,6 +24,55 @@ public sealed class ProviderAcquisitionJobTests
         Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Queued, automatic.LifecycleState);
     }
 
+    private static void Report(ProviderAcquisitionJob job, ProviderAcquisitionJobLifecycleState state, DateTimeOffset at) =>
+        job.ApplyStatus(state, null, null, null, null, null, null, null, null, null, null, at, at);
+
+    /// <summary>
+    /// The protocol lets a provider put a job back in the queue, after an approval or during a pause. Refusing that
+    /// used to throw out of the polling pass, so the job stayed due and held up every job after it.
+    /// </summary>
+    [TestMethod]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Waiting)]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Running)]
+    public void AProviderMayPutAJobBackInTheQueue(ProviderAcquisitionJobLifecycleState from)
+    {
+        var job = NewJob();
+        job.RecordSubmission("provider-job-1", from, Now, Now);
+
+        Report(job, ProviderAcquisitionJobLifecycleState.Queued, Now.AddMinutes(1));
+
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Queued, job.LifecycleState);
+    }
+
+    [TestMethod]
+    public void TimeSpentWaitingOnAPersonIsNotPartOfTheJobsActiveAge()
+    {
+        var job = NewJob();
+        job.RecordSubmission("provider-job-1", ProviderAcquisitionJobLifecycleState.Queued, Now, Now);
+        Report(job, ProviderAcquisitionJobLifecycleState.Waiting, Now.AddHours(1));
+
+        Assert.AreEqual(TimeSpan.FromHours(1), job.ActiveAge(Now.AddHours(30)), "an ongoing wait does not count");
+
+        Report(job, ProviderAcquisitionJobLifecycleState.Queued, Now.AddHours(30));
+        Report(job, ProviderAcquisitionJobLifecycleState.Waiting, Now.AddHours(31));
+        Report(job, ProviderAcquisitionJobLifecycleState.Running, Now.AddHours(41));
+
+        Assert.AreEqual(TimeSpan.FromHours(39), job.AccumulatedWaiting);
+        Assert.AreEqual(TimeSpan.FromHours(3), job.ActiveAge(Now.AddHours(42)));
+    }
+
+    [TestMethod]
+    public void AJobRemembersThatItHasRunAfterItReturnsToTheQueue()
+    {
+        var job = NewJob();
+        Assert.IsNull(job.FirstRanAtUtc);
+        job.RecordSubmission("provider-job-1", ProviderAcquisitionJobLifecycleState.Running, Now, Now);
+        Report(job, ProviderAcquisitionJobLifecycleState.Queued, Now.AddHours(20));
+        Report(job, ProviderAcquisitionJobLifecycleState.Running, Now.AddHours(21));
+
+        Assert.AreEqual(Now, job.FirstRanAtUtc);
+    }
+
     private static ProviderAcquisitionJob NewJob() =>
         new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "example-source", null, "idem-key", "candidate-ref", null, null, Now);
 

@@ -80,6 +80,10 @@ public sealed class DirectAcquisitionService(
     /// before publishing an output. It never waives a collection, sample,
     /// Possible-format, encrypted, or low-confidence identity concern.
     /// </param>
+    /// <param name="administratorInitiated">
+    /// An administrator started this acquisition. The search that re-checks the chosen copy then says so, so a provider
+    /// that offers some copies only to an administrator's search still finds the one that was chosen.
+    /// </param>
     public async Task<ManualImportResult> AcquireAsync(
         Guid requestId,
         Guid requestFormatId,
@@ -93,7 +97,8 @@ public sealed class DirectAcquisitionService(
         SearchVariantRef? searchVariant = null,
         PeerSizeEvidence? peerSizeEvidence = null,
         SemanticAssessment.CandidateTriageAuthorization? triageAuthorization = null,
-        bool allowAdditionalCopy = false)
+        bool allowAdditionalCopy = false,
+        bool administratorInitiated = false)
     {
         var request = await requests.FindRequestForAdminAsync(requestId, cancellationToken);
         if (request is null)
@@ -271,14 +276,16 @@ public sealed class DirectAcquisitionService(
         {
             var foundVariant = searchVariant ?? SearchVariantPlanner.BaseVariant(identity).Ref;
             externalOptions = await externalCandidateChecker.FindForProviderAsync(
-                externalProvider, identity, format.MediaType, cancellationToken, exclusions, searchVariant);
+                externalProvider, identity, format.MediaType, cancellationToken, exclusions, searchVariant,
+                administratorInitiated);
             externalOption = FindOption(externalOptions, providerResultId);
             if (externalOption is null && searchVariant is null)
             {
                 foreach (var planned in SearchVariantPlanner.Plan(identity, format.MediaType).Skip(1))
                 {
                     externalOptions = await externalCandidateChecker.FindForProviderAsync(
-                        externalProvider, identity, format.MediaType, cancellationToken, exclusions, planned.Ref);
+                        externalProvider, identity, format.MediaType, cancellationToken, exclusions, planned.Ref,
+                        administratorInitiated);
                     externalOption = FindOption(externalOptions, providerResultId);
                     if (externalOption is not null)
                     {
@@ -298,7 +305,8 @@ public sealed class DirectAcquisitionService(
                 foreach (var planned in SearchVariantPlanner.Plan(identity, format.MediaType))
                     pool.Merge(planned.Ref == foundVariant ? externalOptions :
                         await externalCandidateChecker.SearchVariantAsync(
-                            externalProvider, identity, format.MediaType, planned, cancellationToken), planned.Ref);
+                            externalProvider, identity, format.MediaType, planned, cancellationToken,
+                            administratorInitiated), planned.Ref);
                 externalOptions = ExternalCandidateAvailabilityChecker.SelectOneStrictCandidate(pool.Options, format.MediaType, exclusions);
                 externalOption = FindOption(externalOptions, providerResultId);
             }

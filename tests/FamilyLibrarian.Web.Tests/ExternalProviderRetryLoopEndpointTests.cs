@@ -670,6 +670,205 @@ public sealed class ExternalProviderJobTimeLimitEndpointTests
 }
 
 /// <summary>
+/// A job that waited on a person, for example for an approval, longer than the queued limit. That time is not the
+/// provider's, so the job must not time out when it goes back to the queue. In its own database.
+/// </summary>
+[TestClass]
+public sealed class ExternalProviderWaitingTimeLimitEndpointTests
+{
+    private static WebTestFixture? _fixture;
+
+    [ClassInitialize]
+    public static async Task InitializeAsync(TestContext testContext)
+    {
+        ArgumentNullException.ThrowIfNull(testContext);
+        _fixture = await WebTestFixture.CreateAsync();
+    }
+
+    [ClassCleanup]
+    public static async Task CleanupAsync()
+    {
+        if (_fixture is not null)
+        {
+            await _fixture.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task TimeSpentWaitingOnAPersonDoesNotCountTowardTheQueuedLimit()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var client = new RetryLoopExternalProviderClient { FailingJobNeverFinishes = true };
+        await using var factory = new FamilyLibrarianAppFactory(
+            fixture.ConnectionString,
+            services =>
+            {
+                services.RemoveAll<IExternalProviderClient>();
+                services.AddSingleton<IExternalProviderClient>(client);
+            });
+
+        using var admin = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await RetryLoopSupport.SignInAsync(admin, FamilyLibrarianAppFactory.AdminEmail, FamilyLibrarianAppFactory.AdminPassword);
+        admin.DefaultRequestHeaders.Add(
+            AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(admin));
+        await RetryLoopSupport.RegisterProviderAsync(admin, providerId: "approval-source");
+
+        var resolve = await admin.PostAsync("/api/v1/catalog/candidates/demo/the-hobbit/resolve", content: null);
+        var work = await resolve.Content.ReadFromJsonAsync<CatalogWorkResponse>();
+        Assert.IsNotNull(work);
+        var created = await admin.PostAsJsonAsync(
+            "/api/v1/requests/", new CreateBookRequestRequest(work.Id, ["Ebook"], null, false, false));
+        var request = await created.Content.ReadFromJsonAsync<BookRequestResponse>();
+        Assert.IsNotNull(request);
+
+        await RetryLoopSupport.RunRecheckAsync(factory);
+        await RetryLoopSupport.RunPollingAsync(factory);
+
+        // Created 13 hours ago and waiting on a person ever since; the provider now has it queued again.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var job = await database.ProviderAcquisitionJobs.SingleAsync(entity => entity.RequestId == request.Id);
+            var longAgo = DateTimeOffset.UtcNow.AddHours(-13);
+            await database.Database.ExecuteSqlInterpolatedAsync(
+                $"update acquisition.provider_acquisition_jobs set created_at_utc = {longAgo}, waiting_since_utc = {longAgo}, lifecycle_state = 'Waiting', next_poll_at_utc = {DateTimeOffset.UtcNow.AddSeconds(-1)} where id = {job.Id}");
+        }
+
+        // The first poll takes the job out of waiting; the second is the one that applies the queued limit to it.
+        await RetryLoopSupport.RunPollingAsync(factory);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await database.Database.ExecuteSqlInterpolatedAsync(
+                $"update acquisition.provider_acquisition_jobs set next_poll_at_utc = {DateTimeOffset.UtcNow.AddSeconds(-1)} where request_id = {request.Id}");
+        }
+
+        await RetryLoopSupport.RunPollingAsync(factory);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var job = await database.ProviderAcquisitionJobs.SingleAsync(entity => entity.RequestId == request.Id);
+            Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Queued, job.LifecycleState, job.ErrorMessage);
+            Assert.HasCount(0, client.CancelledJobs, "An approved job must not be cancelled for the time it waited.");
+        }
+    }
+}
+
+/// <summary>
+/// Which provider searches say an administrator asked for them. Only the administrator's own search of one provider
+/// and the re-check inside an acquisition the administrator started may; browsing and everything automatic must not.
+/// In its own database.
+/// </summary>
+[TestClass]
+public sealed class ExternalProviderSearchOriginEndpointTests
+{
+    private static WebTestFixture? _fixture;
+
+    [ClassInitialize]
+    public static async Task InitializeAsync(TestContext testContext)
+    {
+        ArgumentNullException.ThrowIfNull(testContext);
+        _fixture = await WebTestFixture.CreateAsync();
+    }
+
+    [ClassCleanup]
+    public static async Task CleanupAsync()
+    {
+        if (_fixture is not null)
+        {
+            await _fixture.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task OnlyAnAdministratorsOwnActionsAreMarkedOnProviderSearches()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var client = new RetryLoopExternalProviderClient { FailingJobNeverFinishes = true };
+        await using var factory = new FamilyLibrarianAppFactory(
+            fixture.ConnectionString,
+            services =>
+            {
+                services.RemoveAll<IExternalProviderClient>();
+                services.AddSingleton<IExternalProviderClient>(client);
+            });
+
+        using var admin = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await RetryLoopSupport.SignInAsync(admin, FamilyLibrarianAppFactory.AdminEmail, FamilyLibrarianAppFactory.AdminPassword);
+        admin.DefaultRequestHeaders.Add(
+            AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(admin));
+        await RetryLoopSupport.RegisterProviderAsync(admin, providerId: "origin-source");
+
+        var resolve = await admin.PostAsync("/api/v1/catalog/candidates/demo/the-hobbit/resolve", content: null);
+        var work = await resolve.Content.ReadFromJsonAsync<CatalogWorkResponse>();
+        Assert.IsNotNull(work);
+
+        // Browsing, even by an administrator, is not an administrator asking for a search.
+        (await admin.GetAsync($"/api/v1/catalog/works/{work.Id}/fulfillment-options")).EnsureSuccessStatusCode();
+        AssertSearches(client.SearchOrigins, administratorInitiated: false, "browsing a work");
+
+        var created = await admin.PostAsJsonAsync(
+            "/api/v1/requests/", new CreateBookRequestRequest(work.Id, ["Ebook"], null, false, false));
+        var request = await created.Content.ReadFromJsonAsync<BookRequestResponse>();
+        Assert.IsNotNull(request);
+        var formatId = request.Formats.Single().FormatId;
+
+        client.SearchOrigins.Clear();
+        (await admin.GetAsync(
+            $"/api/v1/admin/requests/{request.Id}/formats/{formatId}/providers/origin-source/debug-search"))
+            .EnsureSuccessStatusCode();
+        AssertSearches(client.SearchOrigins, administratorInitiated: true, "the administrator's own search");
+
+        client.SearchOrigins.Clear();
+        await admin.PostAsync(
+            $"/api/v1/admin/requests/{request.Id}/formats/{formatId}/direct-acquisitions/origin-source/" +
+            $"{RetryLoopExternalProviderClient.FailingReference}?confirmLowConfidenceMatch=true", content: null);
+        AssertSearches(client.SearchOrigins, administratorInitiated: true, "the re-check inside the administrator's acquisition");
+    }
+
+    [TestMethod]
+    public async Task AutomaticRechecksAreNeverMarked()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var client = new RetryLoopExternalProviderClient { FailingJobNeverFinishes = true };
+        await using var factory = new FamilyLibrarianAppFactory(
+            fixture.ConnectionString,
+            services =>
+            {
+                services.RemoveAll<IExternalProviderClient>();
+                services.AddSingleton<IExternalProviderClient>(client);
+            });
+
+        using var admin = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await RetryLoopSupport.SignInAsync(admin, FamilyLibrarianAppFactory.AdminEmail, FamilyLibrarianAppFactory.AdminPassword);
+        admin.DefaultRequestHeaders.Add(
+            AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(admin));
+        await RetryLoopSupport.RegisterProviderAsync(admin, providerId: "recheck-source");
+
+        var resolve = await admin.PostAsync("/api/v1/catalog/candidates/demo/a-wrinkle-in-time/resolve", content: null);
+        var work = await resolve.Content.ReadFromJsonAsync<CatalogWorkResponse>();
+        Assert.IsNotNull(work);
+        (await admin.PostAsJsonAsync(
+            "/api/v1/requests/", new CreateBookRequestRequest(work.Id, ["Ebook"], null, false, false)))
+            .EnsureSuccessStatusCode();
+
+        client.SearchOrigins.Clear();
+        await RetryLoopSupport.RunRecheckAsync(factory);
+
+        AssertSearches(client.SearchOrigins, administratorInitiated: false, "the automatic recheck");
+    }
+
+    private static void AssertSearches(IReadOnlyCollection<bool> origins, bool administratorInitiated, string what)
+    {
+        Assert.IsNotEmpty(origins, $"Expected {what} to search the provider.");
+        Assert.IsTrue(
+            origins.All(origin => origin == administratorInitiated),
+            $"{what}: expected every search marked {administratorInitiated}, got {string.Join(',', origins)}.");
+    }
+}
+
+/// <summary>
 /// Once a format is in the library, a download still running for it elsewhere is waste (and on a metered source,
 /// spent quota). In its own database.
 /// </summary>
@@ -1140,6 +1339,9 @@ file sealed class RetryLoopExternalProviderClient : IExternalProviderClient
 
     public List<string> SubmittedCandidates { get; } = [];
 
+    /// <summary>For each search, whether it said an administrator asked for it.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<bool> SearchOrigins { get; } = new();
+
     public Task<ExternalProviderManifest> GetManifestAsync(
         string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
         Task.FromResult(new ExternalProviderManifest(
@@ -1154,6 +1356,7 @@ file sealed class RetryLoopExternalProviderClient : IExternalProviderClient
     public Task<IReadOnlyList<ExternalProviderCandidate>> SearchAsync(
         string baseUrl, string? apiKey, ExternalProviderSearchRequest request, CancellationToken cancellationToken)
     {
+        SearchOrigins.Enqueue(request.AdministratorInitiated);
         IReadOnlyList<ExternalProviderCandidate> candidates = request.MediaType == RequestMediaType.Ebook
             ?
             [

@@ -174,13 +174,18 @@ public sealed record ExternalProviderHealth(
 public sealed class PartialSearchResults<T>(IList<T> results) : System.Collections.ObjectModel.ReadOnlyCollection<T>(results);
 
 /// <summary>Protocol v2 §6's <c>POST /search</c> request body.</summary>
+/// <param name="AdministratorInitiated">
+/// True only when an administrator explicitly asked for this search. Everything automatic, and everything a requester
+/// can trigger, leaves it false, and false is never sent.
+/// </param>
 public sealed record ExternalProviderSearchRequest(
     Guid RequestId,
     RequestMediaType MediaType,
     ExternalProviderWorkEvidence Work,
     ExternalProviderEditionEvidence? Edition = null,
     ExternalProviderSearchConstraints? Constraints = null,
-    ExternalProviderSearchPagination? Pagination = null);
+    ExternalProviderSearchPagination? Pagination = null,
+    bool AdministratorInitiated = false);
 
 /// <summary>
 /// Protocol v2 §6/§7 candidate evidence — a provider supplies this, Family
