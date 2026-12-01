@@ -6,6 +6,50 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ---
 
+## [v1.0.0-alpha.7.5] — 2026-11-30
+
+Kindle delivery has its own switch and setup, administrators can resend books to Kindle and see earlier attempts, a Project Gutenberg refresh no longer treats an outdated source as current, and external providers can hold a download for approval.
+
+**Read before upgrading:** back up the database first, and check your Kindle settings afterwards. See [Upgrading](#upgrading-to-v100-alpha75).
+
+### Publishing settings and Kindle
+
+- **Settings → Publishing** now has separate sections for **CWA connection**, **Publish ebooks to CWA**, **CWA catalog / OPDS** and **Send to Kindle through CWA**. Each saves only its own fields and passwords. The shared CWA address is the site root, without `/opds`. ([#50](https://github.com/jake1164/family-librarian/issues/50))
+- Kindle delivery has its own **Send to Kindle** switch, separate from ebook publishing. Turning it on tests the saved sign-in without sending a book. Turning it off stops new sends and keeps the account, members' Kindle addresses and delivery history. A send already handed to CWA can't be recalled.
+- The Kindle section lists what to set up in CWA and Amazon and how to check delivery with a real book. Family Librarian can't verify CWA's outgoing mail, Amazon approval or arrival on the device.
+- Ebook publishing, OPDS and Kindle each show their own check result and time. A settings change clears only the checks that depend on it. The background check also tests the Kindle sign-in while ebook publishing is off, and never sends a book.
+
+### Resending to Kindle
+
+- In **Publishing activity → Ebooks → Kindle**, administrators can now use **Resend to Kindle** on a book that CWA accepted but whose recipient hasn't answered. You must confirm after a warning that this may create a duplicate. It uses the recipient's current saved Kindle address and leaves their receipt answer unchanged. A send with an unknown outcome now asks for the same confirmation.
+- **Send details and attempt history** shows each attempt's times, format, conversion choice and any recorded problem, with the current saved Kindle address. The address used for a past attempt was not recorded. CWA accepting a send does not confirm that the email was delivered or that the book arrived.
+
+### Downloads that wait for approval
+
+- An external provider can hold a download until it is approved there. **Provider interactions** shows it as **Waiting for approval**, with the provider's message. Approve or reject it in the provider; in Family Librarian you can cancel it.
+- A provider search now includes `administratorInitiated: true` when an administrator asked for it: searching one provider for a request, or re-checking the chosen copy while acquiring it. Other searches omit the field, and providers can ignore it. See the [provider protocol](docs/04-external-provider-http-protocol.md).
+- Time spent waiting on a person no longer counts toward a job's time limits, either during the wait or afterwards. A job that has never run has 12 hours to start. Once it has run, it has 48 hours, even if it returns to the queue.
+
+### Fixes
+
+- A Project Gutenberg source could stop updating but stay reachable, so a refresh could import old data again, roll the catalogue back or skip later updates. An archive that is no newer than the imported one is no longer downloaded. **Sources** shows **Source not updated**, with the source and the date of its data, and the last successful check does not move. An outdated daily feed now leads to a check of the full archive, and gaps are measured from the archive's date instead of the download time. ([#51](https://github.com/jake1164/family-librarian/issues/51))
+- A provider that moved a running or waiting job back to its queue caused an error that stopped the status checks for other jobs in that pass. Family Librarian now accepts the change.
+- Cancelling a chat request during a book lookup is now honored even if the lookup has just finished.
+- Image builds now get Ubuntu packages from Ubuntu's Azure mirror over HTTPS, retry a limited number of times, and fail if the package lists can't be fully refreshed.
+
+<a id="upgrading-to-v100-alpha75"></a>
+
+### Upgrading
+
+- Back up the database first. Two database migrations run on upgrade. They add columns and delete no data.
+- No new dependencies or Compose changes.
+- **Kindle delivery stays on** if the CWA address and the Kindle service account username and password were all saved. Otherwise it is off, as it is on new installations. The upgrade does not test the account: in **Settings → Publishing**, open **Set up Kindle delivery** and use **Test service sign-in**.
+- **Kindle setup help for family members** is now inside that Kindle setup section.
+- If you manage settings through the API, saving the Kindle service account does not turn delivery on. Send `{"enabled": true}` with `PUT /api/v1/admin/publishing/cwa/kindle/enabled`.
+- Settings backup includes neither the Kindle service account nor its switch. After restoring from one, enter the account again and turn Kindle delivery on. A PostgreSQL backup includes both; keep the matching encryption keys.
+
+---
+
 ## [v1.0.0-alpha.7.4] — 2026-11-29
 
 Family members can now use the optional setup guide to install an audiobook app and connect it to Audiobookshelf.
