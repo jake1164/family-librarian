@@ -324,13 +324,14 @@ internal static class CatalogEndpoints
     {
         if (currentUser.UserId is not { } userId || !coordinator.TryGet(userId, runId, out var run) || run is null)
             return Results.NotFound();
-        var snapshot = run.Snapshot()
+        var (isComplete, results) = run.Read();
+        var snapshot = results
             .Select(result => new ProviderSearchResult(result.ProviderId, result.ProviderName, result.Succeeded, result.Candidates, result.HasMore))
             .ToArray();
         var outcome = search.Compose(snapshot, run.Query);
         // The context is keyed by (owner, run) so polling reuses one; it holds copies, so it outlives the run.
         var response = navigation.Attach(userId, CatalogBrowseNavigation.RunScope(run.Id), outcome, ToResponse(outcome, run.Query.Text));
-        return Results.Ok(new CatalogSearchRunResponse(response, run.IsComplete));
+        return Results.Ok(new CatalogSearchRunResponse(response, isComplete));
     }
 
     private static IResult CancelCatalogSearchRunAsync(Guid runId, ICurrentUser currentUser, CatalogSearchRunCoordinator coordinator) =>
@@ -372,11 +373,12 @@ internal static class CatalogEndpoints
             return Results.NotFound();
         }
 
-        var facts = run.Snapshot()
+        var (isComplete, options) = run.Read();
+        var facts = options
             .GroupBy(option => (option.OptionKind.ToString(), MediaType: option.MediaType.ToString()))
             .Select(group => new AvailabilityFactResponse(group.Key.Item1, group.Key.MediaType))
             .ToArray();
-        return Results.Ok(new CandidateAvailabilityRunResponse(run.IsComplete, facts));
+        return Results.Ok(new CandidateAvailabilityRunResponse(isComplete, facts));
     }
 
     private static IResult CancelCandidateAvailabilityRunAsync(

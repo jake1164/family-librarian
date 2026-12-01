@@ -87,6 +87,15 @@ public sealed class CatalogSearchRun(Guid ownerId, BookSearchQuery query) : IDis
         lock (sync) return results.ToArray();
     }
 
+    /// <summary>
+    /// Completion and results read together. The browser stops asking once told a run finished, so reading completion
+    /// after the results could report a finished search without whatever arrived in between.
+    /// </summary>
+    public (bool IsComplete, IReadOnlyList<(string ProviderId, string ProviderName, bool Succeeded, IReadOnlyList<BookCandidate> Candidates, bool HasMore)> Results) Read()
+    {
+        lock (sync) return (IsComplete, results.ToArray());
+    }
+
     public void Complete()
     {
         lock (sync) { IsComplete = true; CompletedAtUtc = DateTimeOffset.UtcNow; }
