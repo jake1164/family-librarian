@@ -79,6 +79,22 @@ public interface IExternalProviderClient
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The provider does not support interaction control.");
 
+    /// <summary>
+    /// Optional <c>approval-control</c> operation (§8c). Only an administrator's own action may reach this: never a
+    /// background service, a chat tool or a message reply. The caller must first verify the provider advertised the
+    /// feature. A definite refusal is returned; an unknown outcome throws
+    /// <see cref="HttpRequestException"/> or <see cref="TaskCanceledException"/> and may have been applied.
+    /// </summary>
+    Task<ProviderApprovalResult> ApproveAcquireAsync(
+        string baseUrl, string? apiKey, string jobId, ProviderApprovalRequest approval,
+        CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The provider does not support approval control.");
+
+    /// <summary>Optional <c>approval-control</c> operation: asks the provider to check again now. Same caller rules.</summary>
+    Task<ProviderApprovalResult> CheckAcquireAsync(
+        string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The provider does not support approval control.");
+
     /// <summary><c>DELETE /acquire/{jobId}</c> — release retained resources; best-effort.</summary>
     Task DeleteAcquireAsync(
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken);
@@ -178,6 +194,10 @@ public sealed class PartialSearchResults<T>(IList<T> results) : System.Collectio
 /// True only when an administrator explicitly asked for this search. Everything automatic, and everything a requester
 /// can trigger, leaves it false, and false is never sent.
 /// </param>
+/// <param name="Fallback">
+/// True only when searching the sources a provider reserves for use after normal options (§6). It may be set only for a
+/// provider that advertises <c>fallback-search</c>: any other provider would ignore it and run an ordinary search.
+/// </param>
 public sealed record ExternalProviderSearchRequest(
     Guid RequestId,
     RequestMediaType MediaType,
@@ -185,7 +205,8 @@ public sealed record ExternalProviderSearchRequest(
     ExternalProviderEditionEvidence? Edition = null,
     ExternalProviderSearchConstraints? Constraints = null,
     ExternalProviderSearchPagination? Pagination = null,
-    bool AdministratorInitiated = false);
+    bool AdministratorInitiated = false,
+    bool Fallback = false);
 
 /// <summary>
 /// Protocol v2 §6/§7 candidate evidence — a provider supplies this, Family
@@ -204,7 +225,8 @@ public sealed record ExternalProviderCandidate(
     string? AcquireToken = null,
     string? ExtensionsJson = null,
     Uri? InspectionUri = null,
-    string? SourceSummary = null)
+    string? SourceSummary = null,
+    ProviderCandidateAcquisition? Acquisition = null)
 {
     public string Title => Work.Title;
 

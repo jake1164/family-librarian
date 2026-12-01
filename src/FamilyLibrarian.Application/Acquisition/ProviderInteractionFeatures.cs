@@ -11,6 +11,16 @@ internal static class ProviderInteractionFeatures
 {
     private const string InteractionControlFeature = "waiting-interaction-control";
     private const string InteractionViewFeature = "interaction-view";
+    private const string FallbackSearchFeature = "fallback-search";
+    private const string ApprovalControlFeature = "approval-control";
+
+    /// <summary>docs/04 §6: <c>fallback</c> may be sent only to a provider that declares this.</summary>
+    public static bool SupportsFallbackSearch(Domain.Providers.ExternalProvider provider) =>
+        HasFeature(provider, FallbackSearchFeature);
+
+    /// <summary>docs/04 §8c: approve and check exist only on a provider that declares this.</summary>
+    public static bool SupportsApprovalControl(Domain.Providers.ExternalProvider provider) =>
+        HasFeature(provider, ApprovalControlFeature);
 
     public static bool SupportsInteractionControl(Domain.Providers.ExternalProvider provider) =>
         HasFeature(provider, InteractionControlFeature);

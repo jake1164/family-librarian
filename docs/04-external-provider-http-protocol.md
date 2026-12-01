@@ -123,7 +123,9 @@ it (cancel/cleanup are cheap to support trivially, since a no-op `204` is a
 valid response for a provider with nothing to actually cancel). `features`
 in `capabilities` is for behavior a provider may or may not implement on
 top of that baseline: `pagination`, `checksums`, `waiting-interaction`,
-`waiting-interaction-control`, and `interaction-view` today.
+`waiting-interaction-control`, `interaction-view`, `fallback-search`, and
+`approval-control` today. `fallback-search` (§6) and `approval-control` (§8c)
+are independent of each other and of the interaction-control features.
 `waiting-interaction-control` is required before Family Librarian can offer
 an administrator a brokered remote interaction at all; its `start`/`fallback`
 control routes are a separately negotiated addition to the waiting
@@ -271,6 +273,7 @@ Request:
 |---|---|---|
 | `mediaType` | yes | Always `"ebook"` or `"audiobook"` (lowercase) today; treat as an open string going forward. |
 | `administratorInitiated` | no | `true` only when an administrator explicitly asked for this search: the administrator's own search of one provider for a request, or the search that re-checks a copy inside an acquisition the administrator started. Family Librarian omits it, and never sends `false`, for everything else: browsing and search badges (whose results can be shared between users), automatic fulfillment, scheduled rechecks, upgrade scans and search suggestions. Treat a search without it as automatic. A provider with sources it may use only at an administrator's request can offer them to these searches alone; it must still apply its own checks at `/acquire`, because this field says who asked to search, not that any download was approved. Older providers can ignore it. |
+| `fallback` | no | `true` asks you to search **only** the sources you reserve for use after normal options are exhausted. Family Librarian omits it, and never sends `false`, for every other search, and sends it **only to a provider that declares the `fallback-search` feature**. It is not sent while browsing, for search badges, for scheduled rechecks as such, for upgrade scans or search suggestions, or for any model-suggested query. It grants no permission to download. With `administratorInitiated` also `true`, an administrator asked for this search; without it, Family Librarian is looking for an alternative to an actual acquisition request that its normal sources could not fill. Which of your sources answer each case is your policy. |
 | `work.title` | yes | |
 | `work.authors` | no (array, possibly empty) | Each entry `{name, role}`. `role` is an open string (`author`, `editor`, `narrator`, `translator`, `contributor`, `other`, ...) — an unrecognized role must not break your parsing. Do not assume exactly one author. |
 | `work.series` | no (array, possibly empty) | Each entry `{name, position}`. `position` is a flexible string — expect `"6"`, `"1.5"`, `"0"`, `"prequel"`, `"novella"`, etc., never a constrained numeric. A book may belong to more than one series. |
@@ -337,6 +340,7 @@ Response:
 | `work`, `edition`, `release` | no, but populate what you have | Structured evidence, not a trusted verdict — Family Librarian performs its own match decision using this evidence (§7). `work`/`edition` mirror the request shape (structured authors/series/identifiers). `release` carries release-level facts distinct from the canonical book: original release/file name, format, DRM state, size, whether it's a multi-book collection or a sample, part count, abridged/unabridged status, free-form quality tags, and age. This is what lets Family Librarian reject a 20-book collection when one book was requested, a sample, an encrypted artifact, or a mismatched abridgement, without you having to make that judgment yourself. |
 | `release.format` | required for an FL ebook candidate | Bare source-format token such as `epub`, `azw3`, or `mobi`. FL currently accepts `epub`, `azw3`, `mobi`, `azw` as Safe sources and `fb2`, `fbz`, `kepub`, `prc`, `docx` as review-required Possible sources. It rejects all other external ebook formats before acquisition. |
 | `release.drm` | required for unattended FL ebook acquisition | One of `none`, `encrypted`, or `unknown`. Omit it only when unknown. `encrypted` is rejected without acquisition. A Safe, strict-equivalent candidate with `unknown` may be submitted once by an administrator-enabled automatic route only when the provider validates the actual downloaded bytes before exposing an output; if protected, it must discard the artifact and fail the job. A provider must report only what its own metadata/index or inspection can establish; it must not guess that a release is DRM-free. |
+| `acquisition` | no | What this candidate needs before it may be acquired (§8c). Omit it for a candidate that needs nothing: it then behaves exactly as before. |
 | `extensions` | no | Namespaced provider-specific data — see §11. |
 
 | Envelope field | Required | Notes |
@@ -866,11 +870,155 @@ there was anything to actually do, and expect repeat calls.
 
 ---
 
+## 8c. Supervised acquisition (optional)
+
+> **Implementation status:** this section is the agreed contract, being
+> implemented in stages. Family Librarian's HTTP client reads these fields and
+> can send approve, check and `fallback`, and the sample provider simulates the
+> provider side. The application does **not yet** send `fallback`, offer
+> approval, hold competing downloads, or treat `requiresApproval` differently,
+> so what this section says Family Librarian does is not yet true of a release.
+> A provider must enforce approval itself, as it must anyway.
+
+Some candidates may be downloaded only after an administrator approves that
+specific one, sometimes after a condition outside both applications is met.
+This section lets a provider describe that without Family Librarian knowing
+anything about the source: you supply the choices, the costs and the words;
+Family Librarian shows them and returns the administrator's choice. All of it
+is optional and additive, with no protocol version bump.
+
+A provider using approve and check declares the `approval-control` feature.
+**You must enforce your own rules.** Family Librarian's checks govern its own
+administrators; they are not your security boundary, and anyone holding your
+API key can call these routes.
+
+### Candidate
+
+```json
+"acquisition": {
+  "requiresApproval": true,
+  "availability": "conditional",
+  "reason": "Waits until this copy no longer counts against your download allowance.",
+  "cost": { "state": "incurred", "summary": "Counts 1.2 GB against your allowance now.", "bytes": 1288490188 }
+}
+```
+
+| Field | Notes |
+|---|---|
+| `requiresApproval` | A candidate carrying an `acquisition` object is treated as requiring approval unless this is exactly `false`. A candidate requiring approval must never be acquired without an administrator. |
+| `availability` | `available`, `conditional`, `blocked` or `unknown`. Anything else reads as `unknown`. |
+| `reason` | Plain text, up to 300 characters. |
+| `cost` | `state` is `none`, `incurred` or `unknown`; anything else, and an unreadable cost, reads as `unknown`, never as free. `summary` is plain text up to 300 characters; `bytes` is optional. |
+
+### Job
+
+`POST /acquire` for such a candidate **downloads and requests nothing**. It
+returns a job that is `waiting`. Approval is a separate call. A job status may
+then carry:
+
+```json
+{
+  "jobId": "a1b2c3",
+  "state": "waiting",
+  "phase": "awaiting-approval",
+  "pollAfterSeconds": 60,
+  "interaction": {
+    "type": "approval",
+    "message": "Choose how this copy may be downloaded.",
+    "offerId": "offer-1",
+    "confirmation": "I have checked that my account can take this download now.",
+    "link": { "url": "https://source.example.test/items/abc123", "label": "Open the item page" },
+    "nextCheckAt": null,
+    "check": { "available": false, "availableAt": null, "remaining": null },
+    "actions": [
+      { "id": "when-free", "label": "Approve when eligible", "allowsCost": false,
+        "cost": { "state": "incurred", "summary": "Waits until nothing is counted." }, "warnings": [] },
+      { "id": "allow-cost", "label": "Download now and count it", "allowsCost": true,
+        "cost": { "state": "incurred", "summary": "Counts up to 1.2 GB." },
+        "warnings": ["Account limits are not checked by this software."],
+        "acknowledgement": "I accept that up to 1.2 GB may count against my allowance." }
+    ]
+  },
+  "authorization": { "state": "none" },
+  "events": []
+}
+```
+
+| Field | Notes |
+|---|---|
+| `interaction.type` | `approval` while a choice is needed; `external-action` while approved and waiting for a condition. |
+| `phase` | Suggested: `awaiting-approval`, `awaiting-eligibility`, `held`. An open string, as everywhere. |
+| `interaction.offerId` | Names the offer on screen. **Change it** after every approval, whenever an authorization ends, and whenever the item, a cost, a warning or the set of actions changes. |
+| `interaction.actions[]` | At most 5. `id`, `label` (80 characters) and a boolean `allowsCost` are required. `allowsCost: true` means choosing it permits a download that costs something or whose cost cannot be read; say so in its text. An action never permits more than it shows. |
+| `acknowledgement`, `warnings`, `confirmation` | Text the administrator agrees to: at most 500 characters each, at most 5 warnings. **An action with consent text that is too long or unreadable is not offered at all**; an unreadable `confirmation` withdraws the whole offer. Nothing is shortened, because shortened text would hide part of what is being accepted. |
+| identifiers | `offerId`, action `id`, `actionId`, event `id`, `type` and `origin` use only letters, digits, `.`, `_`, `:` and `-` (offer and event IDs up to 128 characters, the others 64). Two actions with one `id` withdraw the whole offer. |
+| `interaction.link` | Optional page where an external action is carried out. `http` or `https`, with no embedded credentials, **query string or fragment**, and never a download address. For administrators only, and treated as untrusted. A link that breaks a rule is dropped. This is not `actionUrl`, which never reaches a browser, nor the candidate's `inspectionUrl`. |
+| `interaction.check` | Whether to offer "check now": `available`, with optional `availableAt` and `remaining`. |
+| `authorization` | `state` is `none`, `active` (approved, not yet handed to a downloader), `submitted`, `uncertain` (you cannot yet say whether the download started) or `ended`. Also `actionId`, `allowsCost`, `approvedAt`, `expiresAt`. **While `active` or `uncertain`, Family Librarian holds other automatic downloads of the same requested format.** A present but unreadable state is read as `uncertain`, so report it carefully; omit the object if you do not use this section. |
+| `events[]` | Your append-only record, oldest first: `id`, `at`, `type` (for example `approved`, `invalidated`, `submitted`, `ended`) and optionally `origin`, `actionId`, `allowsCost`, `acknowledged`, `cost` (what was shown), `warnings`, `observedCost` (what your last check read) and `message`. Include approvals made in your own interface, so Family Librarian can record them. Keep IDs stable; only the newest 100 are read. No secrets. |
+
+Ending a job for expiry, a block or a refused download is an ordinary `failed`
+status with a code of your own. It says nothing against the copy.
+
+While a job awaits approval, suggest a `pollAfterSeconds` of about 60 so an
+approval made in your own interface is noticed promptly.
+
+### Approve
+
+```
+POST /acquire/{jobId}/interaction/approve
+```
+
+```json
+{ "offerId": "offer-1", "actionId": "when-free", "confirmed": true, "acknowledged": false }
+```
+
+Answer `200` with the job's current status. The same route changes a job
+already waiting for a condition: offer the new action under the new `offerId`.
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `CONFIRMATION_REQUIRED` | `confirmed` is not `true`. |
+| `400` | `ACKNOWLEDGEMENT_REQUIRED` | The action has an `acknowledgement` and `acknowledged` is not `true`. |
+| `404` | | Unknown job. |
+| `409` | `OFFER_CHANGED` | `offerId` is not the current one, or a different action is sent for an offer already used. |
+| `409` | `ACTION_NOT_ALLOWED` | The action is not permitted. |
+| `409` | `APPROVAL_LIMIT_REACHED` | Another approval is already pending. |
+| `409` | `NOT_WAITING` | The job is not waiting for anything. |
+
+**Replay is mandatory.** An approval is identified by job, `offerId` and
+`actionId`. Repeating one you accepted returns the job's current status. It
+must never start a new approval window, take another pending slot or submit a
+second download, even after that approval has expired or been withdrawn.
+
+### Check now
+
+```
+POST /acquire/{jobId}/interaction/check
+```
+
+No body. Answer `200` with the job's status after checking, `429` with
+`Retry-After` when you will not check yet, or `409 NOT_WAITING`. Apply your own
+limits, and join a check already running rather than starting another.
+
+### How Family Librarian reads the answer
+
+A `4xx` other than `408` means **not applied**. A timeout, a connection
+failure, `408`, any `5xx` or an unreadable success body leaves the outcome
+**unknown**: Family Librarian assumes the approval may have been applied until
+a later status says otherwise. Only an administrator's own action calls either
+route; no background task, assistant or message reply does.
+
+Cancel (§8b) is how an approval is rejected or withdrawn. Cancelling before the
+download is handed over must download nothing.
+
+---
+
 ## 9. Timeouts and size limits, at a glance
 
 | What | Limit |
 |---|---|
-| JSON control-plane calls (manifest, health, acquire-POST, job-status GET, `GET .../outputs` listing, cancel, delete) | 20 seconds total, connect through full response body |
+| JSON control-plane calls (manifest, health, acquire-POST, job-status GET, `GET .../outputs` listing, approve, check, cancel, delete) | 20 seconds total, connect through full response body |
 | Interactive `POST /search` | No independent wall-clock timeout. It runs until the browser/API caller cancels or the provider responds, so a slow valid search is not presented as an empty result. Scheduled background searches have a separate two-minute worker budget and record expiry as a provider failure. |
 | Manifest/search/job-status/outputs-listing JSON response body | 10 MB |
 | `GET .../outputs/{outputId}` (the actual binary file/descriptor bytes) | **Not** subject to the 20-second total-call timeout above — a multi-gigabyte audiobook cannot complete in 20 seconds. Connect and response-header timeouts still apply (20 seconds to start responding); once streaming begins, only an inactivity timeout applies (no data for an extended period is treated as a stalled transfer), not a wall-clock cap on the whole transfer. No overall size cap in the HTTP client itself (downstream validation/quarantine steps apply their own limits). |
