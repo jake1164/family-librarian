@@ -74,11 +74,15 @@ public sealed class AvailabilityRun(Guid ownerId, FamilyLibrarian.Application.Ca
         }
     }
 
-    public IReadOnlyList<FamilyLibrarian.Application.Catalog.FulfillmentOption> Snapshot()
+    /// <summary>
+    /// Completion and options read together. The browser stops asking once told a run finished, so reading completion
+    /// after the options could report a finished check without whatever arrived in between.
+    /// </summary>
+    public (bool IsComplete, IReadOnlyList<FamilyLibrarian.Application.Catalog.FulfillmentOption> Options) Read()
     {
         lock (sync)
         {
-            return options.ToArray();
+            return (IsComplete, options.ToArray());
         }
     }
 

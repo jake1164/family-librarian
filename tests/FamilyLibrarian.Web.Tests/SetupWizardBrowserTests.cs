@@ -261,6 +261,8 @@ public sealed class SetupWizardBrowserTests
         await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/welcome");
 
         await page.GotoAsync(app.Url("/settings/publishing"));
+        // Kindle help sits inside the Kindle setup section, which starts closed.
+        await app.ClickButtonAsync("Set up Kindle delivery");
         var store = page.GetByLabel("Amazon store", new() { Exact = true });
         await Assertions.Expect(store).ToHaveValueAsync("amazon.co.uk");
         await store.FillAsync("https://www.amazon.de/gp/help/customer");
