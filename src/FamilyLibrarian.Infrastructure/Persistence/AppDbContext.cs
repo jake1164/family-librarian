@@ -1281,6 +1281,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(job => job.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(job => job.WaitingSinceUtc).HasColumnName("waiting_since_utc").HasColumnType("timestamp with time zone");
             entity.Property(job => job.LeftWaitingAtUtc).HasColumnName("left_waiting_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.AccumulatedWaiting).HasColumnName("accumulated_waiting").HasColumnType("interval");
+            entity.Property(job => job.FirstRanAtUtc).HasColumnName("first_ran_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(job => job.Version).HasColumnName("xmin").IsRowVersion();
 
             // The background poller's due-work query; the restart-recovery

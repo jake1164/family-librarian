@@ -521,7 +521,7 @@ internal static class AdminRequestEndpoints
         try
         {
             options = await candidateChecker.FindForProviderAsync(
-                provider, identity, format.MediaType, cancellationToken);
+                provider, identity, format.MediaType, cancellationToken, administratorInitiated: true);
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
@@ -722,7 +722,8 @@ internal static class AdminRequestEndpoints
         bool confirmLowConfidenceMatch = false)
     {
         var result = await acquisitions.AcquireAndEvaluateAsync(
-            requestId, formatId, providerId, providerResultId, cancellationToken, confirmLowConfidenceMatch);
+            requestId, formatId, providerId, providerResultId, cancellationToken, confirmLowConfidenceMatch,
+            administratorInitiated: true);
 
         if (result.Outcome == ManualImportOutcome.Deferred)
         {

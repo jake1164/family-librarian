@@ -885,6 +885,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<TimeSpan>("AccumulatedWaiting")
+                        .HasColumnType("interval")
+                        .HasColumnName("accumulated_waiting");
+
                     b.Property<Guid>("AcquireRequestId")
                         .HasColumnType("uuid")
                         .HasColumnName("acquire_request_id");
@@ -942,6 +946,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ExternalProviderId")
                         .HasColumnType("uuid")
                         .HasColumnName("external_provider_id");
+
+                    b.Property<DateTimeOffset?>("FirstRanAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("first_ran_at_utc");
 
                     b.Property<string>("IdempotencyKey")
                         .IsRequired()

@@ -666,18 +666,20 @@ public sealed class AcquisitionJobPollingService(
     internal static readonly TimeSpan MaxRunningAge = TimeSpan.FromHours(48);
 
     /// <summary>
-    /// The limit a still-active job has exceeded, measured from when it was created, or null. A job waiting on a person
-    /// (a verification challenge) has no limit here: that wait is the administrator's, not the provider's.
+    /// The limit a still-active job has exceeded, or null. It is measured from when the job was created, leaving out
+    /// every wait on a person (a verification challenge, an approval): that time is the administrator's, not the
+    /// provider's, so it does not count while it lasts or afterwards. The shorter queued limit is for a job that has
+    /// never run; one that ran and is queued again keeps the running limit.
     /// </summary>
     private TimeSpan? HasOutlivedItsTimeLimit(ProviderAcquisitionJob job)
     {
         var limit = job.LifecycleState switch
         {
-            ProviderAcquisitionJobLifecycleState.Queued => MaxQueuedAge,
-            ProviderAcquisitionJobLifecycleState.Running => MaxRunningAge,
+            ProviderAcquisitionJobLifecycleState.Queued when job.FirstRanAtUtc is null => MaxQueuedAge,
+            ProviderAcquisitionJobLifecycleState.Queued or ProviderAcquisitionJobLifecycleState.Running => MaxRunningAge,
             _ => (TimeSpan?)null
         };
-        return limit is { } value && clock.UtcNow - job.CreatedAtUtc > value ? value : null;
+        return limit is { } value && job.ActiveAge(clock.UtcNow) > value ? value : null;
     }
 
     /// <summary>Why a staged file cannot be used, or null when every file is trusted or still awaiting a decision.</summary>

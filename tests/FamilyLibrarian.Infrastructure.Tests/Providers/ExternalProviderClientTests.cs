@@ -273,6 +273,34 @@ public sealed class ExternalProviderClientTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SearchSaysAnAdministratorAskedOnlyWhenOneDid(bool administratorInitiated)
+    {
+        var handler = new CapturingSearchHandler();
+        var client = new ExternalProviderClient(new RecordingHttpClientFactory(handler));
+
+        await client.SearchAsync(
+            "http://provider.test", apiKey: null,
+            new ExternalProviderSearchRequest(
+                Guid.NewGuid(), RequestMediaType.Ebook,
+                new ExternalProviderWorkEvidence("The Cardinal of the Kremlin", null, [], [], []),
+                AdministratorInitiated: administratorInitiated),
+            CancellationToken.None);
+
+        Assert.IsNotNull(handler.Payload);
+        if (administratorInitiated)
+        {
+            Assert.IsTrue(handler.Payload!["administratorInitiated"]!.GetValue<bool>());
+        }
+        else
+        {
+            // Absent, not false: a provider treats a missing field as an automatic search.
+            Assert.IsFalse(handler.Payload!.AsObject().ContainsKey("administratorInitiated"));
+        }
+    }
+
+    [TestMethod]
     [DataRow(" Example indexer · usenet · 679 grabs ", "Example indexer · usenet · 679 grabs")]
     [DataRow(null, null)]
     [DataRow("", null)]

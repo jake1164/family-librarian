@@ -24,7 +24,8 @@ public sealed class DirectAcquisitionSecurityService(
         SearchVariantRef? searchVariant = null,
         PeerSizeEvidence? peerSizeEvidence = null,
         SemanticAssessment.CandidateTriageAuthorization? triageAuthorization = null,
-        bool allowAdditionalCopy = false)
+        bool allowAdditionalCopy = false,
+        bool administratorInitiated = false)
     {
         var result = await acquisitions.AcquireAsync(
             requestId,
@@ -36,7 +37,8 @@ public sealed class DirectAcquisitionSecurityService(
             allowDownloadTimeDrmValidation,
             isAutomaticAcquisition,
             searchVariant: searchVariant, peerSizeEvidence: peerSizeEvidence, triageAuthorization: triageAuthorization,
-            allowAdditionalCopy: allowAdditionalCopy);
+            allowAdditionalCopy: allowAdditionalCopy,
+            administratorInitiated: administratorInitiated);
 
         if (result.Outcome == ManualImportOutcome.Success)
         {
