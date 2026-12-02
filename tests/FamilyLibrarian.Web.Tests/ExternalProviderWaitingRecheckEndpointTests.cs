@@ -240,8 +240,18 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     public Task CancelAcquireAsync(string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>
         Task.CompletedTask;
 
-    public Task DeleteAcquireAsync(string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>
-        Task.CompletedTask;
+    /// <summary>Jobs the application asked the source to delete (release at the source).</summary>
+    public List<string> DeletedJobs { get; } = [];
+
+    public Task DeleteAcquireAsync(string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            DeletedJobs.Add(jobId);
+        }
+
+        return Task.CompletedTask;
+    }
 }
 
 internal sealed class WaitingHarness : IAsyncDisposable

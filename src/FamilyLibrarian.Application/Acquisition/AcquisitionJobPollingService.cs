@@ -230,6 +230,18 @@ public sealed class AcquisitionJobPollingService(
             await providerEvents.RecordAsync(job, status, cancellationToken);
         }
 
+        // An ended job whose authorization is uncertain contradicts itself: an add that may have happened cannot be
+        // both unknown and finished. Ending the job would release the format and let a competing download start, and
+        // releasing it at the source would discard what reconciliation needs. Nothing is decided until it settles.
+        if (status.State is ProviderAcquisitionJobLifecycleState.Failed or ProviderAcquisitionJobLifecycleState.Cancelled &&
+            status.Authorization?.State == ProviderAuthorizationState.Uncertain)
+        {
+            job.RecordFormatHold(ProviderJobFormatHold.Unconfirmed, null, clock.UtcNow);
+            Reschedule(job, TimeSpan.FromSeconds(Math.Clamp(status.PollAfterSeconds ?? 60, 30, 300)));
+            await jobs.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
         if (status.State == ProviderAcquisitionJobLifecycleState.Failed)
         {
             await RecordFailureAsync(

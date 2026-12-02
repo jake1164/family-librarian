@@ -211,6 +211,64 @@ public sealed class ProviderApprovalEndedEndpointTests
     }
 
     [TestMethod]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Failed, DisplayName = "failed")]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Cancelled, DisplayName = "cancelled")]
+    public async Task AnEndedJobWhoseAuthorizationIsUncertainIsContradictoryAndChangesNothing(
+        ProviderAcquisitionJobLifecycleState reported)
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+        var providerJobId = (await scenario.ReloadJobAsync()).ProviderJobId!;
+
+        // The source cannot yet say whether the download started, and also says the job ended. Both cannot be true,
+        // and an add that may have happened is exactly what must not be released or competed with.
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, reported, null, null, null,
+            reported == ProviderAcquisitionJobLifecycleState.Failed
+                ? new ProviderJobError("DOWNLOAD_FAILED", "The download failed.", false, null, null)
+                : null,
+            60, new ProviderAuthorization(ProviderAuthorizationState.Uncertain, "when-free", false, DateTimeOffset.UtcNow));
+
+        await scenario.PollAsync();
+        await scenario.PollAsync();
+
+        var job = await scenario.ReloadJobAsync();
+        Assert.IsFalse(job.LifecycleState is ProviderAcquisitionJobLifecycleState.Failed
+            or ProviderAcquisitionJobLifecycleState.Cancelled, "Not ended on a contradictory report.");
+        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
+        Assert.IsTrue(job.HoldsFormat(DateTimeOffset.UtcNow));
+        Assert.IsNotNull(job.NextPollAtUtc, "Still polled, so the source can settle it.");
+        CollectionAssert.DoesNotContain(scenario.Client.DeletedJobs, providerJobId, "Nothing released at the source.");
+
+        scenario.NormalSourceHas("normal-copy");
+        await scenario.Harness.MakeEverythingDueAsync();
+        await scenario.Harness.RecheckAsync();
+        CollectionAssert.DoesNotContain(scenario.Client.SubmittedCandidates, "normal-copy", "No competing download.");
+
+        var recorded = await scenario.Harness.ReadAsync(async database => (
+            (await database.RequestFormats.SingleAsync()).AcquisitionFailedAtUtc,
+            await database.DeclinedRequestCandidates.CountAsync(),
+            await database.ProviderAttempts.CountAsync(attempt => attempt.Outcome == ProviderAttemptOutcome.Failed ||
+                attempt.Outcome == ProviderAttemptOutcome.Retrying || attempt.Outcome == ProviderAttemptOutcome.ApprovalEnded)));
+        Assert.IsNull(recorded.AcquisitionFailedAtUtc, "Not a failed acquisition.");
+        Assert.AreEqual(0, recorded.Item2, "Nothing ruled out.");
+        Assert.AreEqual(0, recorded.Item3, "No attempt used.");
+
+        // Settled: the source now says plainly that the approval ended before anything was handed over.
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Failed, null, null, null,
+            new ProviderJobError("APPROVAL_EXPIRED", "The approval ran out.", false, null, null), null,
+            new ProviderAuthorization(ProviderAuthorizationState.Ended));
+        await scenario.PollAsync();
+
+        Assert.IsFalse((await scenario.ReloadJobAsync()).HoldsFormat(DateTimeOffset.UtcNow));
+        Assert.AreEqual(1, await scenario.Harness.ReadAsync(database =>
+            database.ProviderAttempts.CountAsync(attempt => attempt.Outcome == ProviderAttemptOutcome.ApprovalEnded)));
+    }
+
+    [TestMethod]
     [DataRow(true, DisplayName = "the source says it was approved")]
     [DataRow(false, DisplayName = "the source says nothing was approved")]
     public async Task ReconcilingAnApprovalWithNoAnswerCreatesNoNewApprovalWindowOrDownload(bool wasApplied)

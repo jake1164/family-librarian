@@ -963,6 +963,12 @@ then carry:
 Ending a job for expiry, a block or a refused download is an ordinary `failed`
 status with a code of your own. It says nothing against the copy.
 
+A `failed` or `cancelled` status that still reports `authorization.state`
+`uncertain` contradicts itself, so Family Librarian does not end the job: it keeps
+the format held, releases nothing at your end, records no failure and keeps
+polling until you report a state that settles it. Report `ended` (or
+`submitted`) once you know.
+
 While a job awaits approval, suggest a `pollAfterSeconds` of about 60 so an
 approval made in your own interface is noticed promptly.
 
