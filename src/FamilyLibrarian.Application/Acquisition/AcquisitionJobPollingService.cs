@@ -75,6 +75,18 @@ public sealed class AcquisitionJobPollingService(
 
     private async Task ProcessOneAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)
     {
+        // A job the provider already knows is also the subject of an administrator's approval or check. The two never
+        // run at once: an approval holds the format before the provider is asked, and a status read before it landed
+        // must not release that hold. Re-read after waiting, because the other side may have just changed the job.
+        using var commandReservation = job.ProviderJobId is null
+            ? null
+            : await ProviderJobCommandLock.AcquireAsync(job.Id, cancellationToken);
+        if (commandReservation is not null &&
+            (!await jobs.ReloadAsync(job, cancellationToken) || job.NextPollAtUtc is not { } due || due > clock.UtcNow))
+        {
+            return;
+        }
+
         // Captured before any status mutation below, purely to decide whether
         // a terminal outcome discovered on this pass also closes out a human
         // verification -- distinct from and narrower than "this job just

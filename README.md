@@ -423,6 +423,30 @@ dotnet test --project tests/FamilyLibrarian.Web.Tests/FamilyLibrarian.Web.Tests.
 Add focused unit tests beside the layer they exercise; use disposable PostgreSQL
 integration tests for persistence behavior rather than EF Core's in-memory provider.
 
+### Opt-in approval workflow browser E2E
+
+`ProviderApprovalBrowserE2ETests` walks an administrator through a copy that needs approval: find it, request it,
+approve it, let the source end it, approve it again, have the source withdraw it, cancel it, and check that a family
+member can reach none of it. It needs the same clean Compose stack as above plus the repository's sample provider with
+its supervised fixtures and a short approval window, for example as an extra Compose file:
+
+```yaml
+services:
+  sample-provider:
+    build: { context: ., dockerfile: samples/FamilyLibrarian.SampleProvider/Dockerfile }
+    environment:
+      SAMPLE_PROVIDER_SUPERVISED_FIXTURES: "1"
+      SampleProvider__ApprovalWindowMilliseconds: "30000"
+      SampleProvider__CheckSpacingMilliseconds: "2000"
+      SampleProvider__JobStageMilliseconds: "2000"
+    ports: ["18081:8080"]
+```
+
+Set `FAMILY_LIBRARIAN_E2E_SUPERVISED_PROVIDER_URL` to the sample provider as the application reaches it
+(`http://sample-provider:8080`) and `FAMILY_LIBRARIAN_E2E_SUPERVISED_CONTROL_URL` to the same provider as the test
+process reaches it (`http://localhost:18081`). The book is requested once, so use a fresh stack for each run. It is
+inconclusive unless every variable is set, and the release workflow does not set them.
+
 ### Shared live-update browser regression
 
 With a compatible Playwright Chromium installed, run the isolated regression:

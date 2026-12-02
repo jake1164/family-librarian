@@ -189,7 +189,8 @@ public static class SampleProviderHost
                     title, requestedMedia, body?["fallback"]?.GetValue<bool>() == true,
                     body?["administratorInitiated"]?.GetValue<bool>() == true))
             {
-                return Results.Ok(new { candidates = matches.Cast<object>().Append(supervised.SearchResult()) });
+                return Results.Ok(new { candidates = matches.Cast<object>().Append(supervised.SearchResult(
+                    (body?["work"]?["authors"] as JsonArray)?.FirstOrDefault()?["name"]?.GetValue<string>())) });
             }
 
             return Results.Ok(new { candidates = matches });

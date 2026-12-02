@@ -63,6 +63,9 @@ nothing until approved, and then waits until it stops counting against a pretend
 allowance, unless the cost is accepted instead. The manifest then also declares
 `fallback-search` and `approval-control`. It is off by default.
 
+The copy carries the author the request names, when it names one, so a catalogue that gives "The Salt Orchard" another
+author still sees it as the book asked for.
+
 | Setting (milliseconds) | Default | Meaning |
 |---|---|---|
 | `SampleProvider:ApprovalWindowMilliseconds` | `3600000` | How long an approval lasts |

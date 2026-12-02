@@ -92,6 +92,11 @@ public sealed class ProviderInteractionService(
             return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.NotFound);
         }
 
+        // Never at the same time as an approval or a status poll of the same job: each reads the job, calls the
+        // provider and saves it, and a withdrawal must see the approval it is withdrawing.
+        using var commandReservation = await ProviderJobCommandLock.AcquireAsync(job.Id, cancellationToken);
+        await jobs.ReloadAsync(job, cancellationToken);
+
         if (job.LifecycleState != ProviderAcquisitionJobLifecycleState.Waiting ||
             string.IsNullOrWhiteSpace(job.InteractionType) ||
             string.IsNullOrWhiteSpace(job.ProviderJobId))

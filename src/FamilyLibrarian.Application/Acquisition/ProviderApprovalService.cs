@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Admission;
-using FamilyLibrarian.Application.Concurrency;
 using FamilyLibrarian.Application.Integrations;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Application.Requests;
@@ -34,9 +33,6 @@ public sealed class ProviderApprovalService(
     IAuditWriter audit,
     IClock clock)
 {
-    // One command per job at a time, so a double click cannot send an approval twice.
-    private static readonly KeyedAsyncLock<Guid> JobLock = new();
-
     private static readonly TimeSpan UnknownOutcomePollDelay = TimeSpan.FromSeconds(15);
 
     /// <summary>What each of a request's waiting provider jobs offers right now, read from the provider.</summary>
@@ -68,7 +64,9 @@ public sealed class ProviderApprovalService(
             return ProviderApprovalCommandOutcome.Of(ProviderApprovalOutcome.NotFound);
         }
 
-        using var reservation = await JobLock.AcquireAsync(job.Id, cancellationToken);
+        // One command per job at a time, so a double click cannot send an approval twice, and the background poll
+        // cannot apply a status read before the approval over the hold set for it.
+        using var reservation = await ProviderJobCommandLock.AcquireAsync(job.Id, cancellationToken);
         await jobs.ReloadAsync(job, cancellationToken);
         var provider = await FindApprovalProviderAsync(job, cancellationToken);
         if (provider is null)
@@ -192,7 +190,7 @@ public sealed class ProviderApprovalService(
             return ProviderApprovalCommandOutcome.Of(ProviderApprovalOutcome.NotFound);
         }
 
-        using var reservation = await JobLock.AcquireAsync(job.Id, cancellationToken);
+        using var reservation = await ProviderJobCommandLock.AcquireAsync(job.Id, cancellationToken);
         await jobs.ReloadAsync(job, cancellationToken);
         var provider = await FindApprovalProviderAsync(job, cancellationToken);
         if (provider is null)

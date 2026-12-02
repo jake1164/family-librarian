@@ -373,6 +373,37 @@ public sealed class ProviderApprovalOutcomeEndpointTests
     }
 
     [TestMethod]
+    public async Task AStatusReadWhileAnApprovalIsBeingSentCannotReleaseItsHold()
+    {
+        // The background poll reads the source's status as it stood before the approval landed. Applied at once, that
+        // status (no authorization) would clear the hold set for the call, and a normal download could start meanwhile.
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        var holdDuring = ProviderJobFormatHold.None;
+        Task? poll = null;
+        // Due before the approval starts, so the poll has reason to run while it is in flight.
+        await scenario.Harness.ReadAsync(database => database.ProviderAcquisitionJobs.ExecuteUpdateAsync(
+            set => set.SetProperty(job => job.NextPollAtUtc, DateTimeOffset.UtcNow.AddMinutes(-1))));
+        scenario.Client.DuringApprove = async () =>
+        {
+            poll = scenario.Harness.PollAsync();
+            await Task.Delay(500);
+            holdDuring = (await scenario.ReloadJobAsync()).FormatHold;
+            scenario.Client.Script = search => [WaitingRecheckClient.Identifier("normal-copy", search)];
+            await scenario.Harness.MakeEverythingDueAsync();
+            await scenario.Harness.RecheckAsync();
+        };
+
+        var result = await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+        await poll!;
+
+        Assert.AreEqual("Applied", result.Body!.Outcome);
+        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, holdDuring, "The hold stays while the call is in flight.");
+        CollectionAssert.DoesNotContain(scenario.Client.SubmittedCandidates, "normal-copy");
+        Assert.AreEqual(ProviderJobFormatHold.Approved, (await scenario.ReloadJobAsync()).FormatHold);
+    }
+
+    [TestMethod]
     public async Task AnApprovalTheSourceActsOnAtOnceMovesTheJobStraightToRunningAndHoldsNothing()
     {
         await using var scenario = await ApprovalScenario.CreateAsync();
@@ -419,6 +450,32 @@ public sealed class ProviderApprovalOutcomeEndpointTests
         await scenario.Harness.MakeEverythingDueAsync();
         await scenario.Harness.RecheckAsync();
         CollectionAssert.Contains(scenario.Client.SubmittedCandidates, "normal-copy");
+    }
+
+    [TestMethod]
+    public async Task ACancelSentWhileAnApprovalIsInFlightWaitsForItAndThenWithdrawsIt()
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        Task<HttpResponseMessage>? cancel = null;
+        var stateDuring = ProviderAcquisitionJobLifecycleState.Waiting;
+        scenario.Client.DuringApprove = async () =>
+        {
+            cancel = scenario.Harness.Admin.PostAsync(
+                $"/api/v1/admin/requests/provider-interactions/{scenario.Job.Id}/cancel", null);
+            await Task.Delay(500);
+            stateDuring = (await scenario.ReloadJobAsync()).LifecycleState;
+        };
+
+        var approved = await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+        (await cancel!).EnsureSuccessStatusCode();
+
+        Assert.AreEqual("Applied", approved.Body!.Outcome);
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Waiting, stateDuring, "The withdrawal waited its turn.");
+        var job = await scenario.ReloadJobAsync();
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
+        Assert.IsFalse(job.HoldsFormat(DateTimeOffset.UtcNow));
+        Assert.AreEqual(1, scenario.Client.Approvals.Count);
     }
 
     [TestMethod]

@@ -34,7 +34,11 @@ internal sealed class SupervisedFixtures(
         string.Equals(title, Title, StringComparison.OrdinalIgnoreCase) &&
         (mediaType.Length == 0 || string.Equals(mediaType, "ebook", StringComparison.OrdinalIgnoreCase));
 
-    public object SearchResult()
+    /// <summary>
+    /// The one copy. It carries the author the request asked for, when it names one, so a deployment whose catalogue gives this
+    /// title another author still sees the copy as the book asked for rather than as a different one.
+    /// </summary>
+    public object SearchResult(string? requestedAuthor = null)
     {
         lock (_sync)
         {
@@ -44,7 +48,7 @@ internal sealed class SupervisedFixtures(
                 work = new
                 {
                     title = Title,
-                    authors = new[] { new { name = Author, role = "author" } },
+                    authors = new[] { new { name = string.IsNullOrWhiteSpace(requestedAuthor) ? Author : requestedAuthor, role = "author" } },
                     series = Array.Empty<object>(),
                     identifiers = Array.Empty<object>()
                 },
