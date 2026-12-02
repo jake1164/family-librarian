@@ -273,7 +273,7 @@ Request:
 |---|---|---|
 | `mediaType` | yes | Always `"ebook"` or `"audiobook"` (lowercase) today; treat as an open string going forward. |
 | `administratorInitiated` | no | `true` only when an administrator explicitly asked for this search: the administrator's own search of one provider for a request, or the search that re-checks a copy inside an acquisition the administrator started. Family Librarian omits it, and never sends `false`, for everything else: browsing and search badges (whose results can be shared between users), automatic fulfillment, scheduled rechecks, upgrade scans and search suggestions. Treat a search without it as automatic. A provider with sources it may use only at an administrator's request can offer them to these searches alone; it must still apply its own checks at `/acquire`, because this field says who asked to search, not that any download was approved. Older providers can ignore it. |
-| `fallback` | no | `true` asks you to search **only** the sources you reserve for use after normal options are exhausted. Family Librarian omits it, and never sends `false`, for every other search, and sends it **only to a provider that declares the `fallback-search` feature**. It is not sent while browsing, for search badges, for scheduled rechecks as such, for upgrade scans or search suggestions, or for any model-suggested query. It grants no permission to download. With `administratorInitiated` also `true`, an administrator asked for this search; without it, Family Librarian is looking for an alternative to an actual acquisition request that its normal sources could not fill. Which of your sources answer each case is your policy. |
+| `fallback` | no | `true` asks you to search **only** the sources you reserve for use after normal options are exhausted. Family Librarian omits it, and never sends `false`, for every other search, and sends it **only to a provider that declares the `fallback-search` feature**. It is not sent while browsing, for search badges, for scheduled rechecks as such, for upgrade scans or search suggestions, or for any model-suggested query. It grants no permission to download. With `administratorInitiated` also `true`, an administrator asked for this search; without it, Family Librarian is looking for an alternative to an actual acquisition request that its normal sources have not filled. Which of your sources answer each case is your policy. |
 | `work.title` | yes | |
 | `work.authors` | no (array, possibly empty) | Each entry `{name, role}`. `role` is an open string (`author`, `editor`, `narrator`, `translator`, `contributor`, `other`, ...) — an unrecognized role must not break your parsing. Do not assume exactly one author. |
 | `work.series` | no (array, possibly empty) | Each entry `{name, position}`. `position` is a flexible string — expect `"6"`, `"1.5"`, `"0"`, `"prequel"`, `"novella"`, etc., never a constrained numeric. A book may belong to more than one series. |
@@ -873,12 +873,15 @@ there was anything to actually do, and expect repeat calls.
 ## 8c. Supervised acquisition (optional)
 
 > **Implementation status:** this section is the agreed contract, being
-> implemented in stages. Family Librarian's HTTP client reads these fields and
-> can send approve, check and `fallback`, and the sample provider simulates the
-> provider side. The application does **not yet** send `fallback`, offer
-> approval, hold competing downloads, or treat `requiresApproval` differently,
-> so what this section says Family Librarian does is not yet true of a release.
-> A provider must enforce approval itself, as it must anyway.
+> implemented in stages. Family Librarian reads these fields, never starts a
+> `requiresApproval` copy except for an administrator, and holds competing
+> automatic downloads while a job's `authorization` is `active` or `uncertain`.
+> It sends `fallback` for supervised searches and shows what they find to
+> administrators, who can request a copy. Its request page shows an offer to an
+> administrator, who can approve one of its actions or ask for a check; nothing
+> else in the application ever calls either route. The sample provider
+> simulates the provider side. A provider must enforce approval itself, as it
+> must anyway.
 
 Some candidates may be downloaded only after an administrator approves that
 specific one, sometimes after a condition outside both applications is met.

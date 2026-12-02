@@ -133,7 +133,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
         RequestMediaType mediaType, CancellationToken cancellationToken,
         Providers.ExternalCandidateExclusions? exclusions = null,
         Acquisition.SearchVariantRef? variant = null,
-        bool administratorInitiated = false)
+        bool administratorInitiated = false,
+        bool fallback = false)
     {
         // No variant is the base search, exactly as before variants existed. A variant is the one search that found a
         // candidate, re-run to re-derive it; one the current catalog data no longer plans yields nothing.
@@ -145,7 +146,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
         return search is null
             ? []
             : SelectOneStrictCandidate(
-                await SearchVariantAsync(provider, identity, mediaType, search, cancellationToken, administratorInitiated),
+                await SearchVariantAsync(
+                    provider, identity, mediaType, search, cancellationToken, administratorInitiated, fallback),
                 mediaType, exclusions);
     }
 
@@ -157,7 +159,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
     /// </summary>
     public async Task<IReadOnlyList<FulfillmentOption>> SearchVariantAsync(
         Domain.Providers.ExternalProvider provider, BookIdentity identity, RequestMediaType mediaType,
-        Acquisition.SearchVariant variant, CancellationToken cancellationToken, bool administratorInitiated = false)
+        Acquisition.SearchVariant variant, CancellationToken cancellationToken, bool administratorInitiated = false,
+        bool fallback = false)
     {
         using var activity = searchTracker?.Begin(provider.ProviderId);
         var apiKey = provider.HasApiKey
@@ -173,7 +176,10 @@ public sealed class ExternalCandidateAvailabilityChecker(
                 mediaType == RequestMediaType.Ebook
                     ? new Providers.ExternalProviderSearchConstraints(Formats: Providers.ExternalEbookFormatPolicy.SearchFormats)
                     : null,
-                AdministratorInitiated: administratorInitiated),
+                AdministratorInitiated: administratorInitiated,
+                // Only ever set by the supervised search and the re-check of what it found, and then only for a
+                // provider that declares fallback-search: any other would ignore it and search as usual.
+                Fallback: fallback && Acquisition.ProviderInteractionFeatures.SupportsFallbackSearch(provider)),
             cancellationToken);
 
         var partial = candidates is Providers.PartialSearchResults<Providers.ExternalProviderCandidate>;
@@ -267,6 +273,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
                 AcquireToken: sourceCandidate.AcquireToken,
                 RequiresReleaseConfirmation: candidate.ReleaseVerdict.RequiresConfirmation,
                 ReleaseConcern: candidate.ReleaseVerdict.Reason,
+                RequiresApproval: sourceCandidate.Acquisition?.RequiresApproval == true,
+                AcquisitionTerms: sourceCandidate.Acquisition,
                 PublicationYear: sourceCandidate.Edition?.PublicationYear,
                 Publisher: sourceCandidate.Edition?.Publisher,
                 SizeBytes: sourceCandidate.Release?.SizeBytes,
@@ -347,7 +355,7 @@ public sealed class ExternalCandidateAvailabilityChecker(
             options.Where(option =>
                 (option.MatchBasis is Matching.BookMatchBasis.StrictTitleAuthor or Matching.BookMatchBasis.StrictTitle) &&
                 (!option.RequiresReleaseConfirmation || option.ReleaseConcern == Providers.ExternalReleasePolicy.UnknownDrmConfirmationReason) &&
-                !option.RequiresLanguageConfirmation &&
+                !option.RequiresLanguageConfirmation && !option.RequiresApproval &&
                 exclusions?.Excludes(option) != true),
             mediaType);
         if (strictCandidates.Count == 0)

@@ -50,7 +50,9 @@ public sealed class ProviderInteractionAlertService(
         }
 
         var now = clock.UtcNow;
-        var waitingJobs = await jobs.ListWaitingForInteractionAsync(cancellationToken);
+        // An approval is never a verification step: no "verify now" link, and no reply that would act on it.
+        var waitingJobs = (await jobs.ListWaitingForInteractionAsync(cancellationToken))
+            .Where(job => !job.IsApprovalFlow).ToList();
         var waitingJobsById = waitingJobs.ToDictionary(job => job.Id);
         var openClaims = await claims.ListAsync(cancellationToken);
         var openAlerts = (await alerts.ListOpenAsync(cancellationToken)).ToList();

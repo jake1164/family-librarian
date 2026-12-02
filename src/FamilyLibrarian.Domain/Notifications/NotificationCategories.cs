@@ -75,6 +75,12 @@ public static class NotificationCategories
     /// <summary>A later search found a better copy that passed its checks and replaced one waiting for a person.</summary>
     public const string BetterCopyFound = "request.better_copy_found";
 
+    /// <summary>An approval ended, or no longer applies, before anything downloaded (administrators only).</summary>
+    public const string ApprovalEnded = "request.approval_ended";
+
+    /// <summary>An approval was given while another copy of the same format was already downloading.</summary>
+    public const string ApprovalConflict = "request.approval_conflict";
+
     /// <summary>A held copy waiting for a person is half way to its automatic removal date.</summary>
     public const string HeldCopyExpiring = "storage.held_copy_expiring";
 }

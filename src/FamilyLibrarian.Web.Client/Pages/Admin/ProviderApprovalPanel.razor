@@ -1,0 +1,324 @@
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Acquisition
+@inject ProviderApprovalApiClient Approvals
+@inject ProviderInteractionsApiClient Interactions
+@inject ISnackbar Snackbar
+
+@* A source's offer to approve a copy. Administrator only. Every statement here is the source's own, shown as plain text:
+   this page knows what a button sends back, not what a cost or condition means. Hidden when there is nothing to show. *@
+@if (summary is { } shown && (shown.Approvals.Count > 0 || shown.History.Count > 0))
+{
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudStack Spacing="3">
+            <MudText Typo="Typo.h6">Approval</MudText>
+            @if (shown.Approvals.Count > 0)
+            {
+                <MudText Typo="Typo.body2">
+                    Nothing downloads until you approve it, and the source decides when it is allowed. Each statement
+                    below is the source's own, and nothing here changes what it says.
+                </MudText>
+            }
+            @if (errorMessage is not null)
+            {
+                <MudAlert Severity="@(unknownOutcome ? Severity.Warning : Severity.Error)" Dense="true">@errorMessage</MudAlert>
+            }
+
+            @foreach (var approval in shown.Approvals)
+            {
+                var choice = ChoiceFor(approval.JobId);
+                <MudPaper Outlined="true" Class="pa-3">
+                    <MudStack Spacing="2">
+                        <MudText Typo="Typo.subtitle2">@approval.ProviderName</MudText>
+                        @if (approval.Unreachable)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true">@approval.CannotApproveReason</MudAlert>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(approval.Message))
+                        {
+                            <MudText Typo="Typo.body2">@approval.Message</MudText>
+                        }
+                        @if (approval.Authorization is { } authorization && DescribeAuthorization(authorization) is { } state)
+                        {
+                            <MudText Typo="Typo.body2">
+                                @state
+                                @(authorization.State == "Active" && authorization.ExpiresAtUtc is { } expires ? $" Until {expires.ToLocalTime():g}." : "")
+                            </MudText>
+                        }
+                        @if (SafeLink(approval.Link) is { } link)
+                        {
+                            <a href="@link.Url" target="_blank" rel="noopener noreferrer">@(string.IsNullOrWhiteSpace(link.Label) ? "Open the page at the source" : link.Label)</a>
+                        }
+                        @if (approval.NextCheckAtUtc is { } next)
+                        {
+                            <MudText Typo="Typo.caption">The source checks again around @next.ToLocalTime().ToString("g").</MudText>
+                        }
+
+                        @if (approval.Actions.Count > 0)
+                        {
+                            <MudCheckBox T="bool" @bind-Value="choice.Confirmed" Disabled="@(busy || !approval.CanApprove)"
+                                         Label="@(string.IsNullOrWhiteSpace(approval.Confirmation) ? "I confirm I want to approve this copy." : approval.Confirmation)" />
+                            @foreach (var action in approval.Actions)
+                            {
+                                <MudPaper Outlined="true" Class="pa-2">
+                                    <MudStack Spacing="1">
+                                        <MudText Typo="Typo.body2"><strong>@action.Label</strong></MudText>
+                                        <MudText Typo="Typo.caption">@DescribeCost(action)</MudText>
+                                        @foreach (var warning in action.Warnings)
+                                        {
+                                            <MudText Typo="Typo.caption">@warning</MudText>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(action.Acknowledgement))
+                                        {
+                                            <MudCheckBox T="bool" Value="@choice.Acknowledged.Contains(action.Id)"
+                                                         ValueChanged="@(ticked => choice.Acknowledge(action.Id, ticked))"
+                                                         Disabled="@(busy || !approval.CanApprove)" Label="@action.Acknowledgement" />
+                                        }
+                                        <div>
+                                            <MudButton Variant="Variant.Filled" Size="Size.Small"
+                                                       Color="@(action.AllowsCost ? Color.Warning : Color.Primary)"
+                                                       Disabled="@(busy || !CanChoose(approval, action, choice))"
+                                                       OnClick="@(() => ApproveAsync(approval, action, choice))">
+                                                @action.Label
+                                            </MudButton>
+                                        </div>
+                                    </MudStack>
+                                </MudPaper>
+                            }
+                        }
+                        @if (!approval.CanApprove && !approval.Unreachable && !string.IsNullOrWhiteSpace(approval.CannotApproveReason))
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true">@approval.CannotApproveReason</MudAlert>
+                        }
+
+                        <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
+                            @if (approval.Check is { Available: true } check)
+                            {
+                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@busy"
+                                           OnClick="@(() => CheckAsync(approval))">
+                                    Check now@(check.Remaining is { } remaining ? $" ({remaining} left)" : "")
+                                </MudButton>
+                            }
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Error" Disabled="@busy"
+                                       OnClick="@(() => CancelAsync(approval))">
+                                Cancel this copy
+                            </MudButton>
+                        </MudStack>
+                    </MudStack>
+                </MudPaper>
+            }
+
+            @if (shown.History.Count > 0)
+            {
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.subtitle2">History</MudText>
+                    @foreach (var entry in shown.History)
+                    {
+                        <MudText Typo="Typo.caption">@Describe(entry)</MudText>
+                    }
+                </MudStack>
+            }
+        </MudStack>
+    </MudPaper>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid RequestId { get; set; }
+
+    /// <summary>Changes whenever the page reloads the request, so the offer is read again with it.</summary>
+    [Parameter] public int Revision { get; set; }
+
+    /// <summary>Raised after something changed that the rest of the page shows.</summary>
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private ProviderApprovalsResponse? summary;
+    private (Guid RequestId, int Revision)? loaded;
+    private readonly Dictionary<Guid, Choice> choices = [];
+    private bool busy;
+    private bool unknownOutcome;
+    private string? errorMessage;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded == (RequestId, Revision))
+        {
+            return;
+        }
+
+        if (loaded?.RequestId != RequestId)
+        {
+            summary = null;
+            choices.Clear();
+            errorMessage = null;
+        }
+
+        loaded = (RequestId, Revision);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var requestId = RequestId;
+        try
+        {
+            var response = await Approvals.GetAsync(requestId);
+            if (requestId == RequestId)
+            {
+                summary = response;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            // The rest of the page stands on its own; whatever was shown stays.
+        }
+    }
+
+    private Choice ChoiceFor(Guid jobId)
+    {
+        if (!choices.TryGetValue(jobId, out var choice))
+        {
+            choices[jobId] = choice = new();
+        }
+
+        return choice;
+    }
+
+    /// <summary>A choice needs the confirmation, and the action's own statement accepted if it has one.</summary>
+    private bool CanChoose(ProviderApprovalResponse approval, ProviderApprovalActionResponse action, Choice choice) =>
+        approval.CanApprove && !string.IsNullOrWhiteSpace(approval.OfferId) && choice.Confirmed &&
+        (string.IsNullOrWhiteSpace(action.Acknowledgement) || choice.Acknowledged.Contains(action.Id));
+
+    private async Task ApproveAsync(ProviderApprovalResponse approval, ProviderApprovalActionResponse action, Choice choice)
+    {
+        await RunAsync(async () =>
+        {
+            // The offer id is the one on screen: the source refuses a choice made against something else.
+            var outcome = await Approvals.ApproveAsync(approval.JobId, new(
+                approval.OfferId!, action.Id, choice.Confirmed, choice.Acknowledged.Contains(action.Id)));
+            Settle(outcome, "Approved.");
+            choices.Remove(approval.JobId);
+        });
+    }
+
+    private Task CheckAsync(ProviderApprovalResponse approval) => RunAsync(async () =>
+        Settle(await Approvals.CheckAsync(approval.JobId), "Checked."));
+
+    private Task CancelAsync(ProviderApprovalResponse approval) => RunAsync(async () =>
+    {
+        var outcome = await Interactions.CancelAsync(approval.JobId);
+        if (outcome.Succeeded)
+        {
+            Snackbar.Add("Cancelled. Nothing was downloaded.", Severity.Info);
+            choices.Remove(approval.JobId);
+        }
+        else
+        {
+            errorMessage = outcome.Error;
+        }
+    });
+
+    private async Task RunAsync(Func<Task> work)
+    {
+        busy = true;
+        errorMessage = null;
+        unknownOutcome = false;
+        try
+        {
+            await work();
+            await LoadAsync();
+            await Changed.InvokeAsync();
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "That could not be done. Please reload and try again.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void Settle(ProviderApprovalOutcome outcome, string done)
+    {
+        if (outcome.Command is not { } command)
+        {
+            errorMessage = outcome.Error;
+            return;
+        }
+
+        if (command.Outcome == "Applied")
+        {
+            Snackbar.Add(done, Severity.Success);
+            return;
+        }
+
+        unknownOutcome = command.Outcome == "Unknown";
+        errorMessage = command.Message ?? "That was not done.";
+        if (command.RetryAfterSeconds is { } seconds)
+        {
+            errorMessage += $" Try again in about {Math.Max(1, (seconds + 59) / 60)} minute(s).";
+        }
+    }
+
+    /// <summary>The protocol's own states, said plainly; what an approval means is the source's to say.</summary>
+    private static string? DescribeAuthorization(ProviderApprovalAuthorizationResponse authorization) => authorization.State switch
+    {
+        "Active" => "Approved. The source has not yet handed it on.",
+        "Submitted" => "Approved and handed on for download.",
+        "Uncertain" => "Approved, but the source cannot yet say whether it started. Nothing else starts for this format until it does.",
+        "Ended" => "The approval has ended.",
+        _ => null
+    };
+
+    private static string DescribeCost(ProviderApprovalActionResponse action)
+    {
+        if (!string.IsNullOrWhiteSpace(action.CostSummary))
+        {
+            return action.CostSummary;
+        }
+
+        return action.CostState switch
+        {
+            "None" => "The source states no cost.",
+            "Incurred" => "The source says this has a cost.",
+            _ => "The source did not state the cost."
+        };
+    }
+
+    private static string Describe(ProviderApprovalEventResponse entry)
+    {
+        var parts = new List<string?>
+        {
+            entry.AtUtc.ToLocalTime().ToString("g"),
+            entry.Type,
+            string.IsNullOrWhiteSpace(entry.Origin) ? null : $"from {entry.Origin}",
+            string.IsNullOrWhiteSpace(entry.ActionId) ? null : $"choice {entry.ActionId}",
+            entry.Acknowledged == true ? "statement accepted" : null,
+            string.IsNullOrWhiteSpace(entry.ShownCost) ? null : $"shown: {entry.ShownCost}",
+            entry.Warnings.Count == 0 ? null : $"warnings: {string.Join(" ", entry.Warnings)}",
+            string.IsNullOrWhiteSpace(entry.ObservedCost) ? null : $"read: {entry.ObservedCost}",
+            entry.Message
+        };
+        return string.Join(" · ", parts.Where(part => !string.IsNullOrWhiteSpace(part)));
+    }
+
+    /// <summary>The server drops an unsafe link; so does this, as the text is the source's and untrusted.</summary>
+    private static ProviderApprovalLinkResponse? SafeLink(ProviderApprovalLinkResponse? link) =>
+        link is not null && Uri.TryCreate(link.Url, UriKind.Absolute, out var uri) &&
+        uri.Scheme is "http" or "https" && string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Query) &&
+        string.IsNullOrEmpty(uri.Fragment)
+            ? link
+            : null;
+
+    private sealed class Choice
+    {
+        public bool Confirmed { get; set; }
+
+        public HashSet<string> Acknowledged { get; } = [];
+
+        public void Acknowledge(string actionId, bool ticked)
+        {
+            if (ticked) Acknowledged.Add(actionId);
+            else Acknowledged.Remove(actionId);
+        }
+    }
+}

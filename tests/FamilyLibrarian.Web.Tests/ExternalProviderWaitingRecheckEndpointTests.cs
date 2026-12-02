@@ -71,12 +71,79 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     /// <summary>While true, submitted jobs report that they are still running.</summary>
     public bool KeepJobsRunning { get; set; }
 
+    /// <summary>When set, what every job reports instead of the behavior below.</summary>
+    public Func<string, ExternalProviderJobStatus>? StatusOverride { get; set; }
+
     /// <summary>Candidate references whose job reports Failed instead of Completed.</summary>
     public HashSet<string> FailingReferences { get; } = [];
 
     public int SearchCount { get; private set; }
 
+    /// <summary>Every ebook search received, in order.</summary>
+    public List<ExternalProviderSearchRequest> Searches { get; } = [];
+
+    /// <summary>What the manifest declares.</summary>
+    public IReadOnlyList<string> Features { get; set; } = [];
+
     public List<string> SubmittedCandidates { get; } = [];
+
+    /// <summary>The state a newly submitted job is created in: running, or waiting where a copy needs approval.</summary>
+    public ProviderAcquisitionJobLifecycleState SubmitState { get; set; } = ProviderAcquisitionJobLifecycleState.Running;
+
+    /// <summary>Every approval the source was asked for, in order.</summary>
+    public List<ProviderApprovalRequest> Approvals { get; } = [];
+
+    public int CheckCalls { get; private set; }
+
+    /// <summary>What the source answers an approval with. Unset, it applies it and changes nothing else.</summary>
+    public Func<ProviderApprovalRequest, ProviderApprovalResult>? OnApprove { get; set; }
+
+    /// <summary>What the source answers a check with.</summary>
+    public Func<ProviderApprovalResult>? OnCheck { get; set; }
+
+    /// <summary>When set, the approval never gets an answer: it fails as a lost connection does.</summary>
+    public Exception? ApproveFailure { get; set; }
+
+    /// <summary>Runs while an approval is being sent, after the source has it and before it answers.</summary>
+    public Func<Task>? DuringApprove { get; set; }
+
+    public Task<ProviderApprovalResult> ApproveAcquireAsync(
+        string baseUrl, string? apiKey, string jobId, ProviderApprovalRequest approval, CancellationToken cancellationToken) =>
+        ApproveAsync(approval);
+
+    private async Task<ProviderApprovalResult> ApproveAsync(ProviderApprovalRequest approval)
+    {
+        lock (_gate)
+        {
+            Approvals.Add(approval);
+        }
+
+        if (DuringApprove is { } during)
+        {
+            await during();
+        }
+
+        if (ApproveFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        return OnApprove?.Invoke(approval) ?? new ProviderApprovalResult(ProviderApprovalResultKind.Applied);
+    }
+
+    public Task<ProviderApprovalResult> CheckAcquireAsync(
+        string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            CheckCalls++;
+        }
+
+        return Task.FromResult(OnCheck?.Invoke() ?? new ProviderApprovalResult(ProviderApprovalResultKind.Applied));
+    }
+
+    /// <summary>The bytes every finished job delivers: a sound copy of the requested book unless a test says otherwise.</summary>
+    public Func<byte[]> Output { get; set; } = () => EpubTestFixture.BuildMinimalEpubBytes();
 
     private readonly Dictionary<string, string> _jobs = [];
 
@@ -99,7 +166,7 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     public Task<ExternalProviderManifest> GetManifestAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
         Task.FromResult(new ExternalProviderManifest(
             ["2"], "2", null, "waiting-source", "Waiting Source", "1.0.0",
-            new ProviderCapabilities(["ebook"], ["search", "acquire"], []), null, null, null));
+            new ProviderCapabilities(["ebook"], ["search", "acquire"], Features), null, null, null));
 
     public Task<ExternalProviderHealth> GetHealthAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
         Task.FromResult(Health());
@@ -115,6 +182,7 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
         lock (_gate)
         {
             SearchCount++;
+            Searches.Add(request);
         }
 
         return Task.FromResult(Script(request));
@@ -133,13 +201,18 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
             var jobId = $"waiting-job-{_jobs.Count + 1}";
             _jobs[jobId] = request.CandidateReference;
             return Task.FromResult(ExternalProviderAcquireSubmission.Accepted(
-                jobId, ProviderAcquisitionJobLifecycleState.Running, phase: null, pollAfterSeconds: 0));
+                jobId, SubmitState, phase: null, pollAfterSeconds: 0));
         }
     }
 
     public Task<ExternalProviderJobStatus> GetAcquireStatusAsync(
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
     {
+        if (StatusOverride is { } report)
+        {
+            return Task.FromResult(report(jobId));
+        }
+
         if (KeepJobsRunning)
         {
             return Task.FromResult(new ExternalProviderJobStatus(
@@ -162,7 +235,7 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
 
     public Task<ExternalProviderArtifact> GetOutputAsync(
         string baseUrl, string? apiKey, string jobId, string outputId, CancellationToken cancellationToken) =>
-        Task.FromResult(new ExternalProviderArtifact(new MemoryStream(EpubTestFixture.BuildMinimalEpubBytes()), "the-hobbit.epub"));
+        Task.FromResult(new ExternalProviderArtifact(new MemoryStream(Output()), "the-hobbit.epub"));
 
     public Task CancelAcquireAsync(string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>
         Task.CompletedTask;

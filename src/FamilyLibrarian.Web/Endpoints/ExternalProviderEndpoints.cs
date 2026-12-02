@@ -26,6 +26,7 @@ internal static class ExternalProviderEndpoints
         adminExternalProviders.MapPut("/{id:guid}/recheck-schedule", SetExternalProviderRecheckScheduleAsync);
         adminExternalProviders.MapPut("/{id:guid}/automatic-attempt-limit", SetExternalProviderAutomaticAttemptLimitAsync);
         adminExternalProviders.MapPut("/{id:guid}/confidence-level", SetExternalProviderConfidenceLevelAsync);
+        adminExternalProviders.MapPut("/{id:guid}/fallback-search", SetExternalProviderFallbackSearchAsync);
         adminExternalProviders.MapPut("/{id:guid}/api-key", SetExternalProviderApiKeyAsync);
         adminExternalProviders.MapDelete("/{id:guid}/api-key", ClearExternalProviderApiKeyAsync);
         adminExternalProviders.MapPost("/{id:guid}/test", TestExternalProviderAsync);
@@ -123,6 +124,12 @@ internal static class ExternalProviderEndpoints
             : Results.ValidationProblem(new Dictionary<string, string[]> { ["externalProvider"] = [result.Error!] });
     }
 
+    private static async Task<IResult> SetExternalProviderFallbackSearchAsync(
+        Guid id, SetExternalProviderFallbackSearchRequest request, ExternalProviderAdminService service,
+        CancellationToken cancellationToken) =>
+        ToExternalProviderResult(await service.SetFallbackSearchAsync(
+            id, request.Enabled, request.GraceMinutes, cancellationToken));
+
     private static IResult ToExternalProviderResult(ExternalProviderCommandResult result) => result.Outcome switch
     {
         ExternalProviderCommandOutcome.Invalid => Results.ValidationProblem(new Dictionary<string, string[]>
@@ -159,5 +166,6 @@ internal static class ExternalProviderEndpoints
         status.CachedHealthIssues
             .Select(issue => new ExternalProviderHealthIssueResponse(issue.Operation, issue.Code, issue.Message))
             .ToList(),
-        status.ConfidenceLevel, status.EbookConfidenceLevel, status.AudiobookConfidenceLevel, status.ConfidenceReviewed);
+        status.ConfidenceLevel, status.EbookConfidenceLevel, status.AudiobookConfidenceLevel, status.ConfidenceReviewed,
+        status.SupportsFallbackSearch, status.FallbackSearchEnabled, status.InconclusiveSourceGraceMinutes);
 }

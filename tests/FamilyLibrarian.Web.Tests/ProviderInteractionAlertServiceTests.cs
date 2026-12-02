@@ -79,6 +79,39 @@ public sealed class ProviderInteractionAlertServiceTests
     }
 
     [TestMethod]
+    [DataRow("approval")]
+    [DataRow("external-action")]
+    public async Task AnApprovalIsNeverAnnouncedByMatrixOrOpenToAReplyThatActsOnIt(string interactionType)
+    {
+        var (factory, clock, matrixClient, _) = await CreateHarnessAsync();
+        await using (factory)
+        {
+            await EnableMatrixAsync(factory);
+            var adminId = await GetAdminIdAsync(factory);
+            var room = await VerifyMatrixDestinationAsync(factory, adminId, "!admin-room:example.test");
+            var waitingSince = clock.UtcNow.AddSeconds(-10);
+            var (externalProviderId, jobId) = await SeedWaitingJobAsync(
+                factory, "Approval Book", waitingSinceUtc: waitingSince, interactionType: interactionType);
+
+            await RunPassAsync(factory);
+
+            Assert.IsFalse(matrixClient.Successful.Any(message => message.RoomId == room),
+                "No verify-now message, and so no reply for a fallback to act on.");
+            Assert.AreEqual(0, await CountOpenAlertsAsync(factory, externalProviderId));
+            // Nor can the same action be taken by any other route: start and fallback refuse an approval.
+            await using var scope = factory.Services.CreateAsyncScope();
+            var service = scope.ServiceProvider.GetRequiredService<FamilyLibrarian.Application.Acquisition.ProviderInteractionService>();
+            Assert.AreEqual(FamilyLibrarian.Application.Acquisition.ProviderInteractionCommandResult.Unsupported,
+                (await service.UseFallbackAsync(jobId, CancellationToken.None)).Result);
+            Assert.AreEqual(FamilyLibrarian.Application.Acquisition.ProviderInteractionCommandResult.Unsupported,
+                (await service.StartAsync(jobId, adminId, CancellationToken.None)).Result);
+            var view = (await service.ListAsync(adminId, CancellationToken.None)).Single(item => item.ProviderAcquisitionJobId == jobId);
+            Assert.IsFalse(view.CanStart || view.CanUseFallback || view.CanViewNow);
+            Assert.IsTrue(view.CanCancel, "Withdrawing it stays possible.");
+        }
+    }
+
+    [TestMethod]
     public async Task ThreeWaitingJobsOfOneProviderProduceExactlyOneCoalescedAlert()
     {
         var (factory, clock, matrixClient, _) = await CreateHarnessAsync();
@@ -566,7 +599,8 @@ public sealed class ProviderInteractionAlertServiceTests
     }
 
     private static async Task<(Guid ExternalProviderId, Guid JobId)> SeedWaitingJobAsync(
-        FamilyLibrarianAppFactory factory, string workTitle, DateTimeOffset waitingSinceUtc, Guid? externalProviderId = null)
+        FamilyLibrarianAppFactory factory, string workTitle, DateTimeOffset waitingSinceUtc, Guid? externalProviderId = null,
+        string interactionType = "browser")
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -596,7 +630,7 @@ public sealed class ProviderInteractionAlertServiceTests
         job.RecordSubmission("provider-job-1", ProviderAcquisitionJobLifecycleState.Waiting, waitingSinceUtc, waitingSinceUtc);
         job.ApplyStatus(
             ProviderAcquisitionJobLifecycleState.Waiting, "user-interaction",
-            interactionType: "browser", interactionMessage: "solve the check",
+            interactionType: interactionType, interactionMessage: "solve the check",
             interactionExpiresAtUtc: waitingSinceUtc.AddHours(1), interactionResumeSupported: true,
             interactionActionUrl: null, progressPercent: null, progressBytesCompleted: null,
             progressBytesTotal: null, progressMessage: null, nextPollAtUtc: waitingSinceUtc.AddSeconds(30),

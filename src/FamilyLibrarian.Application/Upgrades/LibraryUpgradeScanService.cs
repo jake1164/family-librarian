@@ -190,7 +190,8 @@ public sealed class LibraryUpgradeScanService(
 
     private static bool IsNewStrongCandidate(FulfillmentOption option, Domain.Providers.ExternalProvider provider, UpgradeSubject subject)
     {
-        if (CandidateConfidence.Classify(option) != CandidateConfidenceTier.Strong) return false;
+        // An upgrade is started by nobody in particular, so it never proposes a copy that requires approval.
+        if (option.RequiresApproval || CandidateConfidence.Classify(option) != CandidateConfidenceTier.Strong) return false;
         if (!CandidateConfidence.Allows(provider.EffectiveConfidence(subject.MediaType), CandidateConfidenceTier.Strong)) return false;
         if (subject.MediaType == RequestMediaType.Audiobook &&
             !(string.IsNullOrWhiteSpace(option.Format) || AudiobookFormatPolicy.IsUsableForAutomaticAcquisition(option.Format))) return false;

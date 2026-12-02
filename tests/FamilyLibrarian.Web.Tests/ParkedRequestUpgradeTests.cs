@@ -226,13 +226,19 @@ internal sealed class UpgradeProviderClient : IExternalProviderClient
 
     public int SearchCalls { get; private set; }
 
+    /// <summary>What the manifest declares.</summary>
+    public IReadOnlyList<string> Features { get; set; } = [];
+
+    /// <summary>Searches that asked for the copies this source keeps for supervised use.</summary>
+    public int FallbackSearchCalls { get; private set; }
+
     private byte[] OutputBytes() => OutputFormat == "mobi" ? MobiTestFixture.Build() : EpubTestFixture.BuildMinimalEpubBytes(OutputTitle);
 
     private string OutputName => $"the-hobbit.{OutputFormat}";
 
     public Task<ExternalProviderManifest> GetManifestAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
         Task.FromResult(new ExternalProviderManifest(["2"], "2", null, "upgrade-external", "Upgrade Source", "1.0.0",
-            new ProviderCapabilities(["ebook"], ["search", "acquire"], []), null, null, null));
+            new ProviderCapabilities(["ebook"], ["search", "acquire"], Features), null, null, null));
 
     public Task<ExternalProviderHealth> GetHealthAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
         Task.FromResult(new ExternalProviderHealth(ProviderHealthStatus.Healthy, ProviderOperationalStatus.Available, ProviderOperationalStatus.Available));
@@ -241,6 +247,7 @@ internal sealed class UpgradeProviderClient : IExternalProviderClient
         string baseUrl, string? apiKey, ExternalProviderSearchRequest request, CancellationToken cancellationToken)
     {
         SearchCalls++;
+        if (request.Fallback) FallbackSearchCalls++;
         IReadOnlyList<ExternalProviderCandidate> candidates = request.MediaType == RequestMediaType.Ebook
             ?
             [

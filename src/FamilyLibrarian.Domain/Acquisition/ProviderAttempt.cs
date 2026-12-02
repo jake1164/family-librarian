@@ -72,7 +72,9 @@ public sealed class ProviderAttempt
 
     /// <summary>
     /// True only when this lookup searched the source completely and successfully and found nothing eligible. A failed,
-    /// blocked, rate-limited, partial or deferred lookup is false, even when its outcome reads "nothing found".
+    /// blocked, rate-limited, partial or deferred lookup is false, even when its outcome reads "nothing found". The row
+    /// that sends a request to a librarian because every offered copy was already tried reads "failed" and can be true:
+    /// its lookup did succeed.
     /// </summary>
     public bool FoundNoEligibleSource { get; private set; }
 
@@ -135,7 +137,14 @@ public enum ProviderAttemptOutcome
     /// </remarks>
     Retrying,
     Paused,
-    Resumed
+    Resumed,
+
+    /// <summary>
+    /// An approved or approvable copy's job ended at the source before anything downloaded (the approval ran out, it was
+    /// withdrawn or blocked, or the download was refused). Not a failed acquisition and not an attempt: nothing was
+    /// ruled out, and normal acquisition continues.
+    /// </summary>
+    ApprovalEnded
 }
 
 /// <summary>The kind of administrator action an unsuccessful provider attempt needs.</summary>

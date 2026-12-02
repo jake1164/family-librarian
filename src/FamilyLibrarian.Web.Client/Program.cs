@@ -74,6 +74,8 @@ builder.Services.AddScoped<DefaultRequestFormatApiClient>();
 builder.Services.AddScoped<QuietHoursApiClient>();
 builder.Services.AddScoped<FamilyLibrarian.Web.Client.Setup.SetupApiClient>();
 builder.Services.AddScoped<MediaAssetsApiClient>();
+builder.Services.AddScoped<SupervisedSearchApiClient>();
+builder.Services.AddScoped<ProviderApprovalApiClient>();
 builder.Services.AddScoped<CwaSettingsApiClient>();
 builder.Services.AddScoped<AudiobookshelfSettingsApiClient>();
 builder.Services.AddScoped<LibraryPublishingApiClient>();

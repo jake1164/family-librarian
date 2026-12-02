@@ -117,6 +117,13 @@ public sealed class AcquisitionWorkflowGate(AcquisitionWorkflowSlots slots, IAcq
         }
     }
 
+    /// <summary>Whether the queue is paused: nothing new starts.</summary>
+    public async Task<bool> IsPausedAsync(CancellationToken cancellationToken) =>
+        await store.ReadSettingsAsync(cancellationToken) is { ProcessQueue: false };
+
+    /// <summary>Whether work in this process holds the format right now: a search, a download or staging.</summary>
+    public bool IsLeased(Guid requestFormatId) => slots.LeasedFormatIds.Contains(requestFormatId);
+
     /// <summary>Whether a workflow for a new format could start now, so a background pass can skip work cheaply.</summary>
     public async Task<bool> CanStartAnyAsync(CancellationToken cancellationToken)
     {

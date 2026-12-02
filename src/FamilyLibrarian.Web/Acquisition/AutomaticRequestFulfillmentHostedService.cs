@@ -27,6 +27,9 @@ public sealed partial class AutomaticRequestFulfillmentHostedService(
                 var rechecks = scope.ServiceProvider.GetRequiredService<ExternalProviderRecheckService>();
                 var processed = await fulfillment.ProcessPendingAsync(stoppingToken);
                 var checkedProviders = await rechecks.ProcessDueAsync(stoppingToken);
+                // After the normal passes, so that anything they can fill is filled first.
+                checkedProviders += await scope.ServiceProvider.GetRequiredService<SupervisedSearchService>()
+                    .ProcessDueAsync(stoppingToken);
                 if (processed > 0)
                 {
                     LogProcessedRequests(processed);

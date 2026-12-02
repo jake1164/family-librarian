@@ -4,6 +4,23 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ## [Unreleased]
 
+**Read before upgrading:** back up the database first. This release adds three database migrations (`ProviderJobFormatHold`, `SupervisedSearch` and `ProviderJobEvents`). They only add columns and tables; every source's new switch starts off, so nothing changes until an administrator turns it on.
+
+### Copies that need approval
+
+- A source can keep some copies for use after its normal ones. In **Settings → Sources**, a source that says it offers this has **Supervised searches**: a switch, **Search for copies that need approval** (off by default), and an **Inconclusive source grace period (minutes)** with help text. See the [provider protocol](docs/04-external-provider-http-protocol.md) and [workflows](docs/02-domain-workflows.md#supervised-searches).
+- For a real request, the search runs at the next pass once the normal sources have nothing left to try (or none is set up), including after failed downloads and failed checks. While a normal source is unavailable, failing or unfinished, it waits for the grace period, 60 minutes unless changed; 0 does not wait. An unanswered requester question, or a normal copy someone can still choose, holds it. A review record on its own, or a used-up attempt limit, does not. Administrators can search at once from the request page.
+- What it finds is shown only to administrators, in **Copies that need your approval** on the request page, in the source's own words. Finding a copy downloads nothing.
+- The request page has an **Approval** section. It shows what the source offers (each choice, its cost, warnings, any statement you must accept, a confirmation and a link), lets an administrator approve one choice or ask the source to check again, and keeps the history, including approvals made at the source. Nothing is preselected, a choice with a statement stays disabled until the statement is accepted, and an unstated cost is never shown as free. Only an administrator's own action approves; nothing else in the application can.
+- While a copy is approved, nothing else is downloaded for that format. Choosing a copy meanwhile (a requester's answer, a reviewed copy or a saved preference) is refused or left open instead of being lost. An administrator can still start another copy after confirming.
+- An approval that runs out, is withdrawn or blocked, or is refused before anything downloads is no longer treated as a failed download. The format is released, no attempt is used, normal acquisition carries on, and the copy stays on offer.
+- Administrators are notified when a copy needing approval is found, when an approval ends or no longer applies, and when two copies of one format are being downloaded. Not for each check. The Matrix "verify now" alert and its FALLBACK reply never apply to an approval.
+
+### Fixes
+
+- A request left for a librarian because sources disagree no longer stops a supervised search, and the search never changes that review.
+- After a failed copy, a retry that finds nothing now makes the source's other searches due at the next pass instead of a day later.
+
 ---
 
 ## [v1.0.0-alpha.7.5] — 2026-11-30

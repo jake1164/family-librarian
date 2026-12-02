@@ -53,7 +53,8 @@ public sealed class ProviderInteractionService(
             var requestView = await requests.FindAdminViewAsync(job.RequestId, cancellationToken);
             var claim = claimsByJob.GetValueOrDefault(job.Id);
             result.Add(await ToViewAsync(
-                job, controls.GetValueOrDefault(job.ExternalProviderId), views.GetValueOrDefault(job.ExternalProviderId),
+                job, controls.GetValueOrDefault(job.ExternalProviderId) && !job.IsApprovalFlow,
+                views.GetValueOrDefault(job.ExternalProviderId) && !job.IsApprovalFlow,
                 requestView, claim, forUserId, cancellationToken));
         }
 
@@ -96,6 +97,13 @@ public sealed class ProviderInteractionService(
             string.IsNullOrWhiteSpace(job.ProviderJobId))
         {
             return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.NotWaiting);
+        }
+
+        // An approval is the administrator's own act in this application; "start" and "fallback" are for a
+        // verification step, and the second may use up something at the source, so they never apply to one.
+        if (command != ProviderInteractionCommand.Cancel && job.IsApprovalFlow)
+        {
+            return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.Unsupported);
         }
 
         if (command != ProviderInteractionCommand.Cancel &&
@@ -181,7 +189,8 @@ public sealed class ProviderInteractionService(
         }
     }
 
-    private void ApplyStatus(ProviderAcquisitionJob job, ExternalProviderJobStatus status) =>
+    private void ApplyStatus(ProviderAcquisitionJob job, ExternalProviderJobStatus status)
+    {
         job.ApplyStatus(
             status.State, status.Phase, status.Interaction?.Type, status.Interaction?.Message,
             status.Interaction?.ExpiresAtUtc, status.Interaction?.ResumeSupported, status.Interaction?.ActionUrl,
@@ -190,6 +199,8 @@ public sealed class ProviderInteractionService(
                 ? null
                 : clock.UtcNow.AddSeconds(status.PollAfterSeconds ?? 2),
             clock.UtcNow);
+        ProviderFormatHolds.Apply(job, status, clock.UtcNow);
+    }
 
     private async Task<ProviderInteractionView> ToViewAsync(
         ProviderAcquisitionJob job, bool supportsControl, bool supportsView, AdminBookRequestView? requestView,

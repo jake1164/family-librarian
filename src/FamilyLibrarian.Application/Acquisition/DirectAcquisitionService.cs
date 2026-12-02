@@ -42,12 +42,13 @@ public sealed class DirectAcquisitionService(
     IClock clock,
     ActiveAcquisitionTracker activityTracker,
     AcquisitionWorkflowGate workflows,
-    AcquisitionAdmissionService admission) : IAudiobookPartSetMemberAcquirer
+    AcquisitionAdmissionService admission,
+    IAuditWriter audit) : IAudiobookPartSetMemberAcquirer
 {
     private const string NoCapacityMessage =
         "There is no outstanding capacity for this request right now. It stays open; try again when other requests finish.";
 
-    private static readonly KeyedAsyncLock<Guid> ExternalSubmissionLock = new();
+    internal static readonly KeyedAsyncLock<Guid> ExternalSubmissionLock = new();
 
     public Task<ManualImportResult> AcquireMemberAsync(
         Guid requestId,
@@ -84,6 +85,14 @@ public sealed class DirectAcquisitionService(
     /// An administrator started this acquisition. The search that re-checks the chosen copy then says so, so a provider
     /// that offers some copies only to an administrator's search still finds the one that was chosen.
     /// </param>
+    /// <param name="acknowledgeCompetingDownload">
+    /// An administrator was told another copy of this format is approved for download and chose to start this one
+    /// anyway. Ignored unless <paramref name="administratorInitiated"/> is also set.
+    /// </param>
+    /// <param name="supervisedSearch">
+    /// The copy was found by a supervised search, so it is re-checked by that same search (docs/04 §6). Only an
+    /// administrator may start such a copy, and only while the source is still allowed to be searched that way.
+    /// </param>
     public async Task<ManualImportResult> AcquireAsync(
         Guid requestId,
         Guid requestFormatId,
@@ -98,7 +107,9 @@ public sealed class DirectAcquisitionService(
         PeerSizeEvidence? peerSizeEvidence = null,
         SemanticAssessment.CandidateTriageAuthorization? triageAuthorization = null,
         bool allowAdditionalCopy = false,
-        bool administratorInitiated = false)
+        bool administratorInitiated = false,
+        bool acknowledgeCompetingDownload = false,
+        bool supervisedSearch = false)
     {
         var request = await requests.FindRequestForAdminAsync(requestId, cancellationToken);
         if (request is null)
@@ -118,6 +129,29 @@ public sealed class DirectAcquisitionService(
         if (!slot.Granted)
         {
             return ManualImportResult.Deferred(slot.Message);
+        }
+
+        // Checked after the slot is taken and under the format's lock, so that whatever approves a download can see
+        // this one starting, and this one cannot miss an approval already recorded. Nothing is searched or fetched
+        // while another approval holds the format.
+        var overridingApproval = false;
+        if (await HasCompetingApprovalAsync(format.Id, providerId, providerResultId, cancellationToken))
+        {
+            if (!administratorInitiated)
+            {
+                return ManualImportResult.Deferred(ProviderFormatHolds.HeldMessage);
+            }
+
+            if (!acknowledgeCompetingDownload)
+            {
+                return ManualImportResult.CompetingDownloadAcknowledgementRequired();
+            }
+
+            overridingApproval = true;
+            await audit.WriteAsync(
+                AuditActions.ProviderApprovalHoldOverridden, AuditSubjectTypes.ProviderInteraction,
+                format.Id.ToString(), new { RequestId = requestId, RequestFormatId = format.Id, ProviderId = providerId },
+                cancellationToken);
         }
 
         var provider = providers.FirstOrDefault(
@@ -237,6 +271,19 @@ public sealed class DirectAcquisitionService(
             return ManualImportResult.Invalid("That provider is not available.");
         }
 
+        if (supervisedSearch)
+        {
+            if (!administratorInitiated || !externalProvider.FallbackSearchEnabled ||
+                !ProviderInteractionFeatures.SupportsFallbackSearch(externalProvider))
+            {
+                return ManualImportResult.Invalid(
+                    $"{externalProvider.DisplayName} is not set up for supervised searches.");
+            }
+
+            // These sources are only ever sent the base search, here as when the copy was found.
+            searchVariant = null;
+        }
+
         if (isAutomaticAcquisition && !confirmLowConfidenceMatch &&
             externalProvider.EffectiveConfidence(format.MediaType) == ProviderConfidenceLevel.SuggestOnly)
         {
@@ -277,9 +324,9 @@ public sealed class DirectAcquisitionService(
             var foundVariant = searchVariant ?? SearchVariantPlanner.BaseVariant(identity).Ref;
             externalOptions = await externalCandidateChecker.FindForProviderAsync(
                 externalProvider, identity, format.MediaType, cancellationToken, exclusions, searchVariant,
-                administratorInitiated);
+                administratorInitiated, supervisedSearch);
             externalOption = FindOption(externalOptions, providerResultId);
-            if (externalOption is null && searchVariant is null)
+            if (externalOption is null && searchVariant is null && !supervisedSearch)
             {
                 foreach (var planned in SearchVariantPlanner.Plan(identity, format.MediaType).Skip(1))
                 {
@@ -319,6 +366,14 @@ public sealed class DirectAcquisitionService(
         if (externalOption is null)
         {
             return ManualImportResult.Invalid("That option is no longer available.");
+        }
+
+        // The last gate for every route here: no automatic pass, requester answer or confirmation of a match or
+        // release concern starts a copy that only an administrator may approve.
+        if (externalOption.RequiresApproval && !administratorInitiated)
+        {
+            return ManualImportResult.Invalid(
+                "That copy needs an administrator's approval, so only an administrator can request it.");
         }
 
         if (confirmLowConfidenceMatch && format.AcceptedVariantKind is { } acceptedKind)
@@ -426,6 +481,14 @@ public sealed class DirectAcquisitionService(
             active.PartSetId == partSet?.SetId && active.PartNumber == partSet?.Number);
         if (existingJob is not null)
             return ManualImportResult.AcquisitionInProgress(existingJob.Id);
+
+        // Again under the same lock as the submission: an approval may have been recorded during the search above.
+        if (!overridingApproval && activeJobs.Any(active => active.HoldsFormat(clock.UtcNow)))
+        {
+            return administratorInitiated
+                ? ManualImportResult.CompetingDownloadAcknowledgementRequired()
+                : ManualImportResult.Deferred(ProviderFormatHolds.HeldMessage);
+        }
 
         // An upgrade deliberately fetches a second copy of a format that is already delivered; nothing else may.
         if (partSet is null && !allowAdditionalCopy && await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken))
@@ -542,6 +605,64 @@ public sealed class DirectAcquisitionService(
             option.ReleaseConcern,
             ExternalReleasePolicy.UnknownDrmConfirmationReason,
             StringComparison.Ordinal);
+
+    /// <summary>
+    /// Whether an approval other than this very candidate's holds the format. The recorded state is checked under the
+    /// format's lock. An approval can also be given in the provider's own interface and not yet have been polled, so
+    /// jobs still waiting at a provider that supports approval are then asked directly. Nothing is saved here: the
+    /// poller records what changed. A provider that cannot be reached does not stop normal acquisition.
+    /// </summary>
+    internal async Task<bool> HasCompetingApprovalAsync(
+        Guid requestFormatId, string providerId, string providerResultId, CancellationToken cancellationToken)
+    {
+        ProviderAcquisitionJob[] others;
+        using (await ExternalSubmissionLock.AcquireAsync(requestFormatId, cancellationToken))
+        {
+            others = (await providerAcquisitionJobs.ListActiveForFormatAsync(requestFormatId, cancellationToken))
+                .Where(job => !(string.Equals(job.ProviderId, providerId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(job.CandidateReference, providerResultId, StringComparison.Ordinal)))
+                .ToArray();
+        }
+
+        if (others.Any(job => job.HoldsFormat(clock.UtcNow)))
+        {
+            return true;
+        }
+
+        foreach (var job in others.Where(job =>
+                     job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting && job.ProviderJobId is not null))
+        {
+            var provider = await externalProviders.FindAsync(job.ExternalProviderId, cancellationToken);
+            if (provider is null || !ProviderInteractionFeatures.SupportsApprovalControl(provider))
+            {
+                continue;
+            }
+
+            try
+            {
+                var apiKey = provider.HasApiKey
+                    ? protector.Unprotect(
+                        ExternalProviderSecretPurposes.ApiKey, provider.ProtectedApiKey!, provider.ApiKeyFormatVersion)
+                    : null;
+                var status = await externalProviderClient.GetAcquireStatusAsync(
+                    provider.BaseUrl, apiKey, job.ProviderJobId!, cancellationToken);
+                if (ProviderFormatHolds.WouldHold(status, clock.UtcNow))
+                {
+                    return true;
+                }
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
+                exception is HttpRequestException or OperationCanceledException or ExternalProviderProtocolException
+                    or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException
+                    or InvalidOperationException)
+            {
+                // Unknown is not a hold. If it was approved after all, the conflict is recorded when the poller
+                // learns of it.
+            }
+        }
+
+        return false;
+    }
 
     private static FulfillmentOption? FindOption(IReadOnlyList<FulfillmentOption> options, string providerResultId) =>
         options.FirstOrDefault(option => string.Equals(option.ProviderResultId, providerResultId, StringComparison.Ordinal));

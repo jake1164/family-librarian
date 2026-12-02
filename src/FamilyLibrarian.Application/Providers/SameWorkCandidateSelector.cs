@@ -27,7 +27,7 @@ public static class SameWorkCandidateSelector
                 option.MediaType == mediaType && !string.IsNullOrWhiteSpace(option.Title) &&
                 option.IdentityAssessment is { Conditions.Count: 0, Contradictions.Count: 0 } assessment &&
                 assessment.TitleEvidence.State != IdentityEvidenceState.Fuzzy &&
-                !option.RequiresLanguageConfirmation &&
+                !option.RequiresLanguageConfirmation && !option.RequiresApproval &&
                 (!option.RequiresReleaseConfirmation || option.ReleaseConcern == ExternalReleasePolicy.UnknownDrmConfirmationReason) &&
                 option.AuthorAffinity?.Kind != AuthorAffinityKind.Conflict &&
                 assessment.AuthorEvidence.Kind != AuthorAffinityKind.Conflict &&

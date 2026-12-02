@@ -55,7 +55,8 @@ public sealed class CatalogEvidenceMigrationTests
     private static readonly string[] TablesChangedByLaterMigrations =
     [
         "providers.provider_catalogs", "conversation.settings", "communications.setup_guidance_settings",
-        "acquisition.charges", "acquisition.control_settings", "acquisition.user_allowances"
+        "acquisition.charges", "acquisition.control_settings", "acquisition.user_allowances",
+        "acquisition.supervised_searches", "acquisition.provider_job_events"
     ];
 
     /// <summary>
@@ -70,7 +71,8 @@ public sealed class CatalogEvidenceMigrationTests
         ],
         ["requests.request_formats"] = ["acquisition_failed_at_utc", "awaiting_source_since_utc"],
         ["acquisition.provider_attempts"] = ["found_no_eligible_source"],
-        ["acquisition.library_upgrades"] = ["start_deferred_at_utc"]
+        ["acquisition.library_upgrades"] = ["start_deferred_at_utc"],
+        ["providers.external_providers"] = ["fallback_search_enabled", "inconclusive_source_grace_minutes"]
     };
 
     [TestMethod]

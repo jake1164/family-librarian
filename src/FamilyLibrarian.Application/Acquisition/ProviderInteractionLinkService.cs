@@ -120,7 +120,7 @@ public sealed class ProviderInteractionLinkService(
 
         var now = clock.UtcNow;
         var candidates = (await jobs.ListWaitingForInteractionAsync(cancellationToken))
-            .Where(job => job.ExternalProviderId == alert.ExternalProviderId &&
+            .Where(job => job.ExternalProviderId == alert.ExternalProviderId && !job.IsApprovalFlow &&
                 (job.InteractionExpiresAtUtc is not { } expires || expires > now))
             .OrderBy(job => job.WaitingSinceUtc ?? DateTimeOffset.MaxValue)
             .ToArray();

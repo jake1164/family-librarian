@@ -122,6 +122,44 @@ public sealed class ExternalProviderAdminService(
         return ExternalProviderCommandResult.Success(ToStatus(provider));
     }
 
+    /// <summary>
+    /// Allows, or stops, supervised searches of one source (docs/04 §6). Turning it on requires the source to declare
+    /// <c>fallback-search</c>; another source would ignore the request's flag and run an ordinary search.
+    /// </summary>
+    public async Task<ExternalProviderCommandResult> SetFallbackSearchAsync(
+        Guid id, bool enabled, int graceMinutes, CancellationToken cancellationToken)
+    {
+        if (graceMinutes is < ExternalProvider.MinimumInconclusiveSourceGraceMinutes
+            or > ExternalProvider.MaximumInconclusiveSourceGraceMinutes)
+        {
+            return ExternalProviderCommandResult.Invalid(
+                $"The grace period must be between {ExternalProvider.MinimumInconclusiveSourceGraceMinutes} and " +
+                $"{ExternalProvider.MaximumInconclusiveSourceGraceMinutes} minutes.");
+        }
+
+        var provider = await store.FindAsync(id, cancellationToken);
+        if (provider is null)
+        {
+            return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
+        }
+
+        if (enabled && !Acquisition.ProviderInteractionFeatures.SupportsFallbackSearch(provider))
+        {
+            return ExternalProviderCommandResult.Invalid(
+                "This source does not offer supervised searches. Test its connection if it was recently updated.");
+        }
+
+        provider.SetFallbackSearch(enabled, graceMinutes, currentUser.UserId, clock.UtcNow);
+        await store.SaveChangesAsync(cancellationToken);
+
+        await audit.WriteAsync(
+            AuditActions.ExternalProviderFallbackSearchChanged,
+            AuditSubjectTypes.ExternalProvider, id.ToString(),
+            new { provider.ProviderId, Enabled = enabled, GraceMinutes = graceMinutes }, cancellationToken);
+
+        return ExternalProviderCommandResult.Success(ToStatus(provider));
+    }
+
     public async Task<ExternalProviderCommandResult> SetConfidenceLevelsAsync(
         Guid id, ProviderConfidenceLevel level, ProviderConfidenceLevel? ebook,
         ProviderConfidenceLevel? audiobook, CancellationToken cancellationToken)
@@ -368,7 +406,9 @@ public sealed class ExternalProviderAdminService(
         provider.LastTestMessage,
         provider.CachedHealthIssues,
         provider.ConfidenceLevel.ToString(), provider.EbookConfidenceLevel?.ToString(),
-        provider.AudiobookConfidenceLevel?.ToString(), provider.ConfidenceReviewedAtUtc is not null);
+        provider.AudiobookConfidenceLevel?.ToString(), provider.ConfidenceReviewedAtUtc is not null,
+        Acquisition.ProviderInteractionFeatures.SupportsFallbackSearch(provider),
+        provider.FallbackSearchEnabled, provider.InconclusiveSourceGraceMinutes);
 }
 
 public sealed record ExternalProviderStatus(
@@ -399,7 +439,10 @@ public sealed record ExternalProviderStatus(
     string ConfidenceLevel,
     string? EbookConfidenceLevel,
     string? AudiobookConfidenceLevel,
-    bool ConfidenceReviewed);
+    bool ConfidenceReviewed,
+    bool SupportsFallbackSearch,
+    bool FallbackSearchEnabled,
+    int InconclusiveSourceGraceMinutes);
 
 public sealed record ExternalProviderCommandResult(
     ExternalProviderCommandOutcome Outcome, ExternalProviderStatus? Status, string? Error)

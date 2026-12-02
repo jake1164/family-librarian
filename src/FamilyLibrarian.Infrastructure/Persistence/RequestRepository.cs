@@ -113,6 +113,7 @@ public sealed class RequestRepository(
         int maximumCount,
         CancellationToken cancellationToken,
         bool includeNeedsReview = false,
+        bool includeProviderDisagreementReviews = false,
         bool includeSpentBudgetReviews = false,
         bool orderByLeastRecentlyAttempted = false,
         IReadOnlyCollection<Guid>? excludedFormatIds = null)
@@ -129,6 +130,9 @@ public sealed class RequestRepository(
                 (request.Status == RequestStatus.PendingAcquisition ||
                  (includeNeedsReview && request.Status == RequestStatus.NeedsReview &&
                   request.ReviewCategory == RequestReviewCategory.PreferenceAmbiguity) ||
+                 // Sources that confidently disagree: nothing is stored to choose between, and nothing here resolves it.
+                 (includeProviderDisagreementReviews && request.Status == RequestStatus.NeedsReview &&
+                  request.ReviewCategory == RequestReviewCategory.ProviderDisagreement) ||
                  // A review opened after the attempt budget was spent (the recheck leaves its category unset). The caller
                  // decides per format whether the budget really is spent.
                  (includeSpentBudgetReviews && request.Status == RequestStatus.NeedsReview &&

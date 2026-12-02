@@ -162,6 +162,15 @@ public sealed record ManualImportResult(
     public static ManualImportResult Deferred(string reason) =>
         new(ManualImportOutcome.Deferred, null, null, reason);
 
+    /// <summary>Another copy of the format is approved for download; an administrator must say to start this one anyway.</summary>
+    public static ManualImportResult CompetingDownloadAcknowledgementRequired() =>
+        new(
+            ManualImportOutcome.CompetingDownloadAcknowledgementRequired,
+            null,
+            null,
+            "Another copy of this format is already approved for download. If this one arrives first, the approved " +
+            "download is cancelled, and anything already spent to make it eligible is not recovered.");
+
     /// <summary>Set only for <see cref="ManualImportOutcome.AcquisitionInProgress"/> — see <see cref="AcquisitionInProgress"/>.</summary>
     public Guid? ProviderAcquisitionJobId { get; init; }
 }
@@ -176,5 +185,6 @@ public enum ManualImportOutcome
     LowConfidenceMatchConfirmationRequired,
     AcquisitionInProgress,
     ReleaseConfirmationRequired,
-    Deferred
+    Deferred,
+    CompetingDownloadAcknowledgementRequired
 }

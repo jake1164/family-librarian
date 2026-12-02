@@ -60,6 +60,7 @@ public interface IRequestRepository
         int maximumCount,
         CancellationToken cancellationToken,
         bool includeNeedsReview = false,
+        bool includeProviderDisagreementReviews = false,
         bool includeSpentBudgetReviews = false,
         bool orderByLeastRecentlyAttempted = false,
         IReadOnlyCollection<Guid>? excludedFormatIds = null) =>

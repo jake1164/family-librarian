@@ -242,6 +242,41 @@ public sealed class AudiobookPartSetIncompleteSetEndpointTests
     }
 }
 
+/// <summary>A complete set is never started while another copy of its format is approved, and is once that ends.</summary>
+[TestClass]
+public sealed class AudiobookPartSetApprovalHoldEndpointTests
+{
+    [TestMethod]
+    [DataRow(false, DisplayName = "an approval already recorded")]
+    [DataRow(true, DisplayName = "an approval the source reports but this application has not yet polled")]
+    public async Task ACompleteSetWaitsForAnApprovedCopyAndStartsOnceItEnds(bool notYetPolled)
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        var provider = new PartSetExternalProviderClient { Features = ["approval-control"], HeldRefs = { "held-copy" } };
+        await using var scenario = await PartSetScenario.StartAsync(fixture, provider);
+        await scenario.AddWaitingJobAsync("held-copy", recordedHold: !notYetPolled);
+
+        await scenario.RecheckIfDueAsync();
+
+        Assert.AreEqual(0, provider.Submissions, "No part is started.");
+        Assert.IsEmpty(await scenario.AttemptsAsync(), "Nothing is recorded as tried, found or failed.");
+        await using (var scope = scenario.Factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var request = await database.BookRequests.Include(row => row.ReviewCandidates).SingleAsync(row => row.Id == scenario.RequestId);
+            Assert.AreEqual(RequestStatus.PendingAcquisition, request.Status, "No review is opened for it.");
+            Assert.IsEmpty(request.ReviewCandidates);
+            Assert.AreEqual(1, await database.ProviderAcquisitionJobs.CountAsync(job => job.RequestId == scenario.RequestId));
+        }
+
+        provider.HeldRefs.Clear();
+        await scenario.EndTheHoldAsync();
+        await scenario.RecheckIfDueAsync();
+
+        Assert.AreEqual(2, provider.Submissions, "Both parts start once the format is free.");
+    }
+}
+
 [TestClass]
 public sealed class AudiobookPartSetSuggestOnlyEndpointTests
 {
@@ -341,6 +376,47 @@ file sealed class PartSetScenario : IAsyncDisposable
         Assert.IsTrue(await rechecks.ProcessDueAsync(CancellationToken.None) >= 1);
     }
 
+    /// <summary>A recheck that may, rightly, have nothing to do.</summary>
+    public async Task RecheckIfDueAsync()
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ExternalProviderRecheckService>().ProcessDueAsync(CancellationToken.None);
+    }
+
+    /// <summary>Another copy of the format, waiting at the source, whether or not its approval has been polled yet.</summary>
+    public async Task AddWaitingJobAsync(string reference, bool recordedHold)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var provider = await database.ExternalProviders.SingleAsync();
+        // Its manifest, with the feature it declares, as an administrator's Test Connection saves it.
+        (await Admin.PostAsync($"/api/v1/admin/external-providers/{provider.Id}/test", null)).EnsureSuccessStatusCode();
+        var now = DateTimeOffset.UtcNow;
+        var job = new ProviderAcquisitionJob(
+            RequestId, FormatId, provider.Id, provider.ProviderId, null, Guid.NewGuid().ToString("N"), reference, null, null, now);
+        job.RecordSubmission($"job-{reference}", ProviderAcquisitionJobLifecycleState.Waiting, now.AddHours(1), now);
+        job.ApplyStatus(
+            ProviderAcquisitionJobLifecycleState.Waiting, "awaiting-eligibility", "external-action", "Waiting.", null, true, null,
+            null, null, null, null, now.AddHours(1), now);
+        if (recordedHold)
+        {
+            job.RecordFormatHold(ProviderJobFormatHold.Approved, now.AddHours(1), now);
+        }
+
+        database.ProviderAcquisitionJobs.Add(job);
+        await database.SaveChangesAsync();
+    }
+
+    public async Task EndTheHoldAsync()
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await database.ProviderAcquisitionJobs.ExecuteUpdateAsync(set => set
+            .SetProperty(job => job.FormatHold, ProviderJobFormatHold.None)
+            .SetProperty(job => job.LifecycleState, ProviderAcquisitionJobLifecycleState.Cancelled));
+        await database.ProviderAttempts.ExecuteDeleteAsync();
+    }
+
     public async Task PollAsync()
     {
         await using var scope = Factory.Services.CreateAsyncScope();
@@ -372,6 +448,12 @@ file sealed class PartSetExternalProviderClient : IExternalProviderClient
 
     public HashSet<string> FailingRefs { get; } = [];
 
+    /// <summary>What the manifest declares.</summary>
+    public IReadOnlyList<string> Features { get; init; } = [];
+
+    /// <summary>Jobs the source reports as approved and waiting for a condition.</summary>
+    public HashSet<string> HeldRefs { get; } = [];
+
     /// <summary>The title tagged inside every part. Another book's title makes the whole set a held copy.</summary>
     public string TaggedTitle { get; init; } = "The Hobbit";
 
@@ -381,7 +463,7 @@ file sealed class PartSetExternalProviderClient : IExternalProviderClient
         string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
         Task.FromResult(new ExternalProviderManifest(
             ["2"], "2", null, "part-set-external", "Part Set External", "1.0.0",
-            new ProviderCapabilities(["audiobook"], ["search", "acquire"], []), null, null, null));
+            new ProviderCapabilities(["audiobook"], ["search", "acquire"], Features), null, null, null));
 
     public Task<ExternalProviderHealth> GetHealthAsync(
         string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
@@ -421,6 +503,15 @@ file sealed class PartSetExternalProviderClient : IExternalProviderClient
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
     {
         var reference = jobId["job-".Length..];
+        if (HeldRefs.Contains(reference))
+        {
+            return Task.FromResult(new ExternalProviderJobStatus(
+                jobId, ProviderAcquisitionJobLifecycleState.Waiting, "awaiting-eligibility",
+                new ProviderInteraction("external-action", "Waiting.", null, true, null), null, null, 60,
+                new ProviderAuthorization(ProviderAuthorizationState.Active, "when-free", false, DateTimeOffset.UtcNow,
+                    DateTimeOffset.UtcNow.AddHours(1))));
+        }
+
         if (FailingRefs.Contains(reference))
         {
             return Task.FromResult(new ExternalProviderJobStatus(

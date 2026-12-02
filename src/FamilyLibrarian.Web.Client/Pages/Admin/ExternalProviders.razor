@@ -311,6 +311,25 @@
                 <MudNumericField T="int" @bind-Value="GetDraft(provider).AttemptLimit" Disabled="@providersBusy"
                                  Min="1" Max="10" Step="1" Immediate="true"
                                  Label="Candidates to try before asking a librarian" />
+
+                @if (provider.SupportsFallbackSearch || provider.FallbackSearchEnabled)
+                {
+                    <MudDivider Class="my-2" />
+                    <MudText Typo="Typo.subtitle2">Supervised searches</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-2">
+                        This source keeps some copies for after the normal options. When this is on, Family Librarian
+                        searches for them only for a real request, as soon as the normal sources have nothing left to
+                        try or none is set up. Browsing, rechecks and upgrade scans never search them. Finding a copy
+                        downloads nothing; it waits on the request for an administrator.
+                    </MudText>
+                    <SettingSwitch Value="provider.FallbackSearchEnabled" Disabled="@(providersBusy || !provider.IsEnabled)"
+                                   Changing="@(change => SetProviderFallbackSearchAsync(provider, change))"
+                                   Label="Search for copies that need approval" />
+                    <MudNumericField T="int" @bind-Value="GetDraft(provider).GraceMinutes" Disabled="@providersBusy"
+                                     Min="0" Max="10080" Step="5" Immediate="true" Class="mt-2"
+                                     Label="Inconclusive source grace period (minutes)"
+                                     HelperText="How long to wait for a normal source that is unavailable, failing, still downloading or not yet checked. It does not delay a request whose normal sources have nothing left to try, or your own search. 0 means do not wait. A question, or a copy someone can still choose, still holds the search." />
+                }
                 <MudSelect T="string" Label="Download confidence" @bind-Value="GetDraft(provider).Level"
                            Disabled="providersBusy" Class="mt-2 mb-2">
                     @foreach (var level in ConfidenceLevels)
@@ -515,13 +534,15 @@
         public string Audiobook { get; set; } = provider.AudiobookConfidenceLevel ?? "Inherit";
         public string Schedule { get; set; } = provider.RecheckSchedule;
         public int AttemptLimit { get; set; } = provider.AutomaticAttemptLimit;
+        public int GraceMinutes { get; set; } = provider.InconclusiveSourceGraceMinutes;
 
         public bool ConfidenceMatches(ExternalProviderResponse saved) =>
             Level == saved.ConfidenceLevel && Ebook == (saved.EbookConfidenceLevel ?? "Inherit") &&
             Audiobook == (saved.AudiobookConfidenceLevel ?? "Inherit");
 
         public bool Matches(ExternalProviderResponse saved) =>
-            ConfidenceMatches(saved) && Schedule == saved.RecheckSchedule && AttemptLimit == saved.AutomaticAttemptLimit;
+            ConfidenceMatches(saved) && Schedule == saved.RecheckSchedule && AttemptLimit == saved.AutomaticAttemptLimit &&
+            GraceMinutes == saved.InconclusiveSourceGraceMinutes;
     }
 
     // A card nobody has edited follows the host, so a change made elsewhere shows up on the next live update.
@@ -584,6 +605,12 @@
         if (draft.AttemptLimit != provider.AutomaticAttemptLimit)
         {
             steps.Add(() => Api.SetProviderAutomaticAttemptLimitAsync(provider.Id, draft.AttemptLimit));
+        }
+
+        if (draft.GraceMinutes != provider.InconclusiveSourceGraceMinutes)
+        {
+            steps.Add(() => Api.SetProviderFallbackSearchAsync(
+                provider.Id, provider.FallbackSearchEnabled, draft.GraceMinutes));
         }
 
         providersBusy = true;
@@ -979,6 +1006,31 @@
             if (result.Succeeded)
             {
                 Snackbar.Saved(change.Value ? "Source enabled." : "Source disabled.");
+            }
+        }
+        finally
+        {
+            providersBusy = false;
+        }
+    }
+
+    // The switch saves at once and keeps the saved wait; a typed wait is saved with the card.
+    private async Task SetProviderFallbackSearchAsync(ExternalProviderResponse provider, SettingSwitchChange change)
+    {
+        providersBusy = true;
+        try
+        {
+            var result = await Api.SetProviderFallbackSearchAsync(
+                provider.Id, change.Value, provider.InconclusiveSourceGraceMinutes);
+            if (!result.Succeeded)
+            {
+                change.Refuse(result.Error);
+            }
+
+            await LoadProvidersAsync();
+            if (result.Succeeded)
+            {
+                Snackbar.Saved(change.Value ? "Supervised searches turned on." : "Supervised searches turned off.");
             }
         }
         finally

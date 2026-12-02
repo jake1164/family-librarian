@@ -20,6 +20,11 @@ public interface IAudiobookPartSetMemberAcquirer
 
 public sealed record AudiobookPartSetStartResult(bool Started, Guid? SetId, string? Error, Guid? FirstJobId = null)
 {
+    /// <summary>The set was not started because nothing may start for this format now. Nothing failed.</summary>
+    public bool Deferred { get; private init; }
+
+    public static AudiobookPartSetStartResult Postponed(string reason) => new(false, null, reason) { Deferred = true };
+
     public static AudiobookPartSetStartResult Success(Guid setId, Guid? firstJobId = null) => new(true, setId, null, firstJobId);
 
     public static AudiobookPartSetStartResult Failure(string error) => new(false, null, error);
@@ -60,7 +65,9 @@ public sealed class AudiobookPartSetAcquisitionService(
                     var reason = $"Part {member.Number} of {member.Total} could not be started: " +
                         (result.Error ?? "the provider did not accept it.");
                     await AbandonAsync(setId, reason);
-                    return AudiobookPartSetStartResult.Failure(reason);
+                    return result.Outcome == ManualImportOutcome.Deferred
+                        ? AudiobookPartSetStartResult.Postponed(reason)
+                        : AudiobookPartSetStartResult.Failure(reason);
                 }
 
                 firstJobId ??= result.ProviderAcquisitionJobId;

@@ -392,6 +392,10 @@ public static class DependencyInjection
         services.AddScoped<IAssetStagingStore, FileSystemAssetStagingStore>();
         services.AddScoped<IAcquisitionRepository, AcquisitionRepository>();
         services.AddScoped<IProviderAcquisitionJobStore, ProviderAcquisitionJobStore>();
+        services.AddScoped<ISupervisedSearchStore, SupervisedSearchStore>();
+        services.AddScoped<IProviderJobEventStore, ProviderJobEventStore>();
+        services.AddScoped<ProviderJobEventRecorder>();
+        services.AddScoped<ProviderApprovalService>();
         services.AddScoped<FamilyLibrarian.Application.Admission.IAcquisitionLimitStore, AcquisitionLimitStore>();
         services.AddSingleton<FamilyLibrarian.Application.Admission.AcquisitionWorkflowSlots>();
         services.AddScoped<FamilyLibrarian.Application.Admission.AcquisitionWorkflowGate>();
@@ -439,6 +443,7 @@ public static class DependencyInjection
         services.AddScoped<DirectAcquisitionSecurityService>();
         services.AddScoped<AutomaticRequestFulfillmentService>();
         services.AddScoped<ExternalProviderRecheckService>();
+        services.AddScoped<SupervisedSearchService>();
         services.AddScoped<AcquisitionQuestionService>();
         services.AddScoped<IAcquisitionPreferenceStore, AcquisitionPreferenceRepository>();
         services.AddScoped<AcquisitionPreferenceService>();

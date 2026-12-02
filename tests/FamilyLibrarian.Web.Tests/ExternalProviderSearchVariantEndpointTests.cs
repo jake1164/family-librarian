@@ -65,6 +65,13 @@ internal static class VariantScenario
             $"/api/v1/admin/external-providers/{provider.Id}/recheck-schedule",
             new SetExternalProviderRecheckScheduleRequest("Daily"))).EnsureSuccessStatusCode();
 
+        if (client.Features.Count > 0)
+        {
+            (await admin.PostAsync($"/api/v1/admin/external-providers/{provider.Id}/test", null)).EnsureSuccessStatusCode();
+            (await admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{provider.Id}/fallback-search",
+                new SetExternalProviderFallbackSearchRequest(true, 10_080))).EnsureSuccessStatusCode();
+        }
+
         if (providerConfidence is not null)
             (await admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{provider.Id}/confidence-level",
                 new SetExternalProviderConfidenceLevelRequest(providerConfidence, null, null))).EnsureSuccessStatusCode();
@@ -368,6 +375,9 @@ internal sealed class VariantSearchProviderClient(
 
     public List<string> SearchedTitles { get; } = [];
 
+    /// <summary>What the manifest declares. A scenario with any lets this source be searched for supervised copies.</summary>
+    public IReadOnlyList<string> Features { get; set; } = [];
+
     public List<string> SubmittedCandidates { get; } = [];
 
     public static ExternalProviderCandidate Hobbit(
@@ -393,7 +403,7 @@ internal sealed class VariantSearchProviderClient(
         string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
         Task.FromResult(new ExternalProviderManifest(
             ["2"], "2", null, "variant-source", "Variant Source", "1.0.0",
-            new ProviderCapabilities(["ebook"], ["search", "acquire"], []), null, null, null));
+            new ProviderCapabilities(["ebook"], ["search", "acquire"], Features), null, null, null));
 
     public Task<ExternalProviderHealth> GetHealthAsync(
         string baseUrl, string? apiKey, CancellationToken cancellationToken) =>

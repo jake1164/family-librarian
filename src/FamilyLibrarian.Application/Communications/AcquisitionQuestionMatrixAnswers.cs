@@ -50,6 +50,8 @@ public sealed class AcquisitionQuestionMatrixAnswerService(IAcquisitionQuestionC
             return "Your saved preference already accepts this choice. Another requester is being asked.";
         if (outcome == PreferenceAmbiguityResolutionOutcome.Deferred)
             return "I can't start that right now because acquisitions are paused or busy. The question is still open, so try again later.";
+        if (outcome == PreferenceAmbiguityResolutionOutcome.Held)
+            return "I can't start that yet because another copy of this book is on the way. The question is still open, so try again later.";
         return outcome == PreferenceAmbiguityResolutionOutcome.Resolved
             ? take ? $"Got it, fetching {view.WorkTitle}." : "OK, I'll keep looking."
             : "That question was already answered.";

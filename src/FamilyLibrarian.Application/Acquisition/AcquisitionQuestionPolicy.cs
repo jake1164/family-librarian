@@ -33,6 +33,8 @@ public static class AcquisitionQuestionPolicy
 
     public static AcquisitionQuestionKind? KindOf(BookIdentity requested, FulfillmentOption option, ProviderConfidenceLevel level)
     {
+        // A requester is never asked to choose a copy that only an administrator may approve.
+        if (option.RequiresApproval) return null;
         if (option.IdentityAssessment is not { } assessment || assessment.AuthorEvidence.Kind == AuthorAffinityKind.Conflict) return null;
         var source = assessment.SourceMetadata;
         var candidate = new ExternalProviderCandidate(source.ProviderReference, source.Work, source.Edition, source.Release);

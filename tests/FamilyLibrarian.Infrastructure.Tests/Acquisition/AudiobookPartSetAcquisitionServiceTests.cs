@@ -44,11 +44,25 @@ public sealed class AudiobookPartSetAcquisitionServiceTests
             RequestId, FormatId, "example-source", Selection(3), CancellationToken.None);
 
         Assert.IsFalse(result.Started);
+        Assert.IsFalse(result.Deferred);
         StringAssert.Contains(result.Error, "Part 3 of 3");
         Assert.HasCount(2, context.Jobs.Jobs);
         Assert.IsTrue(context.Jobs.Jobs.All(job => job.LifecycleState == ProviderAcquisitionJobLifecycleState.Cancelled));
         Assert.IsTrue(context.Jobs.Jobs.All(job => job.NextPollAtUtc is null));
         Assert.IsTrue(context.Jobs.Jobs.All(job => job.ErrorCode == "PART_SET_ABANDONED"));
+    }
+
+    [TestMethod]
+    public async Task ASetThatMayNotStartYetIsPostponedRatherThanFailed()
+    {
+        var context = new TestContext { DeferOnPart = 2 };
+
+        var result = await context.Service.StartAsync(
+            RequestId, FormatId, "example-source", Selection(2), CancellationToken.None);
+
+        Assert.IsFalse(result.Started);
+        Assert.IsTrue(result.Deferred);
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, context.Jobs.Jobs.Single().LifecycleState);
     }
 
     [TestMethod]
@@ -126,6 +140,8 @@ public sealed class AudiobookPartSetAcquisitionServiceTests
 
         public int? ThrowOnPart { get; init; }
 
+        public int? DeferOnPart { get; init; }
+
         public FakeJobStore Jobs { get; }
 
         public FakeAcquirer Acquirer { get; }
@@ -145,6 +161,11 @@ public sealed class AudiobookPartSetAcquisitionServiceTests
             if (member.Number == context.ThrowOnPart)
             {
                 throw new InvalidOperationException("provider exploded");
+            }
+
+            if (member.Number == context.DeferOnPart)
+            {
+                return Task.FromResult(ManualImportResult.Deferred("Another copy has been approved."));
             }
 
             if (member.Number == context.FailOnPart)

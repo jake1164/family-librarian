@@ -185,6 +185,13 @@ public sealed class ProviderAcquisitionJob
 
     public string? InteractionType { get; private set; }
 
+    /// <summary>
+    /// Waiting for an administrator's approval, or approved and waiting for a condition (docs/04 §8c). Such a job is
+    /// never a verification step: it is not offered the "verify now" or fallback actions or alerts, and nothing but an
+    /// administrator's own approval in the application moves it on.
+    /// </summary>
+    public bool IsApprovalFlow => InteractionType is "approval" or "external-action";
+
     public string? InteractionMessage { get; private set; }
 
     public DateTimeOffset? InteractionExpiresAtUtc { get; private set; }
@@ -278,9 +285,41 @@ public sealed class ProviderAcquisitionJob
         return atUtc - CreatedAtUtc - waited;
     }
 
+    /// <summary>
+    /// Whether, and how, an approval of this job keeps other automatic downloads of its requested format waiting. Kept
+    /// apart from the interaction and status fields, which several local steps rewrite, and cleared when the job ends.
+    /// </summary>
+    public ProviderJobFormatHold FormatHold { get; private set; }
+
+    /// <summary>When an <see cref="ProviderJobFormatHold.Approved"/> hold lapses; null when the provider stated none.</summary>
+    public DateTimeOffset? FormatHoldExpiresAtUtc { get; private set; }
+
     public uint Version { get; private set; }
 
     public IReadOnlyCollection<ProviderAcquisitionJobOutput> Outputs => _outputs;
+
+    /// <summary>
+    /// An approved hold lapses at its expiry, so an unreachable provider cannot hold a format for ever. An unconfirmed
+    /// one does not: the download may have started.
+    /// </summary>
+    public bool HoldsFormat(DateTimeOffset atUtc) =>
+        !IsTerminal(LifecycleState) &&
+        (FormatHold == ProviderJobFormatHold.Unconfirmed ||
+         FormatHold == ProviderJobFormatHold.Approved &&
+         (FormatHoldExpiresAtUtc is null || FormatHoldExpiresAtUtc > atUtc));
+
+    /// <summary>Records what the provider's latest report means for the hold. An ended job takes none.</summary>
+    public void RecordFormatHold(ProviderJobFormatHold hold, DateTimeOffset? expiresAtUtc, DateTimeOffset atUtc)
+    {
+        if (IsTerminal(LifecycleState))
+        {
+            return;
+        }
+
+        FormatHold = hold;
+        FormatHoldExpiresAtUtc = hold == ProviderJobFormatHold.None ? null : expiresAtUtc;
+        UpdatedAtUtc = atUtc;
+    }
 
     /// <summary>Records the provider's initial acceptance of <c>POST /acquire</c>.</summary>
     public void RecordSubmission(
@@ -500,6 +539,11 @@ public sealed class ProviderAcquisitionJob
         LifecycleState = to;
         Phase = phase;
         UpdatedAtUtc = atUtc;
+        if (IsTerminal(to))
+        {
+            FormatHold = ProviderJobFormatHold.None;
+            FormatHoldExpiresAtUtc = null;
+        }
     }
 
     private static bool IsTerminal(ProviderAcquisitionJobLifecycleState state) => state is
@@ -522,6 +566,18 @@ public enum ProviderAcquisitionJobLifecycleState
     Completed,
     Failed,
     Cancelled
+}
+
+/// <summary>What a provider job's approval means for other downloads of the same requested format.</summary>
+public enum ProviderJobFormatHold
+{
+    None,
+
+    /// <summary>Approved and not yet handed to a downloader.</summary>
+    Approved,
+
+    /// <summary>The provider cannot yet say whether the download started.</summary>
+    Unconfirmed
 }
 
 /// <summary>Protocol v2 §8a's three output kinds.</summary>
