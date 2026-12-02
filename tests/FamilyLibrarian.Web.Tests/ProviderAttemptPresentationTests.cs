@@ -14,7 +14,7 @@ namespace FamilyLibrarian.Web.Tests;
 public sealed class ProviderAttemptPresentationTests
 {
     private static readonly string[] AllOutcomes =
-        ["NoMatch", "CandidatesFound", "Acquired", "Submitted", "Retrying", "Failed", "Blocked"];
+        ["NoMatch", "CandidatesFound", "Acquired", "Submitted", "Retrying", "Failed", "Blocked", "ApprovalEnded"];
 
     [TestMethod]
     [DataRow("Submitted")]
@@ -63,6 +63,15 @@ public sealed class ProviderAttemptPresentationTests
         Assert.AreEqual("Trying next copy", MediaTypeVisuals.AttemptOutcomeLabel("Retrying"));
         Assert.AreEqual("Nothing found", MediaTypeVisuals.AttemptOutcomeLabel("NoMatch"));
         Assert.AreEqual("Candidates found", MediaTypeVisuals.AttemptOutcomeLabel("CandidatesFound"));
+        Assert.AreEqual("Approval ended", MediaTypeVisuals.AttemptOutcomeLabel("ApprovalEnded"));
+    }
+
+    [TestMethod]
+    public void AnEndedApprovalIsNeitherAFailureNorAnError()
+    {
+        // Colour means status: it ended without anything going wrong that a person must fix.
+        Assert.AreEqual(Color.Default, MediaTypeVisuals.AttemptOutcomeColor("ApprovalEnded"));
+        Assert.Contains("no attempt was used", MediaTypeVisuals.AttemptOutcomeHint("ApprovalEnded"));
     }
 
     [TestMethod]

@@ -184,6 +184,18 @@ public sealed class ProviderApprovalEndedEndpointTests
         await scenario.Harness.RecheckAsync();
         CollectionAssert.DoesNotContain(scenario.Client.SubmittedCandidates, "normal-copy");
 
+        // Not decided either way: no failure recorded, no attempt used, nothing ruled out, nothing ended.
+        var undecided = await scenario.Harness.ReadAsync(async database => (
+            (await database.RequestFormats.SingleAsync()).AcquisitionFailedAtUtc,
+            await database.DeclinedRequestCandidates.CountAsync(),
+            await database.ProviderAttempts.CountAsync(attempt => attempt.Outcome == ProviderAttemptOutcome.Failed ||
+                attempt.Outcome == ProviderAttemptOutcome.Retrying || attempt.Outcome == ProviderAttemptOutcome.ApprovalEnded),
+            await database.NotificationEvents.CountAsync(item => item.Category == NotificationCategories.ApprovalEnded)));
+        Assert.IsNull(undecided.AcquisitionFailedAtUtc);
+        Assert.AreEqual(0, undecided.Item2);
+        Assert.AreEqual(0, undecided.Item3);
+        Assert.AreEqual(0, undecided.Item4);
+
         // Reconciled: it was handed to the downloader. The hold gives way to the running download it now is.
         scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
             id, ProviderAcquisitionJobLifecycleState.Running, null, null, null, null, 60,
@@ -208,6 +220,14 @@ public sealed class ProviderApprovalEndedEndpointTests
         await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
         scenario.Client.ApproveFailure = new HttpRequestException("The connection was lost.");
         await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+
+        // No answer yet: the format is held, so nothing else is downloaded automatically in the meantime.
+        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, (await scenario.ReloadJobAsync()).FormatHold);
+        scenario.NormalSourceHas("normal-copy");
+        await scenario.Harness.MakeEverythingDueAsync();
+        await scenario.Harness.RecheckAsync();
+        CollectionAssert.DoesNotContain(scenario.Client.SubmittedCandidates, "normal-copy");
+
         var expires = DateTimeOffset.UtcNow.AddMinutes(37);
         var approved = ApprovalScenario.Approved("provider-job") with
         {
