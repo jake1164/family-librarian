@@ -378,11 +378,24 @@ internal enum ApprovalBlock
 
 public static class ProviderJobStatusApplier
 {
-    /// <summary>Keeps a job in step with the status its provider just reported, including what it holds.</summary>
+    /// <summary>
+    /// Keeps a job in step with the status its provider just reported, including what it holds. A command answers with the
+    /// job's current status, which may already be terminal. That is not applied here: ending a job has consequences (a
+    /// finished copy is fetched, validated and delivered; an ended one is recorded, released and announced) that belong
+    /// to the poller alone, so a terminal report leaves the job open and due, and the poller reads it and processes it
+    /// once, as it would have had the job been polled instead.
+    /// </summary>
     public static void Apply(ProviderAcquisitionJob job, ExternalProviderJobStatus status, IClock clock)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(status);
+        if (status.State is ProviderAcquisitionJobLifecycleState.Completed or ProviderAcquisitionJobLifecycleState.Failed
+            or ProviderAcquisitionJobLifecycleState.Cancelled)
+        {
+            LeaveTerminalReportToThePoller(job, status, clock);
+            return;
+        }
+
         job.ApplyStatus(
             status.State, status.Phase, status.Interaction?.Type, status.Interaction?.Message,
             status.Interaction?.ExpiresAtUtc, status.Interaction?.ResumeSupported, status.Interaction?.ActionUrl,
@@ -392,6 +405,28 @@ public static class ProviderJobStatusApplier
                 : clock.UtcNow.AddSeconds(status.PollAfterSeconds ?? 2),
             clock.UtcNow);
         ProviderFormatHolds.Apply(job, status, clock.UtcNow);
+    }
+
+    private static void LeaveTerminalReportToThePoller(ProviderAcquisitionJob job, ExternalProviderJobStatus status, IClock clock)
+    {
+        if (job.LifecycleState is ProviderAcquisitionJobLifecycleState.Completed or ProviderAcquisitionJobLifecycleState.Failed
+            or ProviderAcquisitionJobLifecycleState.Cancelled)
+        {
+            return;
+        }
+
+        // The poller's own rule, decided before anything else: an ended job whose authorization is uncertain contradicts
+        // itself, so the format stays held and the job stays open, polled at the source's pace until it settles.
+        if (status.State is ProviderAcquisitionJobLifecycleState.Failed or ProviderAcquisitionJobLifecycleState.Cancelled &&
+            status.Authorization?.State == ProviderAuthorizationState.Uncertain)
+        {
+            job.RecordFormatHold(ProviderJobFormatHold.Unconfirmed, null, clock.UtcNow);
+            job.Reschedule(clock.UtcNow.AddSeconds(Math.Clamp(status.PollAfterSeconds ?? 60, 30, 300)), clock.UtcNow);
+            return;
+        }
+
+        // Whatever the format is held by stays until the poller ends the job, which releases it.
+        job.Reschedule(clock.UtcNow, clock.UtcNow);
     }
 }
 

@@ -131,7 +131,10 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
         return OnApprove?.Invoke(approval) ?? new ProviderApprovalResult(ProviderApprovalResultKind.Applied);
     }
 
-    public Task<ProviderApprovalResult> CheckAcquireAsync(
+    /// <summary>Runs while a check is being sent, after the source has it and before it answers.</summary>
+    public Func<Task>? DuringCheck { get; set; }
+
+    public async Task<ProviderApprovalResult> CheckAcquireAsync(
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
     {
         lock (_gate)
@@ -139,7 +142,12 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
             CheckCalls++;
         }
 
-        return Task.FromResult(OnCheck?.Invoke() ?? new ProviderApprovalResult(ProviderApprovalResultKind.Applied));
+        if (DuringCheck is { } during)
+        {
+            await during();
+        }
+
+        return OnCheck?.Invoke() ?? new ProviderApprovalResult(ProviderApprovalResultKind.Applied);
     }
 
     /// <summary>The bytes every finished job delivers: a sound copy of the requested book unless a test says otherwise.</summary>

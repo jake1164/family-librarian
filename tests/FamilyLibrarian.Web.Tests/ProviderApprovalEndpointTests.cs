@@ -660,11 +660,14 @@ internal sealed class ApprovalScenario : IAsyncDisposable
         ? SupervisedSetup.OnlyWhenAskedForSupervisedCopies(search)
         : [WaitingRecheckClient.Identifier(reference, search)];
 
-    /// <summary>A poll now, as if the job's usual wait had passed.</summary>
+    /// <summary>A poll now, as if the job's usual wait had passed. A job that has ended is never polled again.</summary>
     public async Task PollAsync()
     {
-        await Harness.ReadAsync(database => database.ProviderAcquisitionJobs.ExecuteUpdateAsync(
-            set => set.SetProperty(job => job.NextPollAtUtc, DateTimeOffset.UtcNow.AddMinutes(-1))));
+        await Harness.ReadAsync(database => database.ProviderAcquisitionJobs
+            .Where(job => job.LifecycleState != ProviderAcquisitionJobLifecycleState.Completed &&
+                job.LifecycleState != ProviderAcquisitionJobLifecycleState.Failed &&
+                job.LifecycleState != ProviderAcquisitionJobLifecycleState.Cancelled)
+            .ExecuteUpdateAsync(set => set.SetProperty(job => job.NextPollAtUtc, DateTimeOffset.UtcNow.AddMinutes(-1))));
         await Harness.PollAsync();
     }
 
