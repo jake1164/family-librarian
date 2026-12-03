@@ -4,6 +4,12 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ## [Unreleased]
 
+---
+
+## [v1.0.0-alpha.7.6] — 2026-12-02
+
+Administrators can now find and approve copies offered by external providers with special acquisition requirements, with costs, consent and history shown in Family Librarian. Existing providers keep using the same protocol v2 paths.
+
 **Read before upgrading:** back up the database first. This release adds three database migrations (`ProviderJobFormatHold`, `SupervisedSearch` and `ProviderJobEvents`). They only add columns and tables; every source's new switch starts off, so nothing changes until an administrator turns it on.
 
 ### Copies that need approval
@@ -18,8 +24,17 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ### Fixes
 
+- Catalog and availability searches no longer show "No matches found" when results arrive just as a search finishes.
 - A request left for a librarian because sources disagree no longer stops a supervised search, and the search never changes that review.
 - After a failed copy, a retry that finds nothing now makes the source's other searches due at the next pass instead of a day later.
+- If a provider reports a failed or cancelled job but still cannot confirm whether its download started, Family Librarian keeps checking and holds competing automatic downloads for that format until the outcome is known.
+
+### Upgrading
+
+- Back up the database first. The three new migrations add tables and columns and delete no data. To roll back, restore the earlier image and its database backup.
+- No new dependencies or Compose settings. Existing external providers do not need to implement the new optional features.
+- For a provider that advertises supervised searches, test its connection, then enable **Supervised searches** in **Settings → Sources** and choose the grace period. The switch starts off for every source. The provider must also permit these searches and approvals in its own settings.
+- An approval authorizes only the choice and cost shown. Finding or requesting a copy does not approve it, and an unknown download outcome keeps its format held until the provider settles it.
 
 ---
 
