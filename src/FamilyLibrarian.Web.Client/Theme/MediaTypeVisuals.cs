@@ -129,7 +129,7 @@ public static class MediaTypeVisuals
         "Blocked" or "Paused" => Color.Warning,
         "Failed" => Color.Error,
         // Display-only: a step that is over. Grey, because nothing about it needs attention now.
-        "Finished" or "MovedOn" => Color.Default,
+        "Finished" or "MovedOn" or "ApprovalEnded" => Color.Default,
         _ => Color.Default
     };
 
@@ -146,6 +146,7 @@ public static class MediaTypeVisuals
         "Resumed" => "Resumed",
         "Finished" => "Finished",
         "MovedOn" => "Moved on",
+        "ApprovalEnded" => "Approval ended",
         _ => outcome
     };
 
@@ -167,6 +168,7 @@ public static class MediaTypeVisuals
         "Resumed" => "The provider's pause has cleared.",
         "Finished" => "This download has ended; the row after it says how.",
         "MovedOn" => "The next copy was tried after this step; the rows after it say what happened.",
+        "ApprovalEnded" => "An approval ended before anything downloaded. Nothing was ruled out and no attempt was used; the copy can be approved again.",
         _ => outcome
     };
 
@@ -185,6 +187,7 @@ public static class MediaTypeVisuals
         "Resumed" => Icons.Material.Filled.PlayArrow,
         "Finished" => Icons.Material.Filled.History,
         "MovedOn" => Icons.Material.Filled.Redo,
+        "ApprovalEnded" => Icons.Material.Filled.EventBusy,
         "CandidatesFound" => Icons.Material.Filled.Search,
         "NoMatch" => Icons.Material.Filled.SearchOff,
         _ => Icons.Material.Filled.Info

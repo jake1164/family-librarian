@@ -96,6 +96,38 @@ public sealed class ExternalProvider
     /// </remarks>
     public int AutomaticAttemptLimit { get; private set; } = DefaultAutomaticAttemptLimit;
 
+    public const int DefaultInconclusiveSourceGraceMinutes = 60;
+    public const int MinimumInconclusiveSourceGraceMinutes = 0;
+    public const int MaximumInconclusiveSourceGraceMinutes = 10_080;
+
+    /// <summary>
+    /// An administrator allows this source to be asked, for an actual request that normal sources could not fill, for
+    /// the copies it reserves for that (docs/04 §6). Off until chosen. Finding a copy never downloads it.
+    /// </summary>
+    public bool FallbackSearchEnabled { get; private set; }
+
+    /// <summary>
+    /// How long that search waits for normal sources that are still inconclusive: unavailable, failing, still
+    /// downloading or not yet asked. Counted from when the request entered the queue; 0 does not wait for them. It is
+    /// not a delay before every supervised search: one runs at once when the normal sources have nothing left to try,
+    /// when none is configured, or when an administrator asks.
+    /// </summary>
+    public int InconclusiveSourceGraceMinutes { get; private set; } = DefaultInconclusiveSourceGraceMinutes;
+
+    public void SetFallbackSearch(bool enabled, int graceMinutes, Guid? actorUserId, DateTimeOffset updatedAtUtc)
+    {
+        if (graceMinutes is < MinimumInconclusiveSourceGraceMinutes or > MaximumInconclusiveSourceGraceMinutes)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(graceMinutes),
+                $"The grace period must be between {MinimumInconclusiveSourceGraceMinutes} and {MaximumInconclusiveSourceGraceMinutes} minutes.");
+        }
+
+        FallbackSearchEnabled = enabled;
+        InconclusiveSourceGraceMinutes = graceMinutes;
+        Touch(actorUserId, updatedAtUtc);
+    }
+
     public ProviderConfidenceLevel ConfidenceLevel { get; private set; } = ProviderConfidenceLevel.Strict;
 
     public ProviderConfidenceLevel? EbookConfidenceLevel { get; private set; }

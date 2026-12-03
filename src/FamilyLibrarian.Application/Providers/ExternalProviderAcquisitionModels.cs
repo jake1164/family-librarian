@@ -46,8 +46,13 @@ public sealed record ExternalProviderAcquireSubmission(
 }
 
 /// <summary>Protocol v2 §8's <c>waiting</c>/<c>user-interaction</c> object.</summary>
+/// <param name="Approval">The supervised-acquisition choices on offer (§8c), when there are any.</param>
 public sealed record ProviderInteraction(
-    string? Type, string? Message, DateTimeOffset? ExpiresAtUtc, bool? ResumeSupported, string? ActionUrl);
+    string? Type, string? Message, DateTimeOffset? ExpiresAtUtc, bool? ResumeSupported, string? ActionUrl,
+    ProviderApprovalOffer? Approval = null,
+    ProviderActionLink? Link = null,
+    DateTimeOffset? NextCheckAtUtc = null,
+    ProviderCheckOffer? Check = null);
 
 public sealed record ProviderProgress(double? Percent, long? BytesCompleted, long? BytesTotal, string? Message);
 
@@ -62,7 +67,9 @@ public sealed record ExternalProviderJobStatus(
     ProviderInteraction? Interaction,
     ProviderProgress? Progress,
     ProviderJobError? Error,
-    int? PollAfterSeconds);
+    int? PollAfterSeconds,
+    ProviderAuthorization? Authorization = null,
+    IReadOnlyList<ProviderJobEvent>? Events = null);
 
 /// <summary>One entry from protocol v2 §8a's <c>GET /acquire/{jobId}/outputs</c> listing.</summary>
 public sealed record ExternalProviderOutput(

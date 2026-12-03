@@ -302,6 +302,11 @@ internal static class AdminRequestEndpoints
             return Results.Conflict(new { message = "The acquisition queue is paused or every workflow slot is busy. The review is still open." });
         }
 
+        if (outcome == PreferenceAmbiguityResolutionOutcome.Held)
+        {
+            return Results.Conflict(new { message = "This copy was not started because another copy of this format is approved for download. The review is still open." });
+        }
+
         if (outcome == PreferenceAmbiguityResolutionOutcome.Conflict)
         {
             return Results.Conflict(new { message = "Someone else updated this request. Reload it before making another change." });
@@ -719,13 +724,17 @@ internal static class AdminRequestEndpoints
         IProviderAttemptRepository providerAttempts,
         IClock clock,
         CancellationToken cancellationToken,
-        bool confirmLowConfidenceMatch = false)
+        bool confirmLowConfidenceMatch = false,
+        bool acknowledgeCompetingDownload = false,
+        bool supervisedSearch = false)
     {
         var result = await acquisitions.AcquireAndEvaluateAsync(
             requestId, formatId, providerId, providerResultId, cancellationToken, confirmLowConfidenceMatch,
-            administratorInitiated: true);
+            administratorInitiated: true, acknowledgeCompetingDownload: acknowledgeCompetingDownload,
+            supervisedSearch: supervisedSearch);
 
-        if (result.Outcome == ManualImportOutcome.Deferred)
+        if (result.Outcome is ManualImportOutcome.Deferred
+            or ManualImportOutcome.CompetingDownloadAcknowledgementRequired)
         {
             // Nothing was started, so there is no source activity to record.
             return ToManualImportResult(result);
@@ -776,6 +785,8 @@ internal static class AdminRequestEndpoints
             new { message = result.Error, requiresConfirmation = true }),
         ManualImportOutcome.ReleaseConfirmationRequired => Results.Conflict(
             new { message = result.Error, requiresConfirmation = true }),
+        ManualImportOutcome.CompetingDownloadAcknowledgementRequired => Results.Conflict(
+            new { message = result.Error, requiresCompetingAcknowledgement = true }),
         ManualImportOutcome.WaitingForSecurityScanner => Results.Problem(
             detail: result.Error,
             statusCode: StatusCodes.Status503ServiceUnavailable,

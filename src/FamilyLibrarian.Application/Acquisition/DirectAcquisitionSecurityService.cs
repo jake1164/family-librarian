@@ -25,7 +25,9 @@ public sealed class DirectAcquisitionSecurityService(
         PeerSizeEvidence? peerSizeEvidence = null,
         SemanticAssessment.CandidateTriageAuthorization? triageAuthorization = null,
         bool allowAdditionalCopy = false,
-        bool administratorInitiated = false)
+        bool administratorInitiated = false,
+        bool acknowledgeCompetingDownload = false,
+        bool supervisedSearch = false)
     {
         var result = await acquisitions.AcquireAsync(
             requestId,
@@ -38,7 +40,9 @@ public sealed class DirectAcquisitionSecurityService(
             isAutomaticAcquisition,
             searchVariant: searchVariant, peerSizeEvidence: peerSizeEvidence, triageAuthorization: triageAuthorization,
             allowAdditionalCopy: allowAdditionalCopy,
-            administratorInitiated: administratorInitiated);
+            administratorInitiated: administratorInitiated,
+            acknowledgeCompetingDownload: acknowledgeCompetingDownload,
+            supervisedSearch: supervisedSearch);
 
         if (result.Outcome == ManualImportOutcome.Success)
         {
@@ -50,6 +54,14 @@ public sealed class DirectAcquisitionSecurityService(
 
         return result;
     }
+
+    /// <summary>
+    /// Whether another copy's approval would defer starting this one. For a caller that gives something up before it
+    /// starts a download (an open question or review), so it can find out first and keep it.
+    /// </summary>
+    internal Task<bool> HasCompetingApprovalAsync(
+        Guid requestFormatId, string providerId, string providerResultId, CancellationToken cancellationToken) =>
+        acquisitions.HasCompetingApprovalAsync(requestFormatId, providerId, providerResultId, cancellationToken);
 
     /// <summary>
     /// Same as <see cref="AcquireAndEvaluateAsync"/>, but additionally reports

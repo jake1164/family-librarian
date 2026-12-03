@@ -45,7 +45,10 @@ public enum PreferenceAmbiguityResolutionOutcome
     LibrarianReviewRequired,
 
     /// <summary>The queue is paused or every workflow slot is busy. Nothing changed and the question is still open.</summary>
-    Deferred
+    Deferred,
+
+    /// <summary>Another copy of the format is approved for download. Nothing changed and the question is still open.</summary>
+    Held
 }
 
 /// <summary>What happened to the retry budget when an automatic provider job failed.</summary>
@@ -63,6 +66,7 @@ public sealed class AutomaticRequestFulfillmentService(
     AcquisitionWorkflowGate workflows,
     AcquisitionAdmissionService admission,
     SourceAvailabilityService availability,
+    IProviderAcquisitionJobStore providerJobs,
     AcquisitionQuestionService? questions = null,
     AcquisitionPreferenceService? preferences = null,
     IDecisionOutcomeRecorder? outcomes = null) : IPartSetReviewRouter
@@ -186,7 +190,9 @@ public sealed class AutomaticRequestFulfillmentService(
             foreach (var format in request.Formats.Where(format =>
                 format.Status == RequestFormatStatus.Requested && !reviewedFormatIds.Contains(format.Id)))
             {
-                if (await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken))
+                // Only an approval holds these sources back: an ordinary download in progress never has.
+                if (await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken) ||
+                    await ProviderFormatHolds.IsHeldAsync(providerJobs, format.Id, clock.UtcNow, cancellationToken))
                 {
                     continue;
                 }
@@ -687,8 +693,16 @@ public sealed class AutomaticRequestFulfillmentService(
                 (reserved = await questions.ReservedAssetsAsync(assetId, offered.RequestFormatId, cancellationToken)) is null)
                 return PreferenceAmbiguityResolutionOutcome.NotFound;
         }
-        // Accepting spends the question, so the workflow slot is taken first: while the queue is paused or full the
-        // question stays open instead of losing the copy that was chosen. A reserved copy is already downloaded.
+        // Accepting spends the question, so everything that could stop the download is settled first: while another copy
+        // is approved, or the queue is paused or full, the question stays open instead of losing the copy that was chosen.
+        // A reserved copy is already downloaded.
+        if (reserved is null && offeredPreference is not null && await acquisition.HasCompetingApprovalAsync(
+                offeredPreference.RequestFormatId, offeredPreference.ProviderId, offeredPreference.ProviderResultId,
+                cancellationToken))
+        {
+            return PreferenceAmbiguityResolutionOutcome.Held;
+        }
+
         using var slot = reserved is null && offeredPreference is not null
             ? await workflows.TryStartAsync(offeredPreference.RequestFormatId, cancellationToken)
             : null;

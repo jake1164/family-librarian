@@ -151,13 +151,20 @@
                                 ? $"'{claimedTitle}' is being verified by {interaction.ClaimedByDisplayName}"
                                 : $"A request is being verified by {interaction.ClaimedByDisplayName}")
                             : interaction.WorkTitle is { } title
-                                ? $"'{title}' needs a librarian action"
-                                : "A request needs a librarian action",
+                                ? (IsApproval(interaction)
+                                    ? $"'{title}' needs your approval"
+                                    : $"'{title}' needs a librarian action")
+                                : (IsApproval(interaction) ? "A copy needs your approval" : "A request needs a librarian action"),
                         Detail: claimedByOther
                             ? "Nothing to do right now."
-                            : interaction.IsExpired
-                                ? $"The provider's verification window for {interaction.ProviderId} expired."
-                                : $"{interaction.ProviderId} is waiting on a verification step.",
+                            : IsApproval(interaction)
+                                // An approval is decided on the request page; it is never a verification step.
+                                ? interaction.Type == "approval"
+                                    ? "A copy is waiting for your approval. Open the request to see the choices. Nothing has been downloaded."
+                                    : "A copy is approved and waiting on the source."
+                                : interaction.IsExpired
+                                    ? $"The provider's verification window for {interaction.ProviderId} expired."
+                                    : $"{interaction.ProviderId} is waiting on a verification step.",
                         RepeatCount: 1,
                         Timestamp: interaction.ExpiresAtUtc ?? DateTimeOffset.UtcNow,
                         IsRead: false,
@@ -268,8 +275,13 @@
     private const string LibraryUpgradedCategory = "request.library_upgraded";
     private const string UpgradeStoppedCategory = "request.upgrade_stopped";
     private const string BetterCopyFoundCategory = "request.better_copy_found";
+    private const string ApprovalEndedCategory = "request.approval_ended";
+    private const string ApprovalConflictCategory = "request.approval_conflict";
     private const string StorageLowCategory = "storage.low";
     private const string HeldCopyExpiringCategory = "storage.held_copy_expiring";
+
+    private static bool IsApproval(FamilyLibrarian.Contracts.Requests.AdminProviderInteractionAttentionResponse interaction) =>
+        interaction.Type is "approval" or "external-action";
 
     private static string? LinkFor(string category, string? subjectType, string? subjectId) => (category, subjectType, subjectId) switch
     {
@@ -299,6 +311,8 @@
         (UpgradeStoppedCategory, "book_request", { } id) => $"admin/requests/{id}",
         (LibraryUpgradedCategory, "book_request", { } id) => $"admin/requests/{id}",
         (BetterCopyAvailableCategory, "book_request", { } id) => $"admin/requests/{id}",
+        (ApprovalEndedCategory, "book_request", { } id) => $"admin/requests/{id}",
+        (ApprovalConflictCategory, "book_request", { } id) => $"admin/requests/{id}",
         _ => null
     };
 

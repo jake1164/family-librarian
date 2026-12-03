@@ -134,6 +134,30 @@ public sealed class LibraryUpgradeScanTests
     }
 
     [TestMethod]
+    public async Task AnUpgradeScanNeverAsksForSupervisedCopiesOrStartsASupervisedSearch()
+    {
+        var s = await ArrangeAsync(p => p.Features = ["fallback-search", "approval-control"]);
+        await using var factory = s.Factory;
+        using var admin = s.Admin;
+        var source = (await admin.GetFromJsonAsync<ExternalProviderResponse[]>("/api/v1/admin/external-providers/"))!.Single();
+        (await admin.PostAsync($"/api/v1/admin/external-providers/{source.Id}/test", null)).EnsureSuccessStatusCode();
+        // A grace of zero, so anything the scan opened to a supervised search would be searched at once.
+        (await admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{source.Id}/fallback-search",
+            new SetExternalProviderFallbackSearchRequest(true, 0))).EnsureSuccessStatusCode();
+        await DeliverAsync(s, AssetOrigin.ExternalProvider, EvidenceReasonCodes.ArtifactCompleteness.TocTargetsMissing);
+
+        await ScanAsync(s);
+        await using var scope = s.Factory.Services.CreateAsyncScope();
+        var supervised = await scope.ServiceProvider
+            .GetRequiredService<FamilyLibrarian.Application.Acquisition.SupervisedSearchService>()
+            .ProcessDueAsync(CancellationToken.None);
+
+        Assert.IsGreaterThan(0, s.Provider.SearchCalls, "The scan did search.");
+        Assert.AreEqual(0, s.Provider.FallbackSearchCalls);
+        Assert.AreEqual(0, supervised);
+    }
+
+    [TestMethod]
     public async Task OnlyACopyWithAMeasuredSignOfIncompletenessIsEverLookedAt()
     {
         var s = await ArrangeAsync();

@@ -120,6 +120,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<ProviderAcquisitionJob> ProviderAcquisitionJobs => Set<ProviderAcquisitionJob>();
 
+    public DbSet<SupervisedSearch> SupervisedSearches => Set<SupervisedSearch>();
+
+    public DbSet<ProviderJobEventRecord> ProviderJobEvents => Set<ProviderJobEventRecord>();
+
     public DbSet<ProviderAcquisitionJobOutput> ProviderAcquisitionJobOutputs => Set<ProviderAcquisitionJobOutput>();
 
     public DbSet<ProviderAttempt> ProviderAttempts => Set<ProviderAttempt>();
@@ -1130,6 +1134,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(provider => provider.IsEnabled).HasColumnName("is_enabled");
             entity.Property(provider => provider.RecheckSchedule).HasColumnName("recheck_schedule").HasConversion<string>().HasMaxLength(32);
             entity.Property(provider => provider.AutomaticAttemptLimit).HasColumnName("automatic_attempt_limit");
+            entity.Property(provider => provider.FallbackSearchEnabled).HasColumnName("fallback_search_enabled");
+            entity.Property(provider => provider.InconclusiveSourceGraceMinutes).HasColumnName("inconclusive_source_grace_minutes")
+                // The default only fills existing rows. EF would otherwise read 0, a valid choice, as "not set" and
+                // let the database store the default instead.
+                .HasDefaultValue(ExternalProvider.DefaultInconclusiveSourceGraceMinutes).ValueGeneratedNever();
             entity.Property(provider => provider.ConfidenceLevel).HasColumnName("confidence_level")
                 .HasConversion<string>().HasMaxLength(16).HasDefaultValue(ProviderConfidenceLevel.Standard);
             entity.Property(provider => provider.EbookConfidenceLevel).HasColumnName("ebook_confidence_level")
@@ -1231,6 +1240,72 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             ConfigureTimestamps(entity);
         });
 
+        builder.Entity<SupervisedSearch>(entity =>
+        {
+            entity.ToTable("supervised_searches", "acquisition");
+            entity.HasKey(search => search.Id);
+            entity.Property(search => search.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(search => search.RequestId).HasColumnName("request_id");
+            entity.Property(search => search.RequestFormatId).HasColumnName("request_format_id");
+            entity.Property(search => search.ExternalProviderId).HasColumnName("external_provider_id");
+            entity.Property(search => search.ProviderId).HasColumnName("provider_id").HasMaxLength(128).IsRequired();
+            entity.Property(search => search.CycleStartedAtUtc).HasColumnName("cycle_started_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(search => search.CompletedAtUtc).HasColumnName("completed_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(search => search.FailedAttempts).HasColumnName("failed_attempts");
+            entity.Property(search => search.NextAttemptAtUtc).HasColumnName("next_attempt_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(search => search.LastError).HasColumnName("last_error").HasMaxLength(SupervisedSearch.MaximumErrorLength);
+            entity.Property(search => search.CandidatesJson).HasColumnName("candidates_json").HasColumnType("jsonb").IsRequired();
+            entity.Property(search => search.CandidateCount).HasColumnName("candidate_count");
+            entity.Property(search => search.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(search => search.Version).HasColumnName("xmin").IsRowVersion();
+
+            // One record per source, requested format and request cycle.
+            entity.HasIndex(search => new { search.RequestFormatId, search.ExternalProviderId, search.CycleStartedAtUtc })
+                .IsUnique();
+            entity.HasIndex(search => search.RequestId);
+
+            // Only a record of what was looked for, so it goes with its request, format or source.
+            entity.HasOne<BookRequest>().WithMany().HasForeignKey(search => search.RequestId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<RequestFormat>().WithMany().HasForeignKey(search => search.RequestFormatId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<ExternalProvider>().WithMany().HasForeignKey(search => search.ExternalProviderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<ProviderJobEventRecord>(entity =>
+        {
+            entity.ToTable("provider_job_events", "acquisition");
+            entity.HasKey(record => record.Id);
+            entity.Property(record => record.Id).HasColumnName("id").ValueGeneratedNever();
+            // Not a foreign key: this history is kept when the job row goes.
+            entity.Property(record => record.ProviderAcquisitionJobId).HasColumnName("provider_acquisition_job_id");
+            entity.Property(record => record.RequestId).HasColumnName("request_id");
+            entity.Property(record => record.RequestFormatId).HasColumnName("request_format_id");
+            entity.Property(record => record.ProviderId).HasColumnName("provider_id").HasMaxLength(ProviderJobEventRecord.MaximumEventIdLength).IsRequired();
+            entity.Property(record => record.ProviderEventId).HasColumnName("provider_event_id").HasMaxLength(ProviderJobEventRecord.MaximumEventIdLength).IsRequired();
+            entity.Property(record => record.OccurredAtUtc).HasColumnName("occurred_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(record => record.Type).HasColumnName("type").HasMaxLength(ProviderJobEventRecord.MaximumShortLength).IsRequired();
+            entity.Property(record => record.Origin).HasColumnName("origin").HasMaxLength(ProviderJobEventRecord.MaximumShortLength);
+            entity.Property(record => record.ActionId).HasColumnName("action_id").HasMaxLength(ProviderJobEventRecord.MaximumShortLength);
+            entity.Property(record => record.AllowsCost).HasColumnName("allows_cost");
+            entity.Property(record => record.Acknowledged).HasColumnName("acknowledged");
+            entity.Property(record => record.ShownCostState).HasColumnName("shown_cost_state").HasMaxLength(ProviderJobEventRecord.MaximumShortLength);
+            entity.Property(record => record.ShownCostSummary).HasColumnName("shown_cost_summary").HasMaxLength(ProviderJobEventRecord.MaximumTextLength);
+            entity.Property(record => record.ObservedCostState).HasColumnName("observed_cost_state").HasMaxLength(ProviderJobEventRecord.MaximumShortLength);
+            entity.Property(record => record.ObservedCostSummary).HasColumnName("observed_cost_summary").HasMaxLength(ProviderJobEventRecord.MaximumTextLength);
+            entity.Property(record => record.WarningsText).HasColumnName("warnings_text").HasMaxLength(ProviderJobEventRecord.MaximumWarningsLength);
+            entity.Property(record => record.Message).HasColumnName("message").HasMaxLength(ProviderJobEventRecord.MaximumTextLength);
+            entity.Property(record => record.RecordedAtUtc).HasColumnName("recorded_at_utc").HasColumnType("timestamp with time zone");
+            entity.Ignore(record => record.Warnings);
+
+            // The same event is never recorded twice, however often it is reported.
+            entity.HasIndex(record => new { record.ProviderAcquisitionJobId, record.ProviderEventId }).IsUnique();
+            entity.HasIndex(record => record.RequestId);
+            entity.HasOne<BookRequest>().WithMany().HasForeignKey(record => record.RequestId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
         builder.Entity<ProviderAcquisitionJob>(entity =>
         {
             entity.ToTable("provider_acquisition_jobs", "acquisition");
@@ -1283,6 +1358,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(job => job.LeftWaitingAtUtc).HasColumnName("left_waiting_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(job => job.AccumulatedWaiting).HasColumnName("accumulated_waiting").HasColumnType("interval");
             entity.Property(job => job.FirstRanAtUtc).HasColumnName("first_ran_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.FormatHold).HasColumnName("format_hold").HasConversion<string>()
+                .HasMaxLength(32).HasDefaultValue(ProviderJobFormatHold.None).HasSentinel(ProviderJobFormatHold.None);
+            entity.Property(job => job.FormatHoldExpiresAtUtc).HasColumnName("format_hold_expires_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(job => job.Version).HasColumnName("xmin").IsRowVersion();
 
             // The background poller's due-work query; the restart-recovery

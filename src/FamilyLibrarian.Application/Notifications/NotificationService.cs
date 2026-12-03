@@ -18,6 +18,37 @@ public sealed class NotificationService(
         UpsertAsync(NotificationAudience.SingleUser, userId, NotificationCategories.AcquisitionQuestion, NotificationSeverity.Warning,
             $"A choice about \"{workTitle}\"", question, NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
 
+    /// <summary>
+    /// Tells administrators that a supervised search found copies waiting for their decision. It is the same kind of
+    /// attention as a review, so it follows the same delivery choices; the requester is told nothing about the source.
+    /// </summary>
+    public Task RecordSupervisedCopiesFoundAsync(Guid requestId, string workTitle, CancellationToken cancellationToken) =>
+        UpsertAsync(
+            NotificationAudience.AdminBroadcast, null, NotificationCategories.RequestNeedsReview, NotificationSeverity.Warning,
+            $"\"{workTitle}\": a copy needs your approval",
+            "A copy that needs your approval was found. Open the request to look at it. Nothing has been downloaded.",
+            NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
+
+    /// <summary>
+    /// A source ended an approval, or one that was given no longer applies, before anything downloaded. Said once per
+    /// request, to administrators only, in the source's neutral terms; the source's own words are limited to its message.
+    /// </summary>
+    public Task RecordApprovalEndedAsync(
+        Guid requestId, string workTitle, string detail, CancellationToken cancellationToken) =>
+        UpsertAsync(
+            NotificationAudience.AdminBroadcast, null, NotificationCategories.ApprovalEnded, NotificationSeverity.Warning,
+            $"\"{workTitle}\": the approval ended", detail, NotificationSubjectTypes.BookRequest, requestId.ToString(),
+            cancellationToken);
+
+    /// <summary>An approval was given while another copy of the same format was already downloading.</summary>
+    public Task RecordApprovalConflictAsync(Guid requestId, string workTitle, CancellationToken cancellationToken) =>
+        UpsertAsync(
+            NotificationAudience.AdminBroadcast, null, NotificationCategories.ApprovalConflict, NotificationSeverity.Warning,
+            $"\"{workTitle}\": two copies are being downloaded",
+            "An approval was given while another copy of the same format was already downloading. Both may finish, and " +
+            "anything the approval used up may not be recovered.",
+            NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
+
     public Task RecordRequestNeedsReviewAsync(
         Guid requestId, string workTitle, string? reason, CancellationToken cancellationToken) =>
         UpsertAsync(

@@ -94,6 +94,12 @@ public sealed record FulfillmentOption(
     // populated only where a built-in provider has a documented, locally
     // mirrored metric used by its narrowly-scoped automatic-selection rule.
     int? ProviderPopularity = null,
+    // The provider said this copy may be acquired only with an administrator's approval (protocol v2 §8c). It is kept
+    // apart from RequiresReleaseConfirmation on purpose: a requester's answer to a product question clears that one,
+    // and nothing a requester or an automatic pass does may clear this one.
+    bool RequiresApproval = false,
+    // What the provider said about acquiring it: shown to an administrator, and never part of matching or choosing.
+    Providers.ProviderCandidateAcquisition? AcquisitionTerms = null,
     // A controlled explanation of a built-in provider's own deterministic
     // automatic selection. It is audit evidence, not a provider supplied
     // recommendation, and is never populated by an external provider.

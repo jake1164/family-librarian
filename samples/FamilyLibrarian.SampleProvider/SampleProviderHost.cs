@@ -20,6 +20,8 @@ public static class SampleProviderHost
     private static readonly string[] MediaTypesWithAudiobook = ["ebook", "audiobook"];
     private static readonly string[] Operations = ["search", "acquire"];
     private static readonly string[] Features = ["checksums", "waiting-interaction"];
+    private static readonly string[] SupervisedFeatures =
+        ["checksums", "waiting-interaction", "fallback-search", "approval-control"];
 
     public static WebApplication Build(string[] args)
     {
@@ -81,6 +83,16 @@ public static class SampleProviderHost
         // stands in for "persist to disk/env across restarts" (protocol v2
         // §4), which a short-lived test process has no meaningful analogue for.
         var instanceId = Guid.NewGuid().ToString("N");
+        // Off by default for the same reason as the question fixtures (see SupervisedFixtures).
+        var supervised = builder.Configuration.GetValue("SampleProvider:SupervisedFixtures", false) ||
+            Environment.GetEnvironmentVariable("SAMPLE_PROVIDER_SUPERVISED_FIXTURES") == "1"
+            ? new SupervisedFixtures(
+                TimeSpan.FromMilliseconds(
+                    builder.Configuration.GetValue("SampleProvider:ApprovalWindowMilliseconds", 3_600_000)),
+                TimeSpan.FromMilliseconds(
+                    builder.Configuration.GetValue("SampleProvider:CheckSpacingMilliseconds", 120_000)),
+                jobStage, jobs)
+            : null;
 
         app.Use(async (context, next) =>
         {
@@ -112,7 +124,7 @@ public static class SampleProviderHost
             {
                 mediaTypes = fixtures ? MediaTypesWithAudiobook : MediaTypes,
                 operations = Operations,
-                features = Features
+                features = supervised is null ? Features : SupervisedFeatures
             }
         }));
 
@@ -173,6 +185,14 @@ public static class SampleProviderHost
                     extensions = new { }
                 });
 
+            if (supervised is not null && SupervisedFixtures.Answers(
+                    title, requestedMedia, body?["fallback"]?.GetValue<bool>() == true,
+                    body?["administratorInitiated"]?.GetValue<bool>() == true))
+            {
+                return Results.Ok(new { candidates = matches.Cast<object>().Append(supervised.SearchResult(
+                    (body?["work"]?["authors"] as JsonArray)?.FirstOrDefault()?["name"]?.GetValue<string>())) });
+            }
+
             return Results.Ok(new { candidates = matches });
         });
 
@@ -180,6 +200,24 @@ public static class SampleProviderHost
         {
             var body = await JsonNode.ParseAsync(request.Body);
             var reference = body?["candidateReference"]?.GetValue<string>();
+            if (supervised is not null && reference == SupervisedFixtures.Reference)
+            {
+                var key = request.Headers["Idempotency-Key"].ToString();
+                if (key.Length == 0 || !idempotencyKeys.TryGetValue(key, out var accepted))
+                {
+                    accepted = supervised.Create();
+                    if (key.Length > 0)
+                    {
+                        idempotencyKeys[key] = accepted;
+                    }
+                }
+
+                // Nothing is downloaded or requested: the job waits for an approval.
+                return Results.Json(
+                    new { jobId = accepted, state = "waiting", phase = "awaiting-approval", pollAfterSeconds = 1 },
+                    statusCode: StatusCodes.Status202Accepted);
+            }
+
             var candidate = catalog.FirstOrDefault(candidate => candidate.Reference == reference);
             if (candidate is null)
             {
@@ -241,6 +279,11 @@ public static class SampleProviderHost
 
         app.MapGet("/acquire/{jobId}", (string jobId) =>
         {
+            if (supervised?.Describe(jobId) is { } supervisedJob)
+            {
+                return Results.Ok(supervisedJob);
+            }
+
             if (!jobs.TryGetValue(jobId, out var job))
             {
                 return Results.NotFound();
@@ -316,6 +359,7 @@ public static class SampleProviderHost
 
         app.MapPost("/acquire/{jobId}/cancel", (string jobId) =>
         {
+            supervised?.Cancel(jobId);
             if (jobs.TryGetValue(jobId, out var job))
             {
                 job.Cancelled = true;
@@ -326,9 +370,32 @@ public static class SampleProviderHost
 
         app.MapDelete("/acquire/{jobId}", (string jobId) =>
         {
+            supervised?.Remove(jobId);
             jobs.TryRemove(jobId, out _);
             return Results.NoContent();
         });
+
+        if (supervised is not null)
+        {
+            app.MapPost("/acquire/{jobId}/interaction/approve", async (string jobId, HttpRequest request) =>
+                supervised.Approve(jobId, await JsonNode.ParseAsync(request.Body)));
+            app.MapPost("/acquire/{jobId}/interaction/check", (string jobId, HttpResponse response) =>
+                supervised.Check(jobId, response));
+
+            // Stand-ins for what happens at a real source; not part of the provider protocol.
+            app.MapPost("/test/supervised/cost/{state}", (string state) =>
+                supervised.SetCost(state) ? Results.NoContent() : Results.NotFound());
+            app.MapPost("/test/supervised/invalidate", () =>
+            {
+                supervised.Invalidate();
+                return Results.NoContent();
+            });
+            app.MapPost("/test/supervised/reset", () =>
+            {
+                supervised.Reset();
+                return Results.NoContent();
+            });
+        }
 
         if (fixtures)
         {

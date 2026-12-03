@@ -113,8 +113,28 @@ public static class AuditActions
     public const string ExternalProviderRemoved = "external_provider.removed";
     public const string ExternalProviderRecheckScheduleChanged = "external_provider.recheck_schedule_changed";
     public const string ExternalProviderAutomaticAttemptLimitChanged = "external_provider.automatic_attempt_limit_changed";
+    public const string ExternalProviderFallbackSearchChanged = "external_provider.fallback_search_changed";
+    /// <summary>An administrator asked for a supervised search of a request format.</summary>
+    public const string SupervisedSearchRequested = "supervised_search.requested";
     public const string ExternalProviderConfidenceLevelsChanged = "external_provider.confidence_levels_changed";
     public const string ExternalProviderAcquisitionStaged = "external_provider_acquisition.staged";
+    /// <summary>An approval was learned of while another download of the same format was already under way.</summary>
+    public const string ProviderApprovalCompetingDownload = "provider_approval.competing_download";
+    /// <summary>An administrator chose to approve a copy, with what they were shown.</summary>
+    public const string ProviderApprovalRequested = "provider_approval.requested";
+    public const string ProviderApprovalApplied = "provider_approval.applied";
+    public const string ProviderApprovalRefused = "provider_approval.refused";
+    /// <summary>The provider did not answer an approval, which may have been applied.</summary>
+    public const string ProviderApprovalOutcomeUnknown = "provider_approval.outcome_unknown";
+    public const string ProviderCheckRequested = "provider_approval.check_requested";
+    /// <summary>The source ended a job before anything downloaded. Not a failed acquisition.</summary>
+    public const string ProviderApprovalEnded = "provider_approval.ended";
+    /// <summary>An approval that had been given no longer applies, and the job is waiting for a new one.</summary>
+    public const string ProviderApprovalInvalidated = "provider_approval.invalidated";
+    /// <summary>An entry of a provider's own record of a job's approvals, including ones made in its own interface.</summary>
+    public const string ProviderJobEventRecorded = "provider_approval.event_recorded";
+    /// <summary>An administrator started another download of a format that an approval held.</summary>
+    public const string ProviderApprovalHoldOverridden = "provider_approval.hold_overridden";
     public const string ProviderInteractionStarted = "provider_interaction.started";
     public const string ProviderInteractionFallbackSelected = "provider_interaction.fallback_selected";
     public const string ProviderInteractionCancelled = "provider_interaction.cancelled";

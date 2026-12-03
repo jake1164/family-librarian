@@ -317,6 +317,8 @@ app.MapCatalogDiscoveryEndpoints();
 app.MapCatalogAdminEndpoints();
 app.MapRequestEndpoints();
 app.MapAdminRequestEndpoints();
+app.MapSupervisedSearchEndpoints();
+app.MapProviderApprovalEndpoints();
 app.MapAdminTasksEndpoints();
 app.MapGutenbergCatalogEndpoints();
 app.MapNotificationEndpoints();

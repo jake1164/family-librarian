@@ -53,3 +53,26 @@ docker run -p 8081:8080 family-librarian-sample-provider
 Then register it in Family Librarian at **Admin → External providers** with base
 URL `http://localhost:8081` (or the container's address on your Compose network),
 Test Connection, enable it, and search for "Pride and Prejudice" or "Frankenstein".
+
+## Simulated supervised acquisition
+
+Set `SAMPLE_PROVIDER_SUPERVISED_FIXTURES=1` (or `SampleProvider:SupervisedFixtures`)
+to add one invented book, "The Salt Orchard", that behaves as protocol section 8c
+describes: it is offered only to fallback and administrator searches, downloads
+nothing until approved, and then waits until it stops counting against a pretend
+allowance, unless the cost is accepted instead. The manifest then also declares
+`fallback-search` and `approval-control`. It is off by default.
+
+The copy carries the author the request names, when it names one, so a catalogue that gives "The Salt Orchard" another
+author still sees it as the book asked for.
+
+| Setting (milliseconds) | Default | Meaning |
+|---|---|---|
+| `SampleProvider:ApprovalWindowMilliseconds` | `3600000` | How long an approval lasts |
+| `SampleProvider:CheckSpacingMilliseconds` | `120000` | Minimum time before "check now" is accepted |
+
+`SampleProvider:JobStageMilliseconds` also sets how often a waiting approval is
+checked by itself. These routes stand in for what happens at a real source and are
+not part of the protocol: `POST /test/supervised/cost/{none|incurred|unknown}`,
+`POST /test/supervised/invalidate` (withdraws pending approvals) and
+`POST /test/supervised/reset`.

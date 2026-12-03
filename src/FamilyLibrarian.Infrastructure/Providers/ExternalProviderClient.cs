@@ -12,7 +12,7 @@ using FamilyLibrarian.Domain.Requests;
 namespace FamilyLibrarian.Infrastructure.Providers;
 
 /// <summary>Speaks the versioned external-provider HTTP protocol described in the M13 plan.</summary>
-public sealed class ExternalProviderClient(IHttpClientFactory httpClientFactory) : IExternalProviderClient
+public sealed partial class ExternalProviderClient(IHttpClientFactory httpClientFactory) : IExternalProviderClient
 {
     private static readonly TimeSpan DefaultAcquirePollInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan AcquireTimeout = TimeSpan.FromSeconds(90);
@@ -287,6 +287,12 @@ public sealed class ExternalProviderClient(IHttpClientFactory httpClientFactory)
             payload["administratorInitiated"] = true;
         }
 
+        // Likewise sent only when true. The caller sets it only for a provider that advertises fallback-search.
+        if (request.Fallback)
+        {
+            payload["fallback"] = true;
+        }
+
         if (request.Constraints is not null)
         {
             payload["constraints"] = SerializeConstraints(request.Constraints);
@@ -341,7 +347,8 @@ public sealed class ExternalProviderClient(IHttpClientFactory httpClientFactory)
                 node["acquireToken"]?.GetValue<string>(),
                 node["extensions"]?.ToJsonString(),
                 ParseInspectionUri(node["inspectionUrl"]?.GetValue<string>()),
-                ParseSourceSummary(node["sourceSummary"]?.GetValue<string>())));
+                ParseSourceSummary(node["sourceSummary"]?.GetValue<string>()),
+                ParseCandidateAcquisition(node["acquisition"])));
         }
 
         return partial ? new PartialSearchResults<ExternalProviderCandidate>(results) : results;
@@ -736,6 +743,16 @@ public sealed class ExternalProviderClient(IHttpClientFactory httpClientFactory)
                 interactionNode["expiresAt"]?.GetValue<DateTimeOffset?>(),
                 interactionNode["resumeSupported"]?.GetValue<bool?>(),
                 interactionNode["actionUrl"]?.GetValue<string>());
+        if (interaction is not null && interactionNode is JsonObject supervised)
+        {
+            interaction = interaction with
+            {
+                Approval = ParseApprovalOffer(supervised),
+                Link = ParseActionLink(supervised["link"]),
+                NextCheckAtUtc = ReadTime(supervised["nextCheckAt"]),
+                Check = ParseCheckOffer(supervised["check"])
+            };
+        }
 
         var progressNode = json["progress"];
         var progress = progressNode is null
@@ -758,7 +775,9 @@ public sealed class ExternalProviderClient(IHttpClientFactory httpClientFactory)
 
         return new ExternalProviderJobStatus(
             jobId, state, json["phase"]?.GetValue<string>(), interaction, progress, error,
-            ParsePollAfterSeconds(response, json));
+            ParsePollAfterSeconds(response, json),
+            ParseAuthorization(json["authorization"]),
+            ParseJobEvents(json["events"]));
     }
 
     public async Task<IReadOnlyList<ExternalProviderOutput>> ListOutputsAsync(

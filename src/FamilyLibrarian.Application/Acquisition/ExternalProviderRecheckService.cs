@@ -38,6 +38,7 @@ public sealed partial class ExternalProviderRecheckService(
     AcquisitionWorkflowGate workflows,
     AcquisitionAdmissionService admission,
     SourceAvailabilityService availability,
+    IProviderAcquisitionJobStore providerJobs,
     IAutomaticFulfillmentSignal? fulfillmentSignal = null,
     AudiobookPartSetAcquisitionService? partSets = null,
     SemanticAssessment.ICandidateSemanticShadow? semanticShadow = null,
@@ -89,7 +90,8 @@ public sealed partial class ExternalProviderRecheckService(
                 // One download per format at a time: a second source starting the same book while the first is still
                 // downloading only spends a (possibly metered) download on a duplicate.
                 if (await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken) ||
-                    await requests.HasDownloadInProgressAsync(format.Id, cancellationToken))
+                    await requests.HasDownloadInProgressAsync(format.Id, cancellationToken) ||
+                    await ProviderFormatHolds.IsHeldAsync(providerJobs, format.Id, clock.UtcNow, cancellationToken))
                 {
                     continue;
                 }
@@ -214,7 +216,7 @@ public sealed partial class ExternalProviderRecheckService(
                         else search = await SearchPooledAsync(
                             provider, identity, format.MediaType, exclusions, searchCancellation, format.Id, retryPass, cycleStart,
                             cancellationToken);
-                        var options = search.Options;
+                        var options = search.AutomaticChoices;
                         if (search.RateLimitedFor is null && search.Complete) searchedProviders++;
                         var userExclusions = ExternalCandidateExclusions.From(request.DeclinedCandidates
                             .Where(c => c.Reason == DeclinedCandidateReason.RequesterDeclined), provider.ProviderId, format.Id);
@@ -259,15 +261,22 @@ public sealed partial class ExternalProviderRecheckService(
 
                             var exhaustedReason = DescribeExhaustedAttempts(request, format, provider);
                             AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
-                                exhaustedReason, waitingNext);
+                                exhaustedReason, waitingNext,
+                                conclusivelyEmpty: await ProvesNoSourceAsync(provider, format, search, cancellationToken));
                             await MarkForReviewAsync(request, work.Title, exhaustedReason, cancellationToken);
                             break;
                         }
 
                         if (options.Count == 0)
                         {
+                            // A retry after a failed copy repeats only the searches that found something, so an empty
+                            // answer leaves the others unrun. They are due at the next pass, not a schedule away.
+                            var othersNotRun = retryPass && search.SkippedForRetry && search.RateLimitedFor is null;
                             AddAttempt(request, format, provider, ProviderAttemptOutcome.NoMatch,
-                                "No matching candidate was reported by this provider.", nextCheck,
+                                othersNotRun
+                                    ? "The copy that was being tried is no longer offered. This provider's other searches run next."
+                                    : "No matching candidate was reported by this provider.",
+                                othersNotRun ? clock.UtcNow : nextCheck,
                                 conclusivelyEmpty: await ProvesNoSourceAsync(provider, format, search, cancellationToken));
                             continue;
                         }
@@ -345,6 +354,16 @@ public sealed partial class ExternalProviderRecheckService(
                         var sourceFound = completeSet is not null || automaticMatches.Length > 0 || reviewCandidates.Length > 0 ||
                             questions is not null && AcquisitionQuestionPolicy.Select(identity, reviewableOptions,
                                 format.MediaType, provider.EffectiveConfidence(format.MediaType)) is not null;
+                        // An approval may not have been polled yet. It has to be met here, before an open question is
+                        // withdrawn or a set is recorded as failed for a download that would only be deferred.
+                        var startable = completeSet?.Parts[0] ?? (automaticMatches.Length > 0 ? automaticMatches[0] : null);
+                        if (startable is not null && await security.HasCompetingApprovalAsync(
+                                format.Id, provider.ProviderId, startable.ProviderResultId, cancellationToken))
+                        {
+                            advanced = true;
+                            break;
+                        }
+
                         if (sourceFound && !await admission.TryResumeAsync(format, cancellationToken))
                         {
                             advanced = true;
@@ -367,6 +386,11 @@ public sealed partial class ExternalProviderRecheckService(
                                     $"Fetching a complete {completeSet.Total}-part audiobook set. Each part is scanned and " +
                                     "checked on its own, and the book is published only once every part passes.",
                                     nextEligibleCheckAtUtc: null, providerAcquisitionJobId: started.FirstJobId);
+                            }
+                            else if (started.Deferred)
+                            {
+                                advanced = true;
+                                break;
                             }
                             else
                             {
@@ -674,8 +698,17 @@ public sealed partial class ExternalProviderRecheckService(
         IReadOnlyDictionary<string, SearchVariantRef> Found,
         TimeSpan? RateLimitedFor,
         IReadOnlyList<SearchVariantAttempt> Memory,
-        bool Complete = true)
+        bool Complete = true,
+        bool SkippedForRetry = false)
     {
+        /// <summary>
+        /// What this pass may act on. A copy that requires approval takes no part in anything it does: not the automatic
+        /// pick, not a requester's question, not a model's review. It is filtered here, where every source's results
+        /// arrive, rather than inside the confidence rules the model tuner freezes.
+        /// </summary>
+        public IReadOnlyList<FulfillmentOption> AutomaticChoices { get; } =
+            [.. Options.Where(option => !option.RequiresApproval)];
+
         /// <summary>Remembers that this candidate (downloaded, or first in review) came from the variant that found it.</summary>
         public void MarkSelected(FulfillmentOption option, DateTimeOffset at)
         {
@@ -713,6 +746,7 @@ public sealed partial class ExternalProviderRecheckService(
         var clockStart = clock.UtcNow;
         TimeSpan? rateLimited = null;
         var complete = true;
+        var skippedForRetry = false;
         for (var index = 0; index < plan.Count; index++)
         {
             // A time guard for one provider pass, not a search budget: variants not reached run on the next recheck.
@@ -725,6 +759,7 @@ public sealed partial class ExternalProviderRecheckService(
             if (retryPass && index > 0 && !(remembered is { LastResultCount: > 0 } && remembered.LastTriedAtUtc >= cycleStartUtc))
             {
                 complete = false;
+                skippedForRetry = true;
                 continue;
             }
 
@@ -759,12 +794,13 @@ public sealed partial class ExternalProviderRecheckService(
         }
 
         return new PooledSearch(
-            ExternalCandidateAvailabilityChecker.SelectOneStrictCandidate(pool.Options, mediaType, exclusions), pool.Found, rateLimited, memory, complete);
+            ExternalCandidateAvailabilityChecker.SelectOneStrictCandidate(pool.Options, mediaType, exclusions), pool.Found, rateLimited, memory, complete,
+            skippedForRetry);
     }
 
     /// <summary>An identifier or strict title-and-author copy with nothing left for a person to confirm.</summary>
     private static bool IsStrong(FulfillmentOption option, ExternalCandidateExclusions exclusions) =>
-        CandidateConfidence.Classify(option) == CandidateConfidenceTier.Strong &&
+        !option.RequiresApproval && CandidateConfidence.Classify(option) == CandidateConfidenceTier.Strong &&
         !exclusions.Excludes(option);
 
     /// <summary>How long to leave a provider alone after it asked to be slowed down; null when the failure is not a rate limit.</summary>
@@ -828,6 +864,7 @@ public sealed partial class ExternalProviderRecheckService(
                 NormalizeReviewFact(option.Narrator),
                 option.RequiresLanguageConfirmation,
                 option.RequiresReleaseConfirmation,
+                option.RequiresApproval,
                 NormalizeReviewFact(option.DrmStatus),
                 NormalizeReviewFact(option.ReleaseConcern),
                 // Provenance is a real distinction, not a duplicate: a retail
@@ -875,6 +912,7 @@ public sealed partial class ExternalProviderRecheckService(
         string? Narrator,
         bool RequiresLanguageConfirmation,
         bool RequiresReleaseConfirmation,
+        bool RequiresApproval,
         string? DrmStatus,
         string? ReleaseConcern,
         string? Quality);
@@ -921,8 +959,9 @@ public sealed partial class ExternalProviderRecheckService(
     private async Task<bool> ProvesNoSourceAsync(
         ExternalProvider provider, RequestFormat format, PooledSearch search, CancellationToken cancellationToken)
     {
-        if (!search.Complete || search.RateLimitedFor is not null ||
-            format.AwaitingSourceSinceUtc is not null || format.AcquisitionFailedAtUtc is not null)
+        // A format with a failed download is proven like any other, because supervised searches need to know. It still
+        // can never be classified as awaiting a source: both that classification and the format itself refuse.
+        if (!search.Complete || search.RateLimitedFor is not null || format.AwaitingSourceSinceUtc is not null)
         {
             return false;
         }

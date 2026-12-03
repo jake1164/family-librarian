@@ -70,6 +70,26 @@ public sealed class SearchGuidanceTests
     }
 
     [TestMethod]
+    public async Task AModelSuggestedSearchNeverAsksForSupervisedCopies()
+    {
+        var seen = new List<ExternalProviderSearchRequest>();
+        var model = new GuidancePolicy(Reply());
+        var client = new VariantSearchProviderClient(query =>
+        {
+            seen.Add(query);
+            return [VariantSearchProviderClient.Unrelated("unrelated")];
+        }) { Features = ["fallback-search", "approval-control"] };
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+
+        await VariantScenario.RunAsync(fixture, client, "example-source", configureServices: s => Configure(s, model));
+
+        Assert.AreEqual(1, model.Calls);
+        Assert.IsTrue(seen.Any(query => query.Work.Title.Equals("There and Back Again", StringComparison.OrdinalIgnoreCase)),
+            "The suggestion reached the source.");
+        Assert.IsFalse(seen.Any(query => query.Fallback));
+    }
+
+    [TestMethod]
     public async Task AnAlternateTitleFindsAnIdentifierMatchAndAcquisitionReplaysThatSearch()
     {
         var model = new GuidancePolicy(Reply());

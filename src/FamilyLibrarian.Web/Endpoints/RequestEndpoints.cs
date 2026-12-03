@@ -167,6 +167,8 @@ internal static class RequestEndpoints
 
         if (outcome == PreferenceAmbiguityResolutionOutcome.Deferred)
             return Results.Conflict(new { message = "Acquisitions are paused or at capacity right now. Your choice is still open; try again later." });
+        if (outcome == PreferenceAmbiguityResolutionOutcome.Held)
+            return Results.Conflict(new { message = "A librarian has another copy of this book on the way, so this one cannot start yet. Your choice is still open; try again later." });
         if (outcome == PreferenceAmbiguityResolutionOutcome.NotAsked)
             return Results.Conflict(new { message = "Your saved preference already accepts this choice. Another requester is being asked." });
         if (outcome == PreferenceAmbiguityResolutionOutcome.LibrarianReviewRequired)

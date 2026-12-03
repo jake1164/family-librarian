@@ -9,6 +9,7 @@ using FamilyLibrarian.Application.Publishing;
 using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Application.Security;
 using FamilyLibrarian.Domain.Acquisition;
+using FamilyLibrarian.Domain.Audit;
 using FamilyLibrarian.Domain.Providers;
 using FamilyLibrarian.Domain.Requests;
 
@@ -479,6 +480,252 @@ public sealed class DirectAcquisitionServiceTests
         Assert.AreEqual(ManualImportOutcome.Invalid, result.Outcome);
         Assert.AreEqual(0, context.ProviderAcquisitionJobs.Jobs.Count);
     }
+    // -- approval holds (docs/04 §8c) ---------------------------------------
+
+    [TestMethod]
+    [DataRow("custom-source", "ref-2", DisplayName = "external source")]
+    [DataRow("gutendex", "1234", DisplayName = "built-in source")]
+    public async Task AnApprovedJobDefersEveryAutomaticDownloadOfItsFormat(string providerId, string resultId)
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync();
+        context.ProviderAcquisitionJobs.Jobs.Single()
+            .RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddHours(1), Now);
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, providerId, resultId, CancellationToken.None,
+            confirmLowConfidenceMatch: true, isAutomaticAcquisition: true);
+
+        Assert.AreEqual(ManualImportOutcome.Deferred, result.Outcome);
+        Assert.AreEqual(1, context.ExternalProviderClient.SubmitCount);
+        Assert.AreEqual(0, context.StagingStore.WriteCount);
+    }
+
+    [TestMethod]
+    public async Task ARequesterConfirmationIsDeferredToo()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync();
+        context.ProviderAcquisitionJobs.Jobs.Single()
+            .RecordFormatHold(ProviderJobFormatHold.Unconfirmed, null, Now);
+
+        // Not flagged automatic and not the administrator: an answer to a product question looks like this.
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "gutendex", "1234", CancellationToken.None, confirmLowConfidenceMatch: true);
+
+        Assert.AreEqual(ManualImportOutcome.Deferred, result.Outcome);
+    }
+
+    [TestMethod]
+    public async Task ALapsedApprovalDefersNothing()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync();
+        context.ProviderAcquisitionJobs.Jobs.Single()
+            .RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddSeconds(-1), Now.AddHours(-1));
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "gutendex", "1234", CancellationToken.None);
+
+        Assert.AreEqual(ManualImportOutcome.Success, result.Outcome);
+    }
+
+    [TestMethod]
+    public async Task AnAdministratorIsAskedBeforeStartingBesideAnApprovalAndMayThenProceed()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync();
+        context.ProviderAcquisitionJobs.Jobs.Single()
+            .RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddHours(1), Now);
+
+        var asked = await context.Service.AcquireAsync(
+            request.Id, format.Id, "gutendex", "1234", CancellationToken.None, administratorInitiated: true);
+
+        Assert.AreEqual(ManualImportOutcome.CompetingDownloadAcknowledgementRequired, asked.Outcome);
+        Assert.AreEqual(0, context.StagingStore.WriteCount);
+
+        var proceeded = await context.Service.AcquireAsync(
+            request.Id, format.Id, "gutendex", "1234", CancellationToken.None,
+            administratorInitiated: true, acknowledgeCompetingDownload: true);
+
+        Assert.AreEqual(ManualImportOutcome.Success, proceeded.Outcome);
+        Assert.AreEqual(1, context.Audit.Entries.Count(entry =>
+            entry.Action == AuditActions.ProviderApprovalHoldOverridden));
+    }
+
+    [TestMethod]
+    public async Task AnAcknowledgementCountsOnlyWhenAnAdministratorStartedTheDownload()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync();
+        context.ProviderAcquisitionJobs.Jobs.Single()
+            .RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddHours(1), Now);
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "gutendex", "1234", CancellationToken.None,
+            isAutomaticAcquisition: true, acknowledgeCompetingDownload: true);
+
+        Assert.AreEqual(ManualImportOutcome.Deferred, result.Outcome);
+    }
+
+    [TestMethod]
+    public async Task AskingAgainForTheApprovedCopyReturnsItsOwnJob()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync();
+        var job = context.ProviderAcquisitionJobs.Jobs.Single();
+        job.RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddHours(1), Now);
+
+        var again = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None, confirmLowConfidenceMatch: true);
+
+        Assert.AreEqual(ManualImportOutcome.AcquisitionInProgress, again.Outcome);
+        Assert.AreEqual(job.Id, again.ProviderAcquisitionJobId);
+        Assert.AreEqual(1, context.ExternalProviderClient.SubmitCount);
+    }
+
+    [TestMethod]
+    public async Task AnApprovalRecordedWhileTheSourceIsBeingSearchedStillStopsTheSubmission()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync();
+        context.ExternalProviderClient.OnSearch = () => context.ProviderAcquisitionJobs.Jobs.Single()
+            .RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddHours(1), Now);
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-2", CancellationToken.None,
+            confirmLowConfidenceMatch: true, isAutomaticAcquisition: true);
+
+        Assert.AreEqual(ManualImportOutcome.Deferred, result.Outcome);
+        Assert.AreEqual(1, context.ExternalProviderClient.SubmitCount);
+    }
+
+    [TestMethod]
+    public async Task AnApprovalGivenAtTheProviderIsSeenBeforeACompetingDownloadStarts()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync(supportsApproval: true);
+        context.ExternalProviderClient.Status = ReportedStatus(ProviderAuthorizationState.Active);
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "gutendex", "1234", CancellationToken.None, isAutomaticAcquisition: true);
+
+        Assert.AreEqual(ManualImportOutcome.Deferred, result.Outcome);
+        Assert.AreEqual(1, context.ExternalProviderClient.StatusCalls);
+        // Reading only: the poller is the one writer of what the provider reports.
+        Assert.AreEqual(ProviderJobFormatHold.None, context.ProviderAcquisitionJobs.Jobs.Single().FormatHold);
+    }
+
+    [TestMethod]
+    public async Task AJobStillAwaitingApprovalDoesNotStopNormalAcquisition()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync(supportsApproval: true);
+        context.ExternalProviderClient.Status = ReportedStatus(ProviderAuthorizationState.None);
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "gutendex", "1234", CancellationToken.None, isAutomaticAcquisition: true);
+
+        Assert.AreEqual(ManualImportOutcome.Success, result.Outcome);
+    }
+
+    [TestMethod]
+    public async Task AnUnreachableProviderDoesNotStopNormalAcquisition()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync(supportsApproval: true);
+        context.ExternalProviderClient.StatusFailure = new HttpRequestException("unreachable");
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "gutendex", "1234", CancellationToken.None, isAutomaticAcquisition: true);
+
+        Assert.AreEqual(ManualImportOutcome.Success, result.Outcome);
+        Assert.AreEqual(1, context.ExternalProviderClient.StatusCalls);
+    }
+
+    [TestMethod]
+    public async Task AProviderWithoutApprovalControlIsNotAskedAboutItsWaitingJobs()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync(supportsApproval: false);
+
+        await context.Service.AcquireAsync(
+            request.Id, format.Id, "gutendex", "1234", CancellationToken.None, isAutomaticAcquisition: true);
+
+        Assert.AreEqual(0, context.ExternalProviderClient.StatusCalls);
+    }
+
+    [TestMethod]
+    [DataRow(true, false, DisplayName = "automatic")]
+    [DataRow(false, true, DisplayName = "a requester's or reviewer's confirmation")]
+    public async Task ACopyRequiringApprovalIsStartedByNothingButAnAdministrator(bool automatic, bool confirmed)
+    {
+        var (context, request, format) = ApprovalCandidateContext();
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: confirmed, isAutomaticAcquisition: automatic);
+
+        Assert.AreEqual(ManualImportOutcome.Invalid, result.Outcome);
+        StringAssert.Contains(result.Error, "administrator");
+        Assert.AreEqual(0, context.ExternalProviderClient.SubmitCount);
+    }
+
+    [TestMethod]
+    public async Task AnAdministratorMayRequestACopyRequiringApproval()
+    {
+        var (context, request, format) = ApprovalCandidateContext();
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true);
+
+        Assert.AreEqual(ManualImportOutcome.AcquisitionInProgress, result.Outcome);
+        Assert.IsFalse(context.ProviderAcquisitionJobs.Jobs.Single().IsAutomaticAcquisition);
+    }
+
+    /// <summary>One job for "ref-1", waiting at the provider, with a second copy and the built-in source on offer.</summary>
+    private static async Task<(TestContext Context, BookRequest Request, RequestFormat Format)> WaitingApprovalContextAsync(
+        bool supportsApproval = false)
+    {
+        var context = new TestContext();
+        var (request, format) = context.SeedRequest(RequestMediaType.Ebook);
+        var provider = new ExternalProvider("custom-source", "Custom Source", "https://example.test", Now);
+        provider.SetEnabled(true, null, Now);
+        if (supportsApproval)
+        {
+            provider.RecordTestResult(
+                true, null, "2", "features:approval-control", null, Now, manifestReached: true,
+                healthStatus: "healthy", searchOperationStatus: "available", acquireOperationStatus: "available");
+        }
+
+        context.ExternalProviderStore.Add(provider);
+        context.ExternalProviderClient.Candidates =
+        [
+            CandidateWithIsbn("ref-1", "The Hobbit", "J. R. R. Tolkien", "9780618260300"),
+            CandidateWithIsbn("ref-2", "The Hobbit", "J. R. R. Tolkien", "9780618260300")
+        ];
+        context.WorkLookup.Isbn13s = ["9780618260300"];
+
+        var first = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None, confirmLowConfidenceMatch: true);
+        Assert.AreEqual(ManualImportOutcome.AcquisitionInProgress, first.Outcome);
+        context.ProviderAcquisitionJobs.Jobs.Single()
+            .RecordSubmission("fake-job-1", ProviderAcquisitionJobLifecycleState.Waiting, Now.AddSeconds(60), Now);
+        return (context, request, format);
+    }
+
+    private static (TestContext Context, BookRequest Request, RequestFormat Format) ApprovalCandidateContext()
+    {
+        var context = new TestContext();
+        var (request, format) = context.SeedRequest(RequestMediaType.Ebook);
+        var provider = new ExternalProvider("custom-source", "Custom Source", "https://example.test", Now);
+        provider.SetEnabled(true, null, Now);
+        context.ExternalProviderStore.Add(provider);
+        context.ExternalProviderClient.Candidates =
+        [
+            CandidateWithIsbn("ref-1", "The Hobbit", "J. R. R. Tolkien", "9780618260300") with
+            {
+                Acquisition = new ProviderCandidateAcquisition(true, ProviderCandidateAvailability.Conditional)
+            }
+        ];
+        context.WorkLookup.Isbn13s = ["9780618260300"];
+        return (context, request, format);
+    }
+
+    private static ExternalProviderJobStatus ReportedStatus(ProviderAuthorizationState state) => new(
+        "fake-job-1", ProviderAcquisitionJobLifecycleState.Waiting, null, null, null, null, null,
+        new ProviderAuthorization(state, ExpiresAtUtc: Now.AddHours(1)));
+
     private static ExternalProviderCandidate CandidateWithIsbn(
         string providerReference, string title, string author, string isbn13) =>
         new(
@@ -542,7 +789,8 @@ public sealed class DirectAcquisitionServiceTests
                 new ActiveAcquisitionTracker(),
                 new FamilyLibrarian.Application.Admission.AcquisitionWorkflowGate(
                     new FamilyLibrarian.Application.Admission.AcquisitionWorkflowSlots(), limits),
-                new FamilyLibrarian.Application.Admission.AcquisitionAdmissionService(limits, new FixedClock()));
+                new FamilyLibrarian.Application.Admission.AcquisitionAdmissionService(limits, new FixedClock()),
+                Audit);
         }
 
         public FakeProviderAcquisitionJobStore ProviderAcquisitionJobs { get; }
@@ -853,6 +1101,10 @@ public sealed class DirectAcquisitionServiceTests
     private sealed class FakeExternalProviderClient : IExternalProviderClient
     {
         public int SubmitCount { get; private set; }
+        public int StatusCalls { get; private set; }
+        public ExternalProviderJobStatus? Status { get; set; }
+        public Exception? StatusFailure { get; set; }
+        public Action? OnSearch { get; set; }
         public IReadOnlyList<ExternalProviderCandidate> Candidates { get; set; } = [];
 
         public Task<ExternalProviderManifest> GetManifestAsync(
@@ -865,8 +1117,11 @@ public sealed class DirectAcquisitionServiceTests
 
         public Task<IReadOnlyList<ExternalProviderCandidate>> SearchAsync(
             string baseUrl, string? apiKey, ExternalProviderSearchRequest request,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(Candidates);
+            CancellationToken cancellationToken)
+        {
+            OnSearch?.Invoke();
+            return Task.FromResult(Candidates);
+        }
 
         public Task<ExternalProviderArtifact> AcquireAsync(
             string baseUrl, string? apiKey, string candidateReference, RequestMediaType mediaType,
@@ -883,8 +1138,16 @@ public sealed class DirectAcquisitionServiceTests
         }
 
         public Task<ExternalProviderJobStatus> GetAcquireStatusAsync(
-            string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
+            string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
+        {
+            StatusCalls++;
+            if (StatusFailure is not null)
+            {
+                return Task.FromException<ExternalProviderJobStatus>(StatusFailure);
+            }
+
+            return Status is { } status ? Task.FromResult(status) : throw new NotSupportedException();
+        }
 
         public Task<IReadOnlyList<ExternalProviderOutput>> ListOutputsAsync(
             string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>

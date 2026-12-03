@@ -28,7 +28,10 @@ public sealed record ExternalProviderResponse(
     string ConfidenceLevel,
     string? EbookConfidenceLevel,
     string? AudiobookConfidenceLevel,
-    bool ConfidenceReviewed);
+    bool ConfidenceReviewed,
+    bool SupportsFallbackSearch = false,
+    bool FallbackSearchEnabled = false,
+    int InconclusiveSourceGraceMinutes = 60);
 
 /// <summary>
 /// A provider-reported reason behind a degraded/unavailable result. Untrusted,
@@ -56,6 +59,8 @@ public sealed record SetExternalProviderRecheckScheduleRequest(string RecheckSch
 /// 1 for a source with a limited download allowance.
 /// </summary>
 public sealed record SetExternalProviderAutomaticAttemptLimitRequest(int Limit);
+
+public sealed record SetExternalProviderFallbackSearchRequest(bool Enabled, int GraceMinutes);
 
 public sealed record SetExternalProviderConfidenceLevelRequest(string Level, string? Ebook, string? Audiobook);
 

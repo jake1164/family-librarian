@@ -721,6 +721,125 @@ same validated audiobook set may proceed together; a job waiting on human
 interaction still permits a different copy to progress. Duplicate submissions must
 not be resolved by weakening the destination's catalog ambiguity checks.
 
+The exception is an approved download (protocol section 8c). While a provider
+reports an approval of a job as pending, or cannot say whether its download
+started, no other automatic download of that requested format starts, and the
+background passes do not search for one. Choosing a copy waits too: a
+requester's answer, an administrator's reviewed copy or a saved preference is
+refused or left aside, and the question or review stays open. An approved hold
+lapses at the approval's expiry, so an unreachable
+provider cannot hold a format for ever; an unconfirmed one lasts until the
+provider answers or the job is cancelled. An administrator may start another
+copy anyway after acknowledging that, if it arrives first, the approved download
+is cancelled. This coordinates existing jobs rather than reserving anything, so
+some competing copies cannot be prevented: a manual import, a copy that reaches
+the library from outside, or an approval given in the provider's own interface
+while another download is already under way (recorded in the audit log).
+
+A candidate that requires approval is never chosen by automatic fulfillment,
+scheduled rechecks or upgrade scans, never offered to a requester as a question,
+and only an administrator can request it.
+
+### Supervised searches
+
+A source may keep some copies for use after the normal options (protocol
+section 6). An administrator allows this per source on the External providers
+page; it is off by default and offered only for a source that declares it.
+
+An automatic supervised search happens only for a real request whose format is
+still wanted, with no copy received and nothing waiting on a person: an
+unanswered requester question, or a normal copy somebody can still choose (its
+source is still there and it has not been ruled out). A review record alone,
+a used-up attempt limit and a failed download or check hold nothing back, and
+nothing a person has still to decide is discarded to make way. A request left
+for a librarian because two sources disagree also waits for that decision. The
+queue pause and the workflow and capacity limits apply as to any search. Within those limits it is due at the next background pass when
+the normal sources are used up:
+
+- no normal source is configured for the format; or
+- no download of it is unfinished, and every normal source has nothing left to
+  try: it searched completely and had nothing eligible; its delivered copy did
+  not survive the checks; it spent its automatic attempt limit; or a failed
+  download or check left the request for a librarian with no further copy to
+  try. Only answers since the request last entered the queue count, apart from a
+  built-in source, which is not asked again about a request left for a
+  librarian.
+
+This is deliberately wider than the "awaiting a source" classification, which
+also frees capacity and so is never given to a format with a failed download.
+
+While a normal source is still inconclusive, the search is due when the source's
+**inconclusive source grace period** has passed, counted from when the request
+was made or asked for again. That covers a source that is unavailable, failing,
+rate limited, partly answered or not yet asked; a download that is unfinished or
+that the source refused; and a source that still has a copy, or a form of its
+search, left to try. The period is 60 minutes unless changed and 0 does not
+wait. It reads no source state, so a weekly, failing or slow source cannot delay
+a search past it, and an unfinished download does not stop the search then,
+because finding a copy grants nothing. It never delays a search that is already
+due for one of the reasons above, or an administrator's own search.
+
+Each source is searched once per requested format and request cycle, with the
+base search only. A search that fails is retried three times, fifteen minutes
+apart or later if the source asks. A completed search, including an empty one,
+is never repeated by itself. An administrator can search at once from the
+request page, whatever the grace period.
+
+What is found is shown only to administrators on the request page, with the
+source's own description, and administrators are notified. It is not part of
+the requester review queue, does not change the request's status and downloads
+nothing. Requesting a copy repeats only the search that found it.
+
+### Approving a supervised copy
+
+Requesting a copy that needs approval downloads nothing. It starts a job at the
+source, which then offers an administrator a choice, and the request page shows
+that offer: the source's own words for each choice, what it says the choice
+costs, its warnings, any statement the administrator must accept for that
+choice, a confirmation, and a page at the source where something may have to be
+done. Family Librarian shows these as plain text and sends back the choice;
+it does not know what any of it means. Nothing is chosen or ticked for the
+administrator, a choice with a statement is enabled only once it is accepted,
+and an unreadable cost is shown as unstated, never as free.
+
+Only an administrator's own action approves or asks for a check, with the
+site's anti-forgery protection. No background service, assistant, chat tool or
+message reply can. Approval is refused here, before the source is asked, while
+the queue is paused, another copy of the format is downloading or already
+approved, a copy has been received, or something in this application is
+working on the format; the page says which. What the administrator was shown
+(each choice, its cost and warnings, the statement) and who chose is written to
+the audit log before the source is asked.
+
+The format is held before the source is asked, so nothing else starts meanwhile.
+A refusal puts it back as it was. If no answer comes, the approval may have been
+applied, so the hold stays, the source is asked about the job again soon, and
+whatever it then says settles it. Approvals made at the source's own interface
+reach the request's history and the audit log too, once each. Cancelling the
+job is how an approval is withdrawn: nothing is downloaded, the format is
+released, and the copy is not ruled out, because only automatic jobs rule
+copies out.
+
+An approval can also end at the source: it runs out, it is withdrawn or blocked,
+or the download is refused before it starts. If the job never ran and was never
+handed to a downloader, this is not a failed acquisition. The format is
+released at once, no attempt is used, nothing is ruled out, the format is not
+left counting against capacity, and no one has to put the request back in the
+queue: the next pass carries on with the normal sources, and the copy stays in
+the supervised results for approving again without searching again. A job that
+ran, or whose hand-over is unknown, is still a real failure, and an outcome that
+is not yet known keeps its hold until the source says. If the source withdraws an
+approval but keeps the job waiting, the format is released and the job offers a
+new approval.
+
+Administrators are told, in the existing notification tray and only at these
+moments: a supervised search found a copy; an approval ended or no longer
+applies; an approval was given while another copy of the format was already
+downloading. Each links to the request. Checks and the source's history entries
+are recorded but never notified. A job waiting for approval is never treated as
+a verification step: it has no "verify now" link or Matrix alert, no reply can
+act on it, and its start and fallback actions are refused.
+
 **Existing-artifact suitability is not yet modeled.** A `LibraryImport`
 reaching `Available`, or a `FulfillmentOption` with `OptionKind.Owned`, is
 currently treated as unconditionally usable. Nothing checks that the resolved

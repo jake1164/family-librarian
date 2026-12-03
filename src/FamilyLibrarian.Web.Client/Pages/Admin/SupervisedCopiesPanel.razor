@@ -1,0 +1,275 @@
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Acquisition
+@inject SupervisedSearchApiClient Searches
+@inject MediaAssetsApiClient MediaAssets
+@inject ISnackbar Snackbar
+
+@* Copies a source reserves for use after normal options. Administrator only; hidden until a source is set up for it,
+   unless this request already has results to show. *@
+@if (overview is { } shown && (shown.Available || shown.Formats.Any(format => format.Sources.Count > 0)))
+{
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudStack Spacing="2">
+            <MudText Typo="Typo.h6">Copies that need your approval</MudText>
+            <MudText Typo="Typo.body2">
+                Searched when the normal sources have nothing left to try, after a grace period if they are still
+                inconclusive, or when you ask. Finding a copy downloads nothing. Each description below is the source's
+                own.
+            </MudText>
+            @if (errorMessage is not null)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">@errorMessage</MudAlert>
+            }
+
+            @foreach (var format in shown.Formats.Where(format => format.CanSearch || format.Sources.Count > 0))
+            {
+                <MudPaper Outlined="true" Class="pa-3">
+                    <MudStack Spacing="2">
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                            <MediaTypeChip MediaType="@format.MediaType" />
+                            @if (format.CanSearch)
+                            {
+                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@busy"
+                                           OnClick="@(() => SearchNowAsync(format.RequestFormatId))">
+                                    @(format.Sources.Count == 0 ? "Search these sources now" : "Search again")
+                                </MudButton>
+                            }
+                        </MudStack>
+
+                        @if (format.Sources.Count == 0)
+                        {
+                            <MudText Typo="Typo.caption">Not searched yet for this request.</MudText>
+                        }
+
+                        @foreach (var source in format.Sources)
+                        {
+                            <div>
+                                <MudText Typo="Typo.subtitle2">@source.ProviderName</MudText>
+                                @if (source.SearchedAtUtc is { } searchedAt)
+                                {
+                                    <MudText Typo="Typo.caption">
+                                        Searched @searchedAt.ToLocalTime().ToString("g").
+                                        @(source.Candidates.Count == 0 ? "Nothing was found." : "")
+                                    </MudText>
+                                }
+                                @if (source.Error is not null)
+                                {
+                                    <MudText Typo="Typo.body2">
+                                        @source.Error
+                                        @(source.NextAttemptAtUtc is { } next
+                                            ? $"It will be tried again after {next.ToLocalTime():g}."
+                                            : "It will not be tried again by itself.")
+                                    </MudText>
+                                }
+                            </div>
+
+                            @foreach (var candidate in source.Candidates)
+                            {
+                                <MudPaper Outlined="true" Class="pa-2">
+                                    <MudStack Spacing="1">
+                                        <MudText Typo="Typo.body2">
+                                            <strong>@candidate.Title</strong>@(string.IsNullOrWhiteSpace(candidate.Author) ? "" : $" — {candidate.Author}")
+                                        </MudText>
+                                        <MudText Typo="Typo.caption">@Describe(candidate)</MudText>
+                                        @if (!string.IsNullOrWhiteSpace(candidate.ReleaseName))
+                                        {
+                                            <MudText Typo="Typo.caption" Style="word-break: break-all;">Release: @candidate.ReleaseName</MudText>
+                                        }
+                                        @foreach (var line in Notes(candidate))
+                                        {
+                                            <MudText Typo="Typo.caption">@line</MudText>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(candidate.InspectionUri))
+                                        {
+                                            <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer">Open source record</a>
+                                        }
+                                        <div>
+                                            <MudButton Variant="Variant.Outlined" Size="Size.Small"
+                                                       Disabled="@(busy || !CanRequest(format, source, candidate))"
+                                                       OnClick="@(() => RequestAsync(new(format.RequestFormatId, source.ProviderId, candidate.ProviderResultId, candidate.RequiresApproval)))">
+                                                @(candidate.RequiresApproval ? "Request for approval" : "Download this copy")
+                                            </MudButton>
+                                        </div>
+                                        @if (pending is { } waiting && waiting.Choice.Matches(format.RequestFormatId, source.ProviderId, candidate.ProviderResultId))
+                                        {
+                                            <MudAlert Severity="Severity.Warning" Dense="true">
+                                                @waiting.Message
+                                                <div class="mt-2">
+                                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" Disabled="@busy"
+                                                               OnClick="@(() => ConfirmAsync(waiting))">
+                                                        @(waiting.IsCompeting ? "Start this copy as well" : "Request anyway")
+                                                    </MudButton>
+                                                </div>
+                                            </MudAlert>
+                                        }
+                                    </MudStack>
+                                </MudPaper>
+                            }
+                        }
+                    </MudStack>
+                </MudPaper>
+            }
+        </MudStack>
+    </MudPaper>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid RequestId { get; set; }
+
+    /// <summary>Changes whenever the page reloads the request, so the results are read again with it.</summary>
+    [Parameter] public int Revision { get; set; }
+
+    /// <summary>Raised after a copy was requested.</summary>
+    [Parameter] public EventCallback Requested { get; set; }
+
+    private SupervisedSearchResponse? overview;
+    private (Guid RequestId, int Revision)? loaded;
+    private PendingConfirmation? pending;
+    private bool busy;
+    private string? errorMessage;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded == (RequestId, Revision))
+        {
+            return;
+        }
+
+        if (loaded?.RequestId != RequestId)
+        {
+            overview = null;
+            pending = null;
+        }
+
+        loaded = (RequestId, Revision);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var requestId = RequestId;
+        try
+        {
+            var response = await Searches.GetAsync(requestId);
+            if (requestId == RequestId)
+            {
+                overview = response;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            // The rest of the page stands on its own; whatever was shown stays.
+        }
+    }
+
+    private async Task SearchNowAsync(Guid formatId)
+    {
+        busy = true;
+        errorMessage = null;
+        pending = null;
+        try
+        {
+            var outcome = await Searches.SearchNowAsync(RequestId, formatId);
+            overview = outcome.Response ?? overview;
+            errorMessage = outcome.Error;
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "The search could not be run. Please try again.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task ConfirmAsync(PendingConfirmation waiting) => RequestAsync(
+        waiting.Choice,
+        confirmMatch: waiting.ConfirmMatch || !waiting.IsCompeting,
+        acknowledgeCompeting: waiting.AcknowledgedCompeting || waiting.IsCompeting);
+
+    private async Task RequestAsync(Choice choice, bool confirmMatch = false, bool acknowledgeCompeting = false)
+    {
+        busy = true;
+        errorMessage = null;
+        pending = null;
+        try
+        {
+            var outcome = await MediaAssets.AcquireDirectAsync(
+                RequestId, choice.FormatId, choice.ProviderId, choice.ResultId, confirmMatch, acknowledgeCompeting,
+                supervisedSearch: true);
+            if (outcome.Succeeded)
+            {
+                Snackbar.Add(
+                    choice.RequiresApproval
+                        ? "Requested. Nothing downloads until you approve it in the Approval section of this page."
+                        : "Requested. Watch this request's format status.",
+                    Severity.Info);
+                await LoadAsync();
+                await Requested.InvokeAsync();
+            }
+            else if (outcome.RequiresConfirmation || outcome.RequiresCompetingAcknowledgement)
+            {
+                pending = new(
+                    choice, outcome.Error, outcome.RequiresCompetingAcknowledgement, confirmMatch, acknowledgeCompeting);
+            }
+            else
+            {
+                errorMessage = outcome.Error;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "The copy could not be requested. Please try again.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static bool CanRequest(
+        SupervisedFormatResponse format, SupervisedSourceResponse source, SupervisedCandidateResponse candidate) =>
+        format.CanSearch && source.CanRequest && candidate.Availability != "Blocked";
+
+    private static string Describe(SupervisedCandidateResponse candidate) => string.Join(" · ", new[]
+    {
+        candidate.Format?.ToUpperInvariant(),
+        candidate.Language,
+        candidate.SizeBytes is { } bytes ? FormatSize(bytes) : null,
+        candidate.SourceSummary,
+        candidate.MatchBasis is null ? "Not a confirmed match" : null
+    }.Where(part => !string.IsNullOrWhiteSpace(part)));
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes >= 1_048_576) return $"{bytes / 1_048_576d:0.#} MB";
+        if (bytes >= 1_024) return $"{bytes / 1_024d:0.#} KB";
+        return $"{bytes} bytes";
+    }
+
+    private static IEnumerable<string> Notes(SupervisedCandidateResponse candidate)
+    {
+        if (candidate.Availability == "Blocked")
+        {
+            yield return "The source says this copy cannot be downloaded.";
+        }
+
+        foreach (var note in new[] { candidate.Reason, candidate.CostSummary, candidate.ReleaseConcern })
+        {
+            if (!string.IsNullOrWhiteSpace(note))
+            {
+                yield return note;
+            }
+        }
+    }
+
+    private sealed record Choice(Guid FormatId, string ProviderId, string ResultId, bool RequiresApproval)
+    {
+        public bool Matches(Guid formatId, string providerId, string resultId) =>
+            FormatId == formatId && ProviderId == providerId && ResultId == resultId;
+    }
+
+    private sealed record PendingConfirmation(
+        Choice Choice, string? Message, bool IsCompeting, bool ConfirmMatch, bool AcknowledgedCompeting);
+}

@@ -98,6 +98,15 @@
                             Being handled by @waitingInteraction.ClaimedByDisplayName. Nothing to do right now.
                         </MudAlert>
                     }
+                    else if (waitingInteraction.Type is "approval" or "external-action")
+                    {
+                        @* An approval is decided in the Approval section below, never as a verification step. *@
+                        <MudAlert Severity="Severity.Info">
+                            @(waitingInteraction.Type == "approval"
+                                ? "A copy is waiting for your approval. Its choices are in the Approval section below."
+                                : "A copy is approved and waiting on the source.")
+                        </MudAlert>
+                    }
                     else
                     {
                         <MudAlert Severity="@(waitingInteraction.IsExpired ? Severity.Error : Severity.Warning)">
@@ -263,6 +272,10 @@
             }
         </MudPaper>
 
+        <ProviderApprovalPanel RequestId="RequestId" Revision="supervisedRevision" Changed="@(() => LoadAsync(preserveDraft: true))" />
+
+        <SupervisedCopiesPanel RequestId="RequestId" Revision="supervisedRevision" Requested="@(() => LoadAsync(preserveDraft: true))" />
+
         <MudPaper Outlined="true" Class="pa-4">
             <MudStack Spacing="2">
                 <MudText Typo="Typo.h6">Librarian note</MudText>
@@ -395,11 +408,22 @@
                                     <MudAlert Severity="Severity.Warning" Class="mt-2" Dense="true">
                                         @pendingConfirmMessage
                                         <div class="mt-2">
-                                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
-                                                       Disabled="@isBusy"
-                                                       OnClick="@(() => AcquireDirectAsync(format.FormatId, pendingOption, confirmLowConfidenceMatch: true))">
-                                                Fetch anyway
-                                            </MudButton>
+                                            @if (pendingCompetingAcknowledgement)
+                                            {
+                                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
+                                                           Disabled="@isBusy"
+                                                           OnClick="@(() => AcquireDirectAsync(format.FormatId, pendingOption, acknowledgeCompetingDownload: true))">
+                                                    Start this copy as well
+                                                </MudButton>
+                                            }
+                                            else
+                                            {
+                                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
+                                                           Disabled="@isBusy"
+                                                           OnClick="@(() => AcquireDirectAsync(format.FormatId, pendingOption, confirmLowConfidenceMatch: true, acknowledgeCompetingDownload: competingDownloadAcknowledged))">
+                                                    Fetch anyway
+                                                </MudButton>
+                                            }
                                         </div>
                                     </MudAlert>
                                 }
@@ -529,12 +553,17 @@
     private Guid? pendingConfirmFormatId;
     private FulfillmentOptionResponse? pendingConfirmOption;
     private string? pendingConfirmMessage;
+    // Whether the pending confirmation is about starting beside an approved download, and whether that was already
+    // accepted, so a second confirmation of the same copy does not ask for it again.
+    private bool pendingCompetingAcknowledgement;
+    private bool competingDownloadAcknowledged;
 
     protected override void OnInitialized() =>
         Observe(LiveUpdateTopics.Requests | LiveUpdateTopics.Security | LiveUpdateTopics.Publishing,
             () => LoadAsync(preserveDraft: true));
 
     private Guid loadedRequestId;
+    private int supervisedRevision;
 
     // Cascading parameters (e.g. the layout's active-acquisitions list) also
     // trigger OnParametersSet; only a route change should do a full reload.
@@ -566,6 +595,7 @@
             var refreshed = await Requests.GetAsync(loadingRequestId);
             if (loadingRequestId != RequestId) return;
             request = refreshed;
+            supervisedRevision++;
             if (!preserveDraft) adminNote = request?.Request.AdminNote;
         }
         catch (HttpRequestException)
@@ -754,16 +784,21 @@
         _ => null
     };
 
-    private async Task AcquireDirectAsync(Guid formatId, FulfillmentOptionResponse option, bool confirmLowConfidenceMatch = false)
+    private async Task AcquireDirectAsync(
+        Guid formatId, FulfillmentOptionResponse option, bool confirmLowConfidenceMatch = false,
+        bool acknowledgeCompetingDownload = false)
     {
         isBusy = true;
         errorMessage = null;
         pendingConfirmFormatId = null;
         pendingConfirmOption = null;
+        pendingCompetingAcknowledgement = false;
+        competingDownloadAcknowledged = acknowledgeCompetingDownload;
         try
         {
             var outcome = await MediaAssets.AcquireDirectAsync(
-                RequestId, formatId, option.ProviderId, option.ProviderResultId, confirmLowConfidenceMatch);
+                RequestId, formatId, option.ProviderId, option.ProviderResultId, confirmLowConfidenceMatch,
+                acknowledgeCompetingDownload);
             if (outcome.AcquisitionInProgress)
             {
                 Snackbar.Add(
@@ -778,8 +813,9 @@
                     $"Fetched from {option.ProviderId}. It is being scanned, verified, and published automatically when it passes.",
                     Severity.Success);
             }
-            else if (outcome.RequiresConfirmation)
+            else if (outcome.RequiresConfirmation || outcome.RequiresCompetingAcknowledgement)
             {
+                pendingCompetingAcknowledgement = outcome.RequiresCompetingAcknowledgement;
                 pendingConfirmFormatId = formatId;
                 pendingConfirmOption = option;
                 pendingConfirmMessage = outcome.Error;
