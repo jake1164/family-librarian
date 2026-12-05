@@ -1,0 +1,26 @@
+@using FamilyLibrarian.Contracts.Publishing
+@using FamilyLibrarian.Web.Client.Theme
+
+@* Named readiness results, kept apart so one green check never stands for all of them (docs/07 "Publishing capability checks"). *@
+@if (Checks is { Count: > 0 })
+{
+    <ul class="pa-0 ma-0" style="list-style: none;" aria-label="Publishing readiness checks">
+        @foreach (var check in Checks)
+        {
+            <li class="mb-2" data-readiness-check="@check.Capability">
+                <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                    <MudText Typo="Typo.subtitle2">@check.Capability</MudText>
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
+                             Color="@MediaTypeVisuals.ReadinessCheckColor(check.Result)">
+                        @MediaTypeVisuals.ReadinessCheckLabel(check.Result)
+                    </MudChip>
+                </MudStack>
+                <MudText Typo="Typo.body2">@check.Detail</MudText>
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<PublishingReadinessCheckResponse>? Checks { get; set; }
+}

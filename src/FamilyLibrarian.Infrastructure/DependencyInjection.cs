@@ -822,6 +822,8 @@ public static class DependencyInjection
         services.AddScoped<CwaSettingsService>();
         services.AddScoped<AudiobookshelfSettingsService>();
         services.AddScoped<CwaPublishingService>();
+        // One publisher per asset or bundle across every host sharing the database: a free lease proves an "uploading" delivery abandoned.
+        services.AddSingleton<IPublishLeaseProvider>(_ => new PostgresPublishLeaseProvider(connectionString));
         services.AddScoped<AudiobookshelfPublishingService>();
         services.AddScoped<MediaAssetPublishingCoordinator>();
         services.AddScoped<PublishingQueueService>();

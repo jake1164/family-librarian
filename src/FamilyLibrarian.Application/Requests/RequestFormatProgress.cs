@@ -188,7 +188,7 @@ public static class RequestFormatProgress
                 AudiobookshelfDeliveryStatus.Delivered => Stage(
                     "Available",
                     "Available in the family library."),
-                AudiobookshelfDeliveryStatus.Failed => Stage(
+                AudiobookshelfDeliveryStatus.Failed or AudiobookshelfDeliveryStatus.NeedsReview => Stage(
                     "PublishingNeedsAttention",
                     "Publishing needs the librarian's attention."),
                 _ => Stage("AwaitingPublishing", "Approved — waiting to publish.")

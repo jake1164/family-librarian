@@ -1,6 +1,7 @@
 using FamilyLibrarian.Application.Delivery;
 using FamilyLibrarian.Application.Publishing;
 using FamilyLibrarian.Contracts.Publishing;
+using FamilyLibrarian.Domain.Publishing;
 
 namespace FamilyLibrarian.Web.Endpoints;
 
@@ -23,12 +24,13 @@ internal static class PublishingQueueEndpoints
     }
 
     private static async Task<IResult> GetPublishingQueueAsync(
-        PublishingQueueService service, CancellationToken cancellationToken)
+        PublishingQueueService service, IAudiobookshelfSettingsStore audiobookshelfSettings, CancellationToken cancellationToken)
     {
         var snapshot = await service.ListAsync(cancellationToken);
+        var settings = await audiobookshelfSettings.FindAsync(cancellationToken);
         return Results.Ok(new PublishingQueueResponse(
             snapshot.LibraryImports.Select(ToLibraryImportResponse).ToArray(),
-            snapshot.Deliveries.Select(ToDeliveryResponse).ToArray(),
+            snapshot.Deliveries.Select(view => ToDeliveryResponse(view, settings)).ToArray(),
             snapshot.DeliveryAttempts.Select(ToDeliveryAttemptResponse).ToArray()));
     }
 
@@ -36,9 +38,14 @@ internal static class PublishingQueueEndpoints
         Guid id, CwaPublishingService service, CancellationToken cancellationToken) =>
         await service.RecheckAsync(id, cancellationToken) ? Results.NoContent() : Results.NotFound();
 
+    /// <summary>
+    /// Retry publishing (a failed delivery) and Recheck (one awaiting the library or held for review). A held delivery is only
+    /// uploaded again when the caller says a possible duplicate is acceptable, as the Kindle retry does.
+    /// </summary>
     private static async Task<IResult> RecheckDeliveryAsync(
-        Guid id, AudiobookshelfPublishingService service, CancellationToken cancellationToken) =>
-        await service.RecheckAsync(id, cancellationToken) ? Results.NoContent() : Results.NotFound();
+        Guid id, AudiobookshelfPublishingService service, CancellationToken cancellationToken,
+        bool confirmPossibleDuplicate = false) =>
+        await service.RecheckAsync(id, cancellationToken, confirmPossibleDuplicate) ? Results.NoContent() : Results.NotFound();
 
     private static async Task<IResult> RetryDeliveryAttemptAsync(
         Guid id, DeliveryAttemptService service, CancellationToken cancellationToken,
@@ -57,7 +64,15 @@ internal static class PublishingQueueEndpoints
         view.CreatedAtUtc,
         view.CompletedAtUtc);
 
-    internal static AudiobookshelfDeliveryResponse ToDeliveryResponse(AudiobookshelfDeliveryView view) => new(
+    /// <summary>
+    /// A delivered item links through the destination's configured address (its public URL when set), so a base path such as
+    /// <c>/audiobookshelf</c> is kept. Built here because the browser is never given the destination's settings.
+    /// </summary>
+    internal static AudiobookshelfDeliveryResponse ToDeliveryResponse(AudiobookshelfDeliveryView view) =>
+        ToDeliveryResponse(view, null);
+
+    internal static AudiobookshelfDeliveryResponse ToDeliveryResponse(
+        AudiobookshelfDeliveryView view, AudiobookshelfSettings? settings) => new(
         view.Id,
         view.RequestId,
         view.WorkId,
@@ -67,7 +82,10 @@ internal static class PublishingQueueEndpoints
         view.ExternalItemId,
         view.FailureReason,
         view.CreatedAtUtc,
-        view.CompletedAtUtc);
+        view.CompletedAtUtc,
+        view.Status == AudiobookshelfDeliveryStatus.Delivered
+            ? ExternalLibraryLinks.BuildAudiobookshelfItemLink(settings, view.ExternalItemId)?.AbsoluteUri
+            : null);
 
     internal static DeliveryAttemptResponse ToDeliveryAttemptResponse(DeliveryAttemptView view) => new(
         view.Id,

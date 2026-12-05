@@ -10,6 +10,9 @@ internal sealed class AlwaysEmptyAudiobookshelfApiClient : IAudiobookshelfApiCli
         string title, string? author, CancellationToken cancellationToken, string? acceptedLanguage = null) =>
         Task.FromResult(BookMatchResult.NoMatchResult);
 
+    public Task<AudiobookshelfUploadTarget?> GetUploadTargetAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<AudiobookshelfUploadTarget?>(new AudiobookshelfUploadTarget("https://abs.example.test", "library", "folder"));
+
     public Task<AudiobookshelfUploadResult> UploadAsync(
         Stream content, string filename, string title, string? author, CancellationToken cancellationToken) =>
         Task.FromResult(new AudiobookshelfUploadResult(true, $"li_test_{Guid.NewGuid():N}", null));

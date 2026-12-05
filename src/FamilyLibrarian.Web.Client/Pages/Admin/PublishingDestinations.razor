@@ -324,10 +324,16 @@ else
         <MudButton Variant="Variant.Outlined" Disabled="@audiobookshelfBusy" OnClick="TestAudiobookshelfAsync">Test connection</MudButton>
         @if (audiobookshelfTestResult is not null)
         {
-            <MudAlert Severity="@(audiobookshelfTestResult.Succeeded ? Severity.Success : Severity.Warning)" Class="mt-3">
+            <MudAlert Severity="@(audiobookshelfTestResult.Succeeded && AllReadinessChecksPassed(audiobookshelfTestResult.Checks) ? Severity.Success : Severity.Warning)" Class="mt-3">
                 @audiobookshelfTestResult.Message
             </MudAlert>
         }
+        <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Publishing readiness</MudText>
+        <MudText Typo="Typo.caption" Class="d-block mb-2">
+            Read-only checks of the saved settings. Nothing is uploaded to test them, so an account whose upload permission cannot be read
+            shows Unverified, and only a real publish proves the last step.
+        </MudText>
+        <PublishingReadinessChecks Checks="@(audiobookshelfTestResult?.Checks ?? audiobookshelf.Readiness)" />
         }
     </MudPaper>
 }
@@ -813,6 +819,9 @@ else
             if (await RunAudiobookshelfAsync(() => AudiobookshelfApi.ClearApiTokenAsync())) Snackbar.Saved("API token removed.");
         }
     }
+
+    private static bool AllReadinessChecksPassed(IReadOnlyList<PublishingReadinessCheckResponse>? checks) =>
+        checks is null || checks.Where(check => check.Capability != "Publishing").All(check => check.Result == "Passed");
 
     private async Task TestAudiobookshelfAsync()
     {

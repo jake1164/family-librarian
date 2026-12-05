@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using FamilyLibrarian.Application.Integrations;
 using FamilyLibrarian.Application.Matching;
 using FamilyLibrarian.Application.Publishing;
+using FamilyLibrarian.Domain.Publishing;
 
 namespace FamilyLibrarian.Infrastructure.Publishing;
 
@@ -92,6 +93,152 @@ public sealed class AudiobookshelfApiClient(
         }
     }
 
+    public async Task<AudiobookshelfUploadTarget?> GetUploadTargetAsync(CancellationToken cancellationToken)
+    {
+        var settings = await settingsStore.FindAsync(cancellationToken);
+        return settings is null ? null : TargetOf(settings);
+    }
+
+    private static AudiobookshelfUploadTarget? TargetOf(AudiobookshelfSettings settings) =>
+        string.IsNullOrWhiteSpace(settings.BaseUrl) || string.IsNullOrWhiteSpace(settings.LibraryId) || string.IsNullOrWhiteSpace(settings.FolderId)
+            ? null
+            : new AudiobookshelfUploadTarget(
+                AudiobookshelfUploadPath.NormalizeDestination(settings.BaseUrl), settings.LibraryId, settings.FolderId);
+
+    public async Task<UploadedItemLookup> FindUploadedItemAsync(AudiobookshelfUploadIdentity identity, CancellationToken cancellationToken)
+    {
+        // Anything short of a clean, complete, readable listing is "undeterminable" or throws, never "none": an unreadable library
+        // says nothing about whether the upload landed, and "none" is what allows a confirmed retry to upload again.
+        var settings = await settingsStore.FindAsync(cancellationToken);
+        var (client, baseUrl) = await TryCreateAuthorizedClientAsync(cancellationToken);
+        if (client is null || settings is null)
+        {
+            throw new InvalidOperationException("Audiobookshelf is not fully configured.");
+        }
+
+        using (client)
+        {
+            if (TargetOf(settings)?.Destination != identity.Target.Destination)
+            {
+                return UploadedItemLookup.Undeterminable(
+                    "The Audiobookshelf server address was changed after this upload was sent, and the configured credentials belong to the new address.");
+            }
+
+            var expected = AudiobookshelfUploadPath.TryPredict(identity.Title, identity.Author, out var exactPrediction);
+            if (expected is null)
+            {
+                return UploadedItemLookup.Undeterminable(
+                    "The title or author contains characters Audiobookshelf may rewrite in a folder name (or is very long), so the folder it created cannot be worked out reliably.");
+            }
+
+            using var response = await client.GetAsync(
+                $"{baseUrl}/api/libraries/{Uri.EscapeDataString(identity.Target.LibraryId)}/items", cancellationToken);
+            response.EnsureSuccessStatusCode();
+            var root = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            var results = root?["results"]?.AsArray()
+                ?? throw new InvalidOperationException("Audiobookshelf returned a library listing that could not be read.");
+
+            if (root?["total"] is JsonValue total && total.TryGetValue<int>(out var totalCount) && totalCount > results.Count)
+            {
+                return UploadedItemLookup.Undeterminable(
+                    $"Audiobookshelf listed {results.Count} of {totalCount} items, so the rest could not be checked.");
+            }
+
+            return Classify(results, identity.Target, expected, exactPrediction);
+        }
+    }
+
+    /// <summary>
+    /// Decides from a complete library listing. An item is ours only when it is in this upload's own library and folder and its
+    /// folder path is exactly the predicted one. Anything that merely looks similar, or lacks the fields that identify an item,
+    /// blocks an "absent" answer instead of being guessed at.
+    /// </summary>
+    private static UploadedItemLookup Classify(
+        JsonArray items, AudiobookshelfUploadTarget target, IReadOnlyList<IReadOnlyList<string>> expected, bool exactPrediction)
+    {
+        var found = new List<string>();
+        var near = 0;
+        var unreadable = 0;
+        foreach (var item in items)
+        {
+            var id = item?["id"]?.GetValue<string>();
+            var relPath = item?["relPath"]?.GetValue<string>();
+            if (item is null || string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(relPath))
+            {
+                unreadable++;
+                continue;
+            }
+
+            var segments = relPath.Replace('\\', '/').Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var folderId = item["folderId"]?.GetValue<string>();
+            var libraryId = item["libraryId"]?.GetValue<string>();
+            var sameFolder = string.IsNullOrWhiteSpace(folderId) ? (bool?)null : string.Equals(folderId, target.FolderId, StringComparison.Ordinal);
+            var sameLibrary = string.IsNullOrWhiteSpace(libraryId) ? (bool?)null : string.Equals(libraryId, target.LibraryId, StringComparison.Ordinal);
+            if (sameFolder == false || sameLibrary == false)
+            {
+                // Another library or upload folder: its paths say nothing about this upload.
+                continue;
+            }
+
+            if (expected.Any(path => segments.SequenceEqual(path, StringComparer.Ordinal)))
+            {
+                if (sameFolder is null || sameLibrary is null)
+                {
+                    // The right path, but nothing says it is in the right library and folder: the same path under another
+                    // folder is a different item, so this is not evidence either way.
+                    unreadable++;
+                    continue;
+                }
+
+                found.Add(id);
+            }
+            else if (expected.Any(path => segments.Length == path.Count && SameNameDifferingOnlyInCaseOrForm(segments, path)))
+            {
+                near++;
+            }
+        }
+
+        if (found.Count == 1 && near == 0)
+        {
+            return UploadedItemLookup.Found(found[0]);
+        }
+
+        if (found.Count > 0 || near > 0)
+        {
+            return UploadedItemLookup.Ambiguous(
+                $"{found.Count} item(s) stored exactly there and {near} stored under a name that differs only in letter case or Unicode form.");
+        }
+
+        if (unreadable > 0)
+        {
+            return UploadedItemLookup.Undeterminable(
+                $"{unreadable} library item(s) did not report their folder, library or path, so the listing cannot rule this upload out.");
+        }
+
+        return exactPrediction
+            ? UploadedItemLookup.NotFound()
+            : UploadedItemLookup.Undeterminable(
+                "The folder name contains a colon, which Audiobookshelf rewrites in a way that is not documented in detail, so an absent folder does not prove the upload did not land.");
+    }
+
+    private static bool SameNameDifferingOnlyInCaseOrForm(string[] actual, IReadOnlyList<string> expected)
+    {
+        for (var index = 0; index < actual.Length; index++)
+        {
+            if (!string.Equals(
+                    actual[index].Normalize(System.Text.NormalizationForm.FormC),
+                    expected[index].Normalize(System.Text.NormalizationForm.FormC),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string Truncate(string value, int maxLength) => value.Length <= maxLength ? value : value[..maxLength];
+
     public async Task<bool> DeleteItemHardAsync(string itemId, CancellationToken cancellationToken)
     {
         var (client, baseUrl) = await TryCreateAuthorizedClientAsync(cancellationToken);
@@ -145,19 +292,28 @@ public sealed class AudiobookshelfApiClient(
         string title,
         string? author,
         CancellationToken cancellationToken) =>
-        UploadAsync([(content, filename)], title, author, cancellationToken);
+        UploadAsync([(content, filename)], title, author, expectedTarget: null, cancellationToken);
 
     public Task<AudiobookshelfUploadResult> UploadBundleAsync(
         IReadOnlyList<(Stream Content, string Filename)> tracks,
         string title,
         string? author,
         CancellationToken cancellationToken) =>
-        UploadAsync(tracks, title, author, cancellationToken);
+        UploadAsync(tracks, title, author, expectedTarget: null, cancellationToken);
+
+    public Task<AudiobookshelfUploadResult> UploadToTargetAsync(
+        Stream content, string filename, AudiobookshelfUploadIdentity identity, CancellationToken cancellationToken) =>
+        UploadAsync([(content, filename)], identity.Title, identity.Author, identity.Target, cancellationToken);
+
+    public Task<AudiobookshelfUploadResult> UploadBundleToTargetAsync(
+        IReadOnlyList<(Stream Content, string Filename)> tracks, AudiobookshelfUploadIdentity identity, CancellationToken cancellationToken) =>
+        UploadAsync(tracks, identity.Title, identity.Author, identity.Target, cancellationToken);
 
     private async Task<AudiobookshelfUploadResult> UploadAsync(
         IReadOnlyList<(Stream Content, string Filename)> tracks,
         string title,
         string? author,
+        AudiobookshelfUploadTarget? expectedTarget,
         CancellationToken cancellationToken)
     {
         var settings = await settingsStore.FindAsync(cancellationToken);
@@ -166,6 +322,14 @@ public sealed class AudiobookshelfApiClient(
             !settings.HasApiToken)
         {
             return new AudiobookshelfUploadResult(false, null, "Audiobookshelf is not fully configured.");
+        }
+
+        // The destination was recorded before this was sent. If the settings moved in between, nothing is sent: an upload that
+        // was recorded for one library must never land in another.
+        if (expectedTarget is not null && TargetOf(settings) != expectedTarget)
+        {
+            return new AudiobookshelfUploadResult(
+                false, null, "The Audiobookshelf destination changed before the upload was sent, so nothing was uploaded.");
         }
 
         var token = await ResolveTokenAsync(settings.ProtectedApiToken!, settings.ApiTokenFormatVersion);
@@ -203,7 +367,10 @@ public sealed class AudiobookshelfApiClient(
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            return new AudiobookshelfUploadResult(false, null, $"Upload failed with status {(int)response.StatusCode}.");
+            // The status and Audiobookshelf's own words are kept apart from the summary so the caller can tell a permission
+            // refusal (403) from a server error (5xx) and explain each; the body is only ever shown sanitized and truncated.
+            return new AudiobookshelfUploadResult(
+                false, null, $"Upload failed with status {(int)response.StatusCode}.", (int)response.StatusCode, Truncate(body, 500));
         }
 
         return new AudiobookshelfUploadResult(true, ExtractItemId(body), null);

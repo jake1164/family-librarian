@@ -69,7 +69,15 @@ internal static class AudiobookshelfSettingsEndpoints
             ? (await service.TestConnectionAsync(cancellationToken)).Outcome
             : await service.TestConfigurationAsync(
                 request!.BaseUrl, request.LibraryId, request.FolderId, request.ApiToken, cancellationToken);
-        return Results.Ok(new PublishingConnectionTestResponse(outcome.Succeeded, outcome.Message));
+
+        // The test only speaks for the first three checks; the fourth is how the last real publish went.
+        var latest = (await service.GetStatusAsync(cancellationToken)).LatestPublishOutcome;
+        var readiness = outcome.Readiness;
+        return Results.Ok(new PublishingConnectionTestResponse(
+            outcome.Succeeded,
+            outcome.Message,
+            Checks: ToChecks(AudiobookshelfReadinessSummary.Build(
+                readiness?.Connection, readiness?.LibraryAccess, readiness?.UploadPermission, readiness, latest))));
     }
 
     private static async Task<IResult> DiscoverAudiobookshelfLibrariesAsync(
@@ -109,5 +117,14 @@ internal static class AudiobookshelfSettingsEndpoints
         status.ApiTokenSetAtUtc,
         status.LastTestedAtUtc,
         status.LastTestSucceeded,
-        status.LastTestMessage);
+        status.LastTestMessage,
+        ToChecks(AudiobookshelfReadinessSummary.Build(
+            status.LastConnectionResult,
+            status.LastLibraryAccessResult,
+            status.LastUploadPermissionResult,
+            null,
+            status.LatestPublishOutcome)));
+
+    private static PublishingReadinessCheckResponse[] ToChecks(IReadOnlyList<PublishingReadinessCheck> checks) =>
+        [.. checks.Select(check => new PublishingReadinessCheckResponse(check.Capability, check.Result, check.Detail))];
 }

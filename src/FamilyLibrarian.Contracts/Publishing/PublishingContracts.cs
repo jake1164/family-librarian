@@ -9,7 +9,11 @@ public sealed record PublishingConnectionTestResponse(
     bool Succeeded,
     string Message,
     bool RequiresSftpHostKeyTrust = false,
-    string? SftpHostKeyFingerprint = null);
+    string? SftpHostKeyFingerprint = null,
+    IReadOnlyList<PublishingReadinessCheckResponse>? Checks = null);
+
+/// <summary>One named readiness result: Passed, Failed, Unverified or NotChecked, with what it means.</summary>
+public sealed record PublishingReadinessCheckResponse(string Capability, string Result, string Detail);
 
 public sealed record TrustSftpHostKeyRequest(string Fingerprint);
 
@@ -103,7 +107,8 @@ public sealed record AudiobookshelfSettingsResponse(
     DateTimeOffset? ApiTokenSetAtUtc,
     DateTimeOffset? LastTestedAtUtc,
     bool? LastTestSucceeded,
-    string? LastTestMessage);
+    string? LastTestMessage,
+    IReadOnlyList<PublishingReadinessCheckResponse>? Readiness = null);
 
 public sealed record SetAudiobookshelfSettingsRequest(
     string? BaseUrl, string? PublicUrl, string? LibraryId, string? FolderId);
@@ -152,7 +157,8 @@ public sealed record AudiobookshelfDeliveryResponse(
     string? ExternalItemId,
     string? FailureReason,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset? CompletedAtUtc);
+    DateTimeOffset? CompletedAtUtc,
+    string? ExternalItemUrl = null);
 
 public sealed record DeliveryAttemptResponse(
     Guid Id,

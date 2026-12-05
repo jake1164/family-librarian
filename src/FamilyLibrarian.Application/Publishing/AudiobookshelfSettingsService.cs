@@ -13,14 +13,15 @@ public sealed class AudiobookshelfSettingsService(
     IAudiobookshelfLibraryDiscoveryClient libraryDiscoveryClient,
     IAuditWriter audit,
     ICurrentUser currentUser,
-    IClock clock)
+    IClock clock,
+    IAudiobookshelfDeliveryRepository? deliveries = null)
 {
     private const string ApiTokenPurpose = PublishingSecretPurposes.AudiobookshelfApiToken;
 
     public async Task<AudiobookshelfStatus> GetStatusAsync(CancellationToken cancellationToken)
     {
         var settings = await store.FindAsync(cancellationToken);
-        return ToStatus(settings);
+        return await StatusAsync(settings, cancellationToken);
     }
 
     /// <summary>
@@ -77,7 +78,7 @@ public sealed class AudiobookshelfSettingsService(
             new { Destination = "audiobookshelf", Enabled = isEnabled },
             cancellationToken);
 
-        return AudiobookshelfCommandResult.Success(ToStatus(settings));
+        return AudiobookshelfCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     public async Task<AudiobookshelfCommandResult> SetSettingsAsync(
@@ -94,7 +95,7 @@ public sealed class AudiobookshelfSettingsService(
             new { Destination = "audiobookshelf" },
             cancellationToken);
 
-        return AudiobookshelfCommandResult.Success(ToStatus(settings));
+        return AudiobookshelfCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     public async Task<AudiobookshelfCommandResult> SetApiTokenAsync(
@@ -122,7 +123,7 @@ public sealed class AudiobookshelfSettingsService(
             new { Destination = "audiobookshelf", Field = ApiTokenPurpose },
             cancellationToken);
 
-        return AudiobookshelfCommandResult.Success(ToStatus(settings));
+        return AudiobookshelfCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     public async Task<AudiobookshelfCommandResult> ClearApiTokenAsync(
@@ -139,7 +140,7 @@ public sealed class AudiobookshelfSettingsService(
             new { Destination = "audiobookshelf" },
             cancellationToken);
 
-        return AudiobookshelfCommandResult.Success(ToStatus(settings));
+        return AudiobookshelfCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     /// <summary>
@@ -155,13 +156,20 @@ public sealed class AudiobookshelfSettingsService(
         var outcome = await connectionTester.TestAsync(settings, cancellationToken);
         await RecordTestAsync(settings, outcome, cancellationToken);
 
-        return new AudiobookshelfConnectionTestResult(ToStatus(settings), outcome);
+        return new AudiobookshelfConnectionTestResult(await StatusAsync(settings, cancellationToken), outcome);
     }
 
     private async Task RecordTestAsync(
         AudiobookshelfSettings settings, ConnectionTestOutcome outcome, CancellationToken cancellationToken)
     {
-        settings.RecordTestResult(outcome.Succeeded, outcome.Message, currentUser.UserId, clock.UtcNow);
+        settings.RecordTestResult(
+            outcome.Succeeded,
+            outcome.Message,
+            currentUser.UserId,
+            clock.UtcNow,
+            outcome.Readiness?.Connection,
+            outcome.Readiness?.LibraryAccess,
+            outcome.Readiness?.UploadPermission);
         await store.SaveChangesAsync(cancellationToken);
 
         await audit.WriteAsync(
@@ -273,6 +281,13 @@ public sealed class AudiobookshelfSettingsService(
         return await libraryDiscoveryClient.ListLibrariesAsync(baseUrl.Trim(), token, cancellationToken);
     }
 
+    /// <summary>The settings plus how the most recent real publish went, which no connection test can tell.</summary>
+    private async Task<AudiobookshelfStatus> StatusAsync(AudiobookshelfSettings? settings, CancellationToken cancellationToken)
+    {
+        var latest = deliveries is null ? null : await deliveries.FindLatestOutcomeAsync(cancellationToken);
+        return ToStatus(settings) with { LatestPublishOutcome = latest };
+    }
+
     private static AudiobookshelfStatus ToStatus(AudiobookshelfSettings? settings) => settings is null
         ? new AudiobookshelfStatus(false, null, null, null, null, false, null, null, null, null, null)
         : new AudiobookshelfStatus(
@@ -286,7 +301,10 @@ public sealed class AudiobookshelfSettingsService(
             settings.ApiTokenSetAtUtc,
             settings.LastTestedAtUtc,
             settings.LastTestSucceeded,
-            settings.LastTestMessage);
+            settings.LastTestMessage,
+            settings.LastConnectionResult,
+            settings.LastLibraryAccessResult,
+            settings.LastUploadPermissionResult);
 
     private static string? BuildHint(string value) => value.Length <= 4 ? null : value[^4..];
 

@@ -76,6 +76,20 @@ public sealed class RequestFormatProgressTests
     }
 
     [TestMethod]
+    public void AnAudiobookshelfDeliveryHeldForReviewNeedsTheLibrariansAttentionWithoutDestinationDetails()
+    {
+        var result = RequestFormatProgress.Describe(
+            MediaAssetStorageState.Trusted,
+            SecurityEvaluationStatus.Passed,
+            null,
+            AudiobookshelfDeliveryStatus.NeedsReview);
+
+        Assert.IsNotNull(result);
+        Assert.AreEqual("PublishingNeedsAttention", result.Code);
+        Assert.DoesNotContain("upload", result.Description, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [TestMethod]
     public void AWaitingProviderJobIsShownAsAwaitingProviderActionRegardlessOfPhase()
     {
         var result = RequestFormatProgress.Describe(

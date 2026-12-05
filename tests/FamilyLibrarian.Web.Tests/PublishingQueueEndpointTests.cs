@@ -204,6 +204,229 @@ public sealed class PublishingQueueEndpointTests
         Assert.IsTrue(Math.Abs((next.Value - now.AddMinutes(2)).TotalMilliseconds) < 1);
     }
 
+    [TestMethod]
+    public async Task ALostAudiobookUploadIsHeldReconciledAndLinkedThroughTheConfiguredBasePath()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var abs = new ScriptedAudiobookshelfApiClient
+        {
+            UploadResult = new AudiobookshelfUploadResult(false, null, "Upload failed with status 500.", 500, "no files provided, or upload directory already exists")
+        };
+        await using var factory = ScriptedFactory(fixture, abs);
+        using var client = await SignedInAdminAsync(factory);
+        await ConfigureAudiobookshelfAsync(client, "https://media.example.test/audiobookshelf/");
+        var (requestId, formatId) = await CreateAudiobookRequestAsync(client);
+
+        await ManualImportAudiobookAndApproveAsync(client, requestId, formatId);
+
+        var held = (await GetQueueAsync(client)).Deliveries.Single(entry => entry.RequestId == requestId);
+        Assert.AreEqual("NeedsReview", held.Status);
+        StringAssert.Contains(held.FailureReason, "not known whether the upload arrived");
+        Assert.IsNull(held.ExternalItemUrl, "Nothing is linked until the item is known to be there.");
+
+        // Recheck while Audiobookshelf has not listed the upload yet: nothing is found and nothing is sent again.
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.PostAsync(RecheckPath(held.Id, false), null)).StatusCode);
+        Assert.AreEqual("NeedsReview", (await GetQueueAsync(client)).Deliveries.Single(entry => entry.Id == held.Id).Status);
+        Assert.AreEqual(1, abs.UploadCount);
+
+        // The scan finished: the item in the exact upload folder is ours, and the link keeps the base path.
+        abs.UploadedItem = BookMatchResult.Match(new CandidateBook("li_ours", "The Hobbit", "J. R. R. Tolkien"));
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.PostAsync(RecheckPath(held.Id, false), null)).StatusCode);
+
+        var delivered = (await GetQueueAsync(client)).Deliveries.Single(entry => entry.Id == held.Id);
+        Assert.AreEqual("Delivered", delivered.Status);
+        Assert.AreEqual("li_ours", delivered.ExternalItemId);
+        Assert.AreEqual("https://media.example.test/audiobookshelf/item/li_ours", delivered.ExternalItemUrl);
+        Assert.AreEqual(1, abs.UploadCount, "The lost response was never turned into a second upload.");
+    }
+
+    [TestMethod]
+    public async Task AnUncertainUploadIsLookedForWhereItWentAndNeverRetargetedByLaterSettings()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var abs = new ScriptedAudiobookshelfApiClient
+        {
+            UploadResult = new AudiobookshelfUploadResult(false, null, "Upload failed with status 500.", 500, "no files provided, or upload directory already exists")
+        };
+        await using var factory = ScriptedFactory(fixture, abs);
+        using var client = await SignedInAdminAsync(factory);
+        await ConfigureAudiobookshelfAsync(client, null);
+        var (requestId, formatId) = await CreateAudiobookRequestAsync(client);
+        await ManualImportAudiobookAndApproveAsync(client, requestId, formatId);
+        var held = (await GetQueueAsync(client)).Deliveries.Single(entry => entry.RequestId == requestId);
+        Assert.AreEqual("NeedsReview", held.Status);
+
+        // The destination and name the upload was sent as are stored with the delivery, before the upload went out.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var stored = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Deliveries.SingleAsync(entry => entry.Id == held.Id);
+            Assert.AreEqual("https://abs.example.test", stored.UploadDestination);
+            Assert.AreEqual("lib-1", stored.UploadLibraryId);
+            Assert.AreEqual("folder-1", stored.UploadFolderId);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(stored.UploadTitle));
+        }
+
+        // The administrator later points Audiobookshelf at another library. A confirmed retry must not follow it there.
+        abs.Target = new AudiobookshelfUploadTarget("https://abs.example.test", "another-library", "folder-1");
+        abs.UploadResult = new AudiobookshelfUploadResult(true, "li_elsewhere", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.PostAsync(RecheckPath(held.Id, true), null)).StatusCode);
+
+        var stillHeld = (await GetQueueAsync(client)).Deliveries.Single(entry => entry.Id == held.Id);
+        Assert.AreEqual("NeedsReview", stillHeld.Status);
+        StringAssert.Contains(stillHeld.FailureReason, "was changed after this upload was sent");
+        Assert.AreEqual(1, abs.UploadCount, "Nothing was uploaded to the new library.");
+        Assert.AreEqual("lib-1", abs.LookupIdentities.Last().Target.LibraryId, "The original library is the one searched.");
+
+        // With the original destination back and the item listed, the lost upload is recognised, not repeated.
+        abs.Target = new AudiobookshelfUploadTarget("https://abs.example.test", "lib-1", "folder-1");
+        abs.UploadedItem = BookMatchResult.Match(new CandidateBook("li_original", "x", "y"));
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.PostAsync(RecheckPath(held.Id, false), null)).StatusCode);
+        Assert.AreEqual("Delivered", (await GetQueueAsync(client)).Deliveries.Single(entry => entry.Id == held.Id).Status);
+        Assert.AreEqual(1, abs.UploadCount);
+    }
+
+    [TestMethod]
+    public async Task ARefusedAudiobookUploadExplainsThePermissionAndRetryPublishingDelivers()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var abs = new ScriptedAudiobookshelfApiClient
+        {
+            UploadResult = new AudiobookshelfUploadResult(false, null, "Upload failed with status 403.", 403, "A user with upload permissions is required")
+        };
+        await using var factory = ScriptedFactory(fixture, abs);
+        using var client = await SignedInAdminAsync(factory);
+        await ConfigureAudiobookshelfAsync(client, null);
+        var (requestId, formatId) = await CreateAudiobookRequestAsync(client);
+
+        await ManualImportAudiobookAndApproveAsync(client, requestId, formatId);
+
+        var failed = (await GetQueueAsync(client)).Deliveries.Single(entry => entry.RequestId == requestId);
+        Assert.AreEqual("Failed", failed.Status);
+        StringAssert.Contains(failed.FailureReason, "Can Upload");
+        StringAssert.Contains(failed.FailureReason, "Retry publishing");
+
+        abs.UploadResult = new AudiobookshelfUploadResult(true, "li_fixed", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.PostAsync(RecheckPath(failed.Id, false), null)).StatusCode);
+
+        var delivered = (await GetQueueAsync(client)).Deliveries.Single(entry => entry.Id == failed.Id);
+        Assert.AreEqual("Delivered", delivered.Status);
+        Assert.AreEqual("https://abs.example.test/item/li_fixed", delivered.ExternalItemUrl);
+        Assert.AreEqual(2, abs.UploadCount);
+    }
+
+    [TestMethod]
+    public async Task TwoAdministratorsConfirmingAtOnceUploadAHeldAudiobookOnlyOnce()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var abs = new ScriptedAudiobookshelfApiClient
+        {
+            UploadResult = new AudiobookshelfUploadResult(false, null, "Upload failed with status 502.", 502, "bad gateway")
+        };
+        await using var factory = ScriptedFactory(fixture, abs);
+        using var client = await SignedInAdminAsync(factory);
+        await ConfigureAudiobookshelfAsync(client, null);
+        var (requestId, formatId) = await CreateAudiobookRequestAsync(client);
+        await ManualImportAudiobookAndApproveAsync(client, requestId, formatId);
+        var held = (await GetQueueAsync(client)).Deliveries.Single(entry => entry.RequestId == requestId);
+        Assert.AreEqual("NeedsReview", held.Status);
+        abs.UploadResult = new AudiobookshelfUploadResult(true, "li_once", null);
+        abs.UploadDelay = TimeSpan.FromMilliseconds(250);
+
+        var responses = await Task.WhenAll(
+            client.PostAsync(RecheckPath(held.Id, true), null),
+            client.PostAsync(RecheckPath(held.Id, true), null));
+
+        Assert.IsTrue(responses.All(response => response.StatusCode == HttpStatusCode.NoContent));
+        Assert.AreEqual(2, abs.UploadCount, "One failed attempt plus exactly one confirmed retry.");
+        Assert.AreEqual("Delivered", (await GetQueueAsync(client)).Deliveries.Single(entry => entry.Id == held.Id).Status);
+    }
+
+    [TestMethod]
+    public async Task ARecheckOfAnUnknownDeliveryIsNotFound()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        using var client = await fixture.CreateAdminClientAsync();
+        client.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(client));
+
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.PostAsync(RecheckPath(Guid.NewGuid(), true), null)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task TheDestinationReportsEachReadinessCheckSeparatelyAndNeverAGreenCheckForAnUnverifiedUpload()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        await using var factory = new FamilyLibrarianAppFactory(fixture.ConnectionString, services =>
+        {
+            services.RemoveAll<IAudiobookshelfConnectionTester>();
+            services.AddSingleton<IAudiobookshelfConnectionTester>(new ReadOnlyEvidenceTester());
+        });
+        using var client = await SignedInAdminAsync(factory);
+        await ConfigureAudiobookshelfAsync(client, null);
+
+        var test = await (await client.PostAsync("/api/v1/admin/publishing/audiobookshelf/test", null))
+            .Content.ReadFromJsonAsync<PublishingConnectionTestResponse>();
+        var saved = await client.GetFromJsonAsync<AudiobookshelfSettingsResponse>("/api/v1/admin/publishing/audiobookshelf/");
+
+        foreach (var checks in new[] { test!.Checks, saved!.Readiness })
+        {
+            Assert.IsNotNull(checks);
+            // The first three come from the read-only test; the fourth is how real deliveries went (the fixture's database is shared,
+            // so only its presence and independence from the test are asserted).
+            Assert.AreEqual(
+                "Connection and sign-in=Passed;Library access=Passed;Upload permission=Unverified",
+                string.Join(";", checks.Take(3).Select(check => $"{check.Capability}={check.Result}")));
+            Assert.AreEqual("Publishing", checks[3].Capability);
+            Assert.HasCount(4, checks);
+        }
+    }
+
+    private static string RecheckPath(Guid deliveryId, bool confirm) =>
+        $"/api/v1/admin/publishing/deliveries/{deliveryId}/recheck?confirmPossibleDuplicate={confirm.ToString().ToLowerInvariant()}";
+
+    private static Task<PublishingQueueResponse> GetQueueAsync(HttpClient client) =>
+        client.GetFromJsonAsync<PublishingQueueResponse>("/api/v1/admin/publishing/queue")!;
+
+    private static FamilyLibrarianAppFactory ScriptedFactory(WebTestFixture fixture, ScriptedAudiobookshelfApiClient abs) =>
+        new(fixture.ConnectionString, services =>
+        {
+            services.RemoveAll<IAudiobookshelfApiClient>();
+            services.AddSingleton<IAudiobookshelfApiClient>(abs);
+        });
+
+    private static async Task<HttpClient> SignedInAdminAsync(FamilyLibrarianAppFactory factory)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsAdminAsync(client);
+        client.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(client));
+        return client;
+    }
+
+    private static async Task ConfigureAudiobookshelfAsync(HttpClient client, string? publicUrl)
+    {
+        (await client.PutAsJsonAsync(
+            "/api/v1/admin/publishing/audiobookshelf/",
+            new SetAudiobookshelfSettingsRequest("https://abs.example.test", publicUrl, "lib-1", "folder-1"))).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync(
+            "/api/v1/admin/publishing/audiobookshelf/api-token", new SetPublishingSecretRequest("a-test-token"))).EnsureSuccessStatusCode();
+        (await client.PostAsync("/api/v1/admin/publishing/audiobookshelf/test", null)).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync(
+            "/api/v1/admin/publishing/audiobookshelf/enabled", new SetPublishingEnabledRequest(true))).EnsureSuccessStatusCode();
+    }
+
+    /// <summary>Reports a passing read of the server and library, and an upload permission it could not read.</summary>
+    private sealed class ReadOnlyEvidenceTester : IAudiobookshelfConnectionTester
+    {
+        public Task<ConnectionTestOutcome> TestAsync(
+            FamilyLibrarian.Domain.Publishing.AudiobookshelfSettings settings, CancellationToken cancellationToken) =>
+            Task.FromResult(new ConnectionTestOutcome(
+                true,
+                "Connected and found the configured library. Upload permission: unverified.",
+                Readiness: new PublishingReadiness(
+                    FamilyLibrarian.Domain.Publishing.PublishingCheckResult.Passed,
+                    FamilyLibrarian.Domain.Publishing.PublishingCheckResult.Passed,
+                    FamilyLibrarian.Domain.Publishing.PublishingCheckResult.Unverified)));
+    }
+
     private static WebTestFixture? _fixture;
 
     [ClassInitialize]

@@ -49,9 +49,27 @@ public sealed class AudiobookshelfDeliveryRepository(AppDbContext database) : IA
 
     public async Task<IReadOnlyList<Guid>> ListAwaitingVerificationIdsAsync(CancellationToken cancellationToken) =>
         await database.Deliveries
-            .Where(delivery => delivery.Status == AudiobookshelfDeliveryStatus.Verifying)
+            .Where(delivery => delivery.Status == AudiobookshelfDeliveryStatus.Verifying
+                || delivery.Status == AudiobookshelfDeliveryStatus.NeedsReview
+                || delivery.Status == AudiobookshelfDeliveryStatus.Uploading)
             .Select(delivery => delivery.Id)
             .ToArrayAsync(cancellationToken);
+
+    public async Task ReloadAsync(AudiobookshelfDelivery delivery, CancellationToken cancellationToken) =>
+        await database.Entry(delivery).ReloadAsync(cancellationToken);
+
+    public async Task<AudiobookshelfDeliveryOutcome?> FindLatestOutcomeAsync(CancellationToken cancellationToken)
+    {
+        // Only deliveries that reached an outcome count: one still uploading says nothing yet. A held delivery has no
+        // completion time, so its creation time orders it.
+        var latest = await database.Deliveries.AsNoTracking()
+            .Where(delivery => delivery.Status != AudiobookshelfDeliveryStatus.Uploading
+                && delivery.Status != AudiobookshelfDeliveryStatus.Verifying)
+            .OrderByDescending(delivery => delivery.CompletedAtUtc ?? delivery.CreatedAtUtc)
+            .Select(delivery => new { delivery.Status, At = delivery.CompletedAtUtc ?? delivery.CreatedAtUtc })
+            .FirstOrDefaultAsync(cancellationToken);
+        return latest is null ? null : new AudiobookshelfDeliveryOutcome(latest.Status, latest.At);
+    }
 
     public void Add(AudiobookshelfDelivery delivery) => database.Deliveries.Add(delivery);
 

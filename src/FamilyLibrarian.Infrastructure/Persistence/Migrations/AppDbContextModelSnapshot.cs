@@ -4493,6 +4493,31 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("status");
 
+                    b.Property<string>("UploadAuthor")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasColumnName("upload_author");
+
+                    b.Property<string>("UploadDestination")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("upload_destination");
+
+                    b.Property<string>("UploadFolderId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("upload_folder_id");
+
+                    b.Property<string>("UploadLibraryId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("upload_library_id");
+
+                    b.Property<string>("UploadTitle")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasColumnName("upload_title");
+
                     b.Property<uint>("Version")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
@@ -4545,6 +4570,16 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_enabled");
 
+                    b.Property<string>("LastConnectionResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("last_connection_result");
+
+                    b.Property<string>("LastLibraryAccessResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("last_library_access_result");
+
                     b.Property<string>("LastTestMessage")
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)")
@@ -4557,6 +4592,11 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastTestedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_tested_at_utc");
+
+                    b.Property<string>("LastUploadPermissionResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("last_upload_permission_result");
 
                     b.Property<string>("LibraryId")
                         .HasMaxLength(128)

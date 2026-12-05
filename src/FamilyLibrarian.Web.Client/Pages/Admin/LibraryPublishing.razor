@@ -4,6 +4,7 @@
 @attribute [Authorize(Roles = "Admin")]
 @using FamilyLibrarian.Contracts.Publishing
 @using FamilyLibrarian.Web.Client.Publishing
+@using FamilyLibrarian.Web.Client.Theme
 @using Microsoft.AspNetCore.Authorization
 @inject LibraryPublishingApiClient PublishingApi
 @inject ISnackbar Snackbar
@@ -82,25 +83,56 @@ else
                             <MudText Typo="Typo.h6">@delivery.WorkTitle</MudText>
                         </MudLink>
                         <MudSpacer />
-                        <MudChip T="string" Size="Size.Small" Color="StatusColor(delivery.Status)">@delivery.Status</MudChip>
+                        <MudChip T="string" Size="Size.Small" Color="@MediaTypeVisuals.AudiobookshelfDeliveryColor(delivery.Status)">@MediaTypeVisuals.AudiobookshelfDeliveryLabel(delivery.Status)</MudChip>
                     </MudStack>
                     <MudText Typo="Typo.body2" Class="mt-1">
                         @delivery.OriginalFilename — staged @delivery.CreatedAtUtc.ToLocalTime().ToString("g")
-                        @if (!string.IsNullOrWhiteSpace(delivery.ExternalItemId))
+                        @if (!string.IsNullOrWhiteSpace(delivery.ExternalItemUrl))
+                        {
+                            <span> — <MudLink Href="@delivery.ExternalItemUrl" Target="_blank" rel="noopener noreferrer">Open in Audiobookshelf</MudLink></span>
+                        }
+                        else if (!string.IsNullOrWhiteSpace(delivery.ExternalItemId))
                         {
                             <span> — Audiobookshelf item @delivery.ExternalItemId</span>
                         }
                     </MudText>
                     @if (!string.IsNullOrWhiteSpace(delivery.FailureReason))
                     {
-                        <MudText Typo="Typo.caption" Color="Color.Error">@delivery.FailureReason</MudText>
+                        <MudText Typo="Typo.caption" Color="@(delivery.Status == "NeedsReview" ? Color.Warning : Color.Error)" Style="overflow-wrap: anywhere;">@delivery.FailureReason</MudText>
                     }
-                    @if (delivery.Status is "Verifying" or "Failed")
+                    @if (delivery.Status == "Failed")
                     {
-                        <MudButton Variant="Variant.Outlined" Class="mt-2" Disabled="@(busyId == delivery.Id)"
-                                   OnClick="@(() => RecheckDeliveryAsync(delivery.Id))">
-                            Recheck
+                        <MudButton Variant="Variant.Outlined" Class="mt-2" Disabled="@(busyId is not null)"
+                                   OnClick="@(() => RecheckDeliveryAsync(delivery.Id, false))">
+                            Retry publishing
                         </MudButton>
+                    }
+                    else if (delivery.Status is "Verifying" or "NeedsReview")
+                    {
+                        <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" Class="mt-2">
+                            <MudButton Variant="Variant.Outlined" Disabled="@(busyId is not null)"
+                                       OnClick="@(() => RecheckDeliveryAsync(delivery.Id, false))">
+                                Recheck
+                            </MudButton>
+                            @if (delivery.Status == "NeedsReview" && duplicateConfirmationId != delivery.Id)
+                            {
+                                <MudButton Variant="Variant.Text" Disabled="@(busyId is not null)"
+                                           OnClick="@(() => duplicateConfirmationId = delivery.Id)">
+                                    Retry publishing…
+                                </MudButton>
+                            }
+                        </MudStack>
+                        @if (delivery.Status == "NeedsReview" && duplicateConfirmationId == delivery.Id)
+                        {
+                            <MudAlert Severity="Severity.Warning" Class="mt-2">
+                                Audiobookshelf may already have this audiobook. Choose Recheck first, and look in Audiobookshelf. Family Librarian searches
+                                the library for it again before sending anything, and uploads only if it is still not there. Uploading again can
+                                create a duplicate if the first upload is just slow to appear.
+                                <MudButton Color="Color.Primary" Disabled="@(busyId is not null)"
+                                           OnClick="@(() => RecheckDeliveryAsync(delivery.Id, true))">Upload again if not found</MudButton>
+                                <MudButton Disabled="@(busyId is not null)" OnClick="@(() => duplicateConfirmationId = null)">Cancel</MudButton>
+                            </MudAlert>
+                        }
                     }
                 </MudPaper>
             }
@@ -208,6 +240,7 @@ else
     private Guid? busyId;
     private bool showOnlyAttention;
     private Guid? resendConfirmationId;
+    private Guid? duplicateConfirmationId;
 
     private IReadOnlyList<DeliveryAttemptResponse> AttemptHistory(Guid deliveryId) =>
         queue?.DeliveryAttempts.Where(a => a.DeliveryId == deliveryId).OrderByDescending(a => a.AttemptNumber).ToArray() ?? [];
@@ -276,12 +309,13 @@ else
         await LoadAsync();
     }
 
-    private async Task RecheckDeliveryAsync(Guid id)
+    private async Task RecheckDeliveryAsync(Guid id, bool confirmPossibleDuplicate)
     {
         busyId = id;
         try
         {
-            var succeeded = await PublishingApi.RecheckDeliveryAsync(id);
+            var succeeded = await PublishingApi.RecheckDeliveryAsync(id, confirmPossibleDuplicate);
+            duplicateConfirmationId = null;
             if (!succeeded)
             {
                 Snackbar.Failed("That recheck could not be completed.");

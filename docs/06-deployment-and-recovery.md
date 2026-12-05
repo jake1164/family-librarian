@@ -656,6 +656,23 @@ latest one. Repeated retry commands on an old attempt cannot create another send
 | Send outcome unknown | Submission may have succeeded. Check receipt and CWA activity before choosing a resend and confirming the possible duplicate (**Resend to Kindle** in Publishing activity). This state never automatically retries. |
 | Cancelled / Superseded | No send will be resumed from that row. Inspect the latest attempt and current target/account/participation settings. |
 
+#### Audiobookshelf deliveries that need review
+
+A delivery is **Needs review** when an upload may have reached Audiobookshelf but the answer was lost (a timeout, a dropped
+connection, a server error) or could not be trusted. Nothing is uploaded again by itself. **Recheck** looks for the item in the
+library, and only an item stored in exactly the folder that upload created, in the library and folder it was sent to, counts: the
+same title elsewhere does not. If the server address, library or upload folder has been changed since, or the title or author
+contains characters Audiobookshelf may rewrite in a folder name, or the library listing cannot be read completely, the delivery stays
+held and says why; restore the original destination and Recheck, or check Audiobookshelf yourself. A delivery recorded before the
+upload's destination was kept (an older "uploading" row) is held the same way. **Retry publishing…** uploads again only after you
+confirm a possible duplicate, only to the original destination, and only if the library is read completely and holds no such item.
+
+Only one publisher may work on an asset or bundle at a time, across hosts that share the database: an upload in progress on another
+host is left alone, and an "uploading" delivery nobody is working on is held for review rather than guessed at. This uses a
+PostgreSQL session lock, so the application must connect to PostgreSQL directly (a transaction-mode connection pooler such as
+PgBouncer does not keep it). If the database connection is lost during an upload, the delivery can be held for review while the
+upload finishes; Recheck then finds it.
+
 In **Publishing activity → Ebooks → Kindle**, administrators see the stored book
 title (or library reference for older untitled rows), recipient identity, attempt
 number, submission and receipt states, receipt time, supersession and automatic

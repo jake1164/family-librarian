@@ -59,6 +59,21 @@ checks of saved settings, not evidence of book import, SMTP success or device
 receipt. Show when a draft differs from the checked settings and keep the
 capabilities' results separate.
 
+Audiobookshelf's readiness list (`Publishing/PublishingReadinessChecks.razor`,
+colors and labels in `MediaTypeVisuals.ReadinessCheckColor` / `ReadinessCheckLabel`)
+keeps four results apart: **Connection and sign-in**, **Library access**, **Upload
+permission** and **Publishing** (the latest real outcome). Passed is green, failed
+is red, **Unverified** is amber, and not checked is neutral. Unverified means the
+server did not state the answer; never show it as passed. A passing read check does
+not imply upload permission, and nothing is uploaded to find out.
+
+Delivery rows in Publishing activity use `MediaTypeVisuals.AudiobookshelfDeliveryColor`
+/ `AudiobookshelfDeliveryLabel`. **Needs review** (amber) means an upload may have
+reached Audiobookshelf, so nothing is sent again automatically. A failed delivery
+offers **Retry publishing**; a delivery awaiting verification or needing review
+offers **Recheck**, and a needs-review item may also offer **Retry publishing…**,
+which states that the item could be uploaded twice before it can be confirmed.
+
 ## Availability badges are a separate vocabulary from status
 
 A search-result availability badge (`AvailabilityBadges` in

@@ -45,6 +45,65 @@ public sealed class AudiobookshelfSettingsServiceTests
     }
 
     [TestMethod]
+    public async Task EachReadinessCheckIsRecordedSeparatelyAndAnUnverifiedUploadPermissionDoesNotBlockTheConnection()
+    {
+        var context = new TestContext();
+        await context.SetSettingsAndTokenAsync();
+        context.ConnectionTester.NextOutcome = new ConnectionTestOutcome(
+            true,
+            "Connected.",
+            Readiness: new PublishingReadiness(
+                PublishingCheckResult.Passed, PublishingCheckResult.Passed, PublishingCheckResult.Unverified));
+
+        await context.Service.TestConnectionAsync(CancellationToken.None);
+
+        var status = await context.Service.GetStatusAsync(CancellationToken.None);
+        Assert.AreEqual(true, status.LastTestSucceeded);
+        Assert.AreEqual(PublishingCheckResult.Passed, status.LastConnectionResult);
+        Assert.AreEqual(PublishingCheckResult.Passed, status.LastLibraryAccessResult);
+        Assert.AreEqual(PublishingCheckResult.Unverified, status.LastUploadPermissionResult);
+        var checks = AudiobookshelfReadinessSummary.Build(
+            status.LastConnectionResult, status.LastLibraryAccessResult, status.LastUploadPermissionResult, null, status.LatestPublishOutcome);
+        Assert.AreEqual("Passed,Passed,Unverified,NotChecked", string.Join(",", checks.Select(check => check.Result)));
+    }
+
+    [TestMethod]
+    public async Task ChangingASettingClearsEveryRecordedReadinessCheck()
+    {
+        var context = new TestContext();
+        await context.SetSettingsAndTokenAsync();
+        context.ConnectionTester.NextOutcome = new ConnectionTestOutcome(
+            true,
+            "Connected.",
+            Readiness: new PublishingReadiness(
+                PublishingCheckResult.Passed, PublishingCheckResult.Passed, PublishingCheckResult.Passed));
+        await context.Service.TestConnectionAsync(CancellationToken.None);
+
+        await context.Service.SetSettingsAsync(context.BaseUrl, null, "another-library", null, CancellationToken.None);
+
+        var status = await context.Service.GetStatusAsync(CancellationToken.None);
+        Assert.IsNull(status.LastUploadPermissionResult, "A passed permission check must not outlive the settings it checked.");
+        Assert.IsNull(status.LastConnectionResult);
+    }
+
+    [TestMethod]
+    public void ThePublishingCheckComesFromRealDeliveriesNeverFromATest()
+    {
+        var none = AudiobookshelfReadinessSummary.Build(PublishingCheckResult.Passed, PublishingCheckResult.Passed, PublishingCheckResult.Passed, null, null);
+        var delivered = AudiobookshelfReadinessSummary.Build(
+            null, null, null, null, new AudiobookshelfDeliveryOutcome(AudiobookshelfDeliveryStatus.Delivered, Now));
+        var held = AudiobookshelfReadinessSummary.Build(
+            null, null, null, null, new AudiobookshelfDeliveryOutcome(AudiobookshelfDeliveryStatus.NeedsReview, Now));
+        var failed = AudiobookshelfReadinessSummary.Build(
+            null, null, null, null, new AudiobookshelfDeliveryOutcome(AudiobookshelfDeliveryStatus.Failed, Now));
+
+        Assert.AreEqual("NotChecked", none[3].Result, "Three green read checks never imply a publish worked.");
+        Assert.AreEqual("Passed", delivered[3].Result);
+        Assert.AreEqual("Unverified", held[3].Result);
+        Assert.AreEqual("Failed", failed[3].Result);
+    }
+
+    [TestMethod]
     public async Task ATestOfTheSavedValuesIsRecorded()
     {
         var context = new TestContext();

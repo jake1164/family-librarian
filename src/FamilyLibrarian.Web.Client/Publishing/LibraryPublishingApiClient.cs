@@ -17,8 +17,12 @@ public sealed class LibraryPublishingApiClient(HttpClient httpClient, Antiforger
     public Task<bool> RecheckLibraryImportAsync(Guid id, CancellationToken cancellationToken = default) =>
         PostAsync($"api/v1/admin/publishing/library-imports/{id}/recheck", cancellationToken);
 
-    public Task<bool> RecheckDeliveryAsync(Guid id, CancellationToken cancellationToken = default) =>
-        PostAsync($"api/v1/admin/publishing/deliveries/{id}/recheck", cancellationToken);
+    /// <summary>Retry publishing a failed delivery, or Recheck one awaiting the library or held for review.</summary>
+    public Task<bool> RecheckDeliveryAsync(
+        Guid id, bool confirmPossibleDuplicate = false, CancellationToken cancellationToken = default) =>
+        PostAsync(
+            $"api/v1/admin/publishing/deliveries/{id}/recheck?confirmPossibleDuplicate={confirmPossibleDuplicate.ToString().ToLowerInvariant()}",
+            cancellationToken);
 
     public Task<bool> RetryDeliveryAttemptAsync(Guid id, bool confirmPossibleDuplicate = false,
         CancellationToken cancellationToken = default) =>

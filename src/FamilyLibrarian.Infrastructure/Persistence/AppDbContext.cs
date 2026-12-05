@@ -1974,6 +1974,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(settings => settings.LastTestedAtUtc).HasColumnName("last_tested_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(settings => settings.LastTestSucceeded).HasColumnName("last_test_succeeded");
             entity.Property(settings => settings.LastTestMessage).HasColumnName("last_test_message").HasMaxLength(512);
+            entity.Property(settings => settings.LastConnectionResult).HasColumnName("last_connection_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.LastLibraryAccessResult).HasColumnName("last_library_access_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.LastUploadPermissionResult).HasColumnName("last_upload_permission_result").HasConversion<string>().HasMaxLength(16);
             entity.Property(settings => settings.UpdatedByUserId).HasColumnName("updated_by_user_id");
             entity.Property(settings => settings.CreatedAtUtc).HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(settings => settings.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
@@ -2016,6 +2019,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(delivery => delivery.FailureReason).HasColumnName("failure_reason").HasMaxLength(2_000);
             entity.Property(delivery => delivery.CreatedAtUtc).HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(delivery => delivery.CompletedAtUtc).HasColumnName("completed_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(delivery => delivery.UploadDestination).HasColumnName("upload_destination").HasMaxLength(512);
+            entity.Property(delivery => delivery.UploadLibraryId).HasColumnName("upload_library_id").HasMaxLength(128);
+            entity.Property(delivery => delivery.UploadFolderId).HasColumnName("upload_folder_id").HasMaxLength(128);
+            entity.Property(delivery => delivery.UploadTitle).HasColumnName("upload_title").HasMaxLength(1_024);
+            entity.Property(delivery => delivery.UploadAuthor).HasColumnName("upload_author").HasMaxLength(1_024);
             entity.Property(delivery => delivery.Version).HasColumnName("xmin").IsRowVersion();
 
             entity.HasIndex(delivery => delivery.AssetId);
