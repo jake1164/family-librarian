@@ -10,6 +10,10 @@ All notable changes to Family Librarian are documented here. Newest release at t
 - Being asked to confirm a copy (an unverified match, or a release that needs a look) is no longer recorded as a failed acquisition. It no longer adds a red "Failed" row to provider activity or counts toward source attention. A genuine failure is still recorded.
 - A copy a source has marked as blocked is now refused by the server before anything is sent to the source, for every route including an administrator's confirmed request, and is never chosen automatically. Nothing is recorded as a failure for it, and the copy stays visible with the source's reason.
 
+- Copies a source has blocked are now collapsed by default under an accurate count ("3 copies blocked by the source's policy") in **Copies that need your approval**. Open the count to see each copy's source, release details and the source's reason. A blocked copy has no request, approval or acquire button. The reason is what the source reported when it found the copy, with the time; it is not a live check, and the source decides again when a request is made.
+- Release sizes now use binary units and name them: 79,272,345 bytes reads **75.6 MiB**, not "75.6 MB". A missing size says "Size not provided". Exact byte counts are unchanged in storage and in what sources send. Older review candidates keep the size text they were saved with.
+- A saved supervised search keeps each copy's availability and the source's reason; no schema change was needed. A search saved before availability was kept reads as unknown, never as blocked or allowed.
+
 ---
 
 ## [v1.0.0-alpha.7.6] — 2026-12-02

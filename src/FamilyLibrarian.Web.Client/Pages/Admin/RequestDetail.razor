@@ -3,6 +3,7 @@
 @inherits LiveComponentBase
 @using FamilyLibrarian.Web.Client.Acquisition
 @using FamilyLibrarian.Web.Client.Catalog
+@using FamilyLibrarian.Web.Client.Formatting
 @using FamilyLibrarian.Contracts.Acquisition
 @using FamilyLibrarian.Web.Client.Providers
 @using FamilyLibrarian.Contracts.Providers
@@ -703,23 +704,9 @@
         if (!string.IsNullOrWhiteSpace(candidate.Language)) facts.Add(candidate.Language);
         if (candidate.PublicationYear is > 0) facts.Add($"Published {candidate.PublicationYear}");
         if (!string.IsNullOrWhiteSpace(candidate.Publisher)) facts.Add(candidate.Publisher);
-        if (candidate.SizeBytes is > 0) facts.Add(FormatDebugSize(candidate.SizeBytes.Value));
+        if (BinarySize.Describe(candidate.SizeBytes) is { } size) facts.Add(size);
         facts.Add($"ref: {candidate.ProviderResultId}");
         return string.Join(" · ", facts);
-    }
-
-    private static string FormatDebugSize(long sizeBytes)
-    {
-        const long kibibyte = 1024;
-        const long mebibyte = kibibyte * 1024;
-        const long gibibyte = mebibyte * 1024;
-        return sizeBytes switch
-        {
-            >= gibibyte => $"{sizeBytes / (double)gibibyte:0.#} GB",
-            >= mebibyte => $"{sizeBytes / (double)mebibyte:0.#} MB",
-            >= kibibyte => $"{sizeBytes / (double)kibibyte:0.#} KB",
-            _ => $"{sizeBytes} bytes"
-        };
     }
 
     private void StartFulfillmentOptionsLoad(Guid workId)

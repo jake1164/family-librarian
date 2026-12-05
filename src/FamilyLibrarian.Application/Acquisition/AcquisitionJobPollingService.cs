@@ -46,12 +46,7 @@ public sealed class AcquisitionJobPollingService(
     private const int BatchSize = 25;
     private static readonly TimeSpan DiskSpaceRecheckDelay = TimeSpan.FromMinutes(15);
 
-    private static string FormatBytes(long bytes) => bytes switch
-    {
-        >= 1L << 30 => $"{bytes / (double)(1L << 30):0.##} GiB",
-        >= 1L << 20 => $"{bytes / (double)(1L << 20):0.##} MiB",
-        _ => $"{bytes:N0} bytes"
-    };
+    private static string FormatBytes(long bytes) => Formatting.BinarySize.Format(bytes);
 
     public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
     {

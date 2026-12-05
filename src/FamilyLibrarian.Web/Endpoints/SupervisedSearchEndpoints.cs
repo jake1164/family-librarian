@@ -1,4 +1,5 @@
 using FamilyLibrarian.Application.Acquisition;
+using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Contracts.Acquisition;
 
 namespace FamilyLibrarian.Web.Endpoints;
@@ -56,6 +57,8 @@ internal static class SupervisedSearchEndpoints
                     candidate.ProviderResultId, candidate.Title, candidate.Author, candidate.ReleaseName,
                     candidate.Format, candidate.Language, candidate.SizeBytes, candidate.MatchBasis,
                     candidate.ReleaseConcern, candidate.InspectionUri, candidate.SourceSummary,
-                    candidate.RequiresApproval, candidate.Availability, candidate.Reason, candidate.CostState,
+                    candidate.RequiresApproval,
+                    // A search stored before availability was kept has none: that is unknown, never blocked or allowed.
+                    candidate.Availability ?? nameof(ProviderCandidateAvailability.Unknown), candidate.Reason, candidate.CostState,
                     candidate.CostSummary, candidate.CostBytes))]))]))]);
 }

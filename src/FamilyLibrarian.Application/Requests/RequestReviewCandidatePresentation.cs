@@ -42,7 +42,7 @@ public static class RequestReviewCandidatePresentation
 
         if (option.SizeBytes is > 0)
         {
-            facts.Add(FormatSize(option.SizeBytes.Value));
+            facts.Add(Formatting.BinarySize.Format(option.SizeBytes.Value));
         }
 
         if (option.AudiobookPart is { } part)
@@ -150,20 +150,5 @@ public static class RequestReviewCandidatePresentation
 
         var normalized = string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return normalized.Length <= maxLength ? normalized : normalized[..maxLength].TrimEnd() + "…";
-    }
-
-    private static string FormatSize(long sizeBytes)
-    {
-        const long kibibyte = 1024;
-        const long mebibyte = kibibyte * 1024;
-        const long gibibyte = mebibyte * 1024;
-
-        return sizeBytes switch
-        {
-            >= gibibyte => $"{sizeBytes / (double)gibibyte:0.#} GB",
-            >= mebibyte => $"{sizeBytes / (double)mebibyte:0.#} MB",
-            >= kibibyte => $"{sizeBytes / (double)kibibyte:0.#} KB",
-            _ => $"{sizeBytes.ToString(CultureInfo.InvariantCulture)} bytes"
-        };
     }
 }

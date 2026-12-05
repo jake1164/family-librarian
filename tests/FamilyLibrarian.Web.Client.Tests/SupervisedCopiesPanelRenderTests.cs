@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using FamilyLibrarian.Contracts.Acquisition;
 using FamilyLibrarian.Web.Client.Acquisition;
 using FamilyLibrarian.Web.Client.Authentication;
@@ -29,31 +30,115 @@ public sealed class SupervisedCopiesPanelRenderTests
     }
 
     [TestMethod]
-    public async Task ACopyIsShownWithTheSourcesOwnTermsAndABlockedOneCannotBeRequested()
+    public async Task ACopyIsShownWithTheSourcesOwnTermsAndABlockedOneHasNoActionAtAll()
     {
-        var html = await RenderAsync(new SupervisedSearchResponse(true,
-        [
-            new SupervisedFormatResponse(FormatId, "Ebook", true,
-            [
-                new SupervisedSourceResponse("example-source", "Example Source", DateTimeOffset.UtcNow, null, null, true,
-                [
-                    Candidate("The Salt Orchard", requiresApproval: true, availability: "Conditional",
-                        cost: "Counts against an allowance."),
-                    Candidate("The Salt Orchard second copy", requiresApproval: false, availability: "Blocked", cost: null)
-                ])
-            ])
-        ]));
+        var html = await RenderAsync(Response(
+            Candidate("The Salt Orchard", requiresApproval: true, availability: "Conditional", cost: "Counts against an allowance."),
+            Candidate("The Salt Orchard second copy", requiresApproval: false, availability: "Blocked", cost: null,
+                reason: "Excluded by this source's policy.")));
 
         StringAssert.Contains(html, "Copies that need your approval");
         StringAssert.Contains(html, "Search again");
         StringAssert.Contains(html, "Example Source");
         StringAssert.Contains(html, "Request for approval");
         StringAssert.Contains(html, "Counts against an allowance.");
-        StringAssert.Contains(html, "4 KB", "A small file is not shown as 0 MB.");
-        StringAssert.Contains(html, "The source says this copy cannot be downloaded.");
+        StringAssert.Contains(html, "4 KiB", "A small file is not shown as 0 MiB.");
         StringAssert.Contains(html, "rel=\"noopener noreferrer\"");
-        // Only the blocked copy's button is disabled.
-        Assert.AreEqual(1, Occurrences(html, "disabled"));
+        // Nothing is disabled: the blocked copy has no button to disable, rather than a dead one.
+        Assert.AreEqual(0, Occurrences(html, "disabled"));
+        Assert.AreEqual(1, ActionButtons(html), "Only the permitted copy has an action.");
+        Assert.IsFalse(Blocked(html).Contains("<button", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
+    public async Task BlockedCopiesAreCollapsedUnderAnAccurateCountWithTheirSourceDetailsAndReasons()
+    {
+        var html = await RenderAsync(Response(
+            Candidate("Permitted one", requiresApproval: true, availability: "Conditional", cost: null),
+            Candidate("Blocked one", requiresApproval: true, availability: "Blocked", cost: null,
+                reason: "Excluded marker [VIP]", release: "Blocked.One.[VIP].epub"),
+            Candidate("Permitted two", requiresApproval: false, availability: "Available", cost: null),
+            Candidate("Blocked two", requiresApproval: true, availability: "Blocked", cost: null, reason: null),
+            Candidate("Blocked three", requiresApproval: true, availability: "blocked", cost: null,
+                reason: "No cost policy is set.")));
+
+        var blocked = Blocked(html);
+        StringAssert.Contains(html, "<summary>3 copies blocked by the source&#x27;s policy</summary>");
+        StringAssert.Contains(html, "data-blocked-candidates=\"3\"");
+        Assert.IsFalse(IsOpen(html), "Blocked copies start collapsed.");
+
+        // Permitted copies stay prominent, outside the disclosure and with their actions.
+        Assert.IsFalse(blocked.Contains("Permitted", StringComparison.Ordinal));
+        StringAssert.Contains(html, "Permitted one");
+        StringAssert.Contains(html, "Permitted two");
+        Assert.AreEqual(2, ActionButtons(html));
+
+        // Blocked copies keep source identity, release details and the sanitized reason, and offer no action.
+        foreach (var title in new[] { "Blocked one", "Blocked two", "Blocked three" })
+        {
+            StringAssert.Contains(blocked, title);
+        }
+
+        StringAssert.Contains(blocked, "From Example Source");
+        StringAssert.Contains(blocked, "Release: Blocked.One.[VIP].epub");
+        StringAssert.Contains(blocked, "Open source record");
+        StringAssert.Contains(blocked, "Blocked: Excluded marker [VIP]");
+        StringAssert.Contains(blocked, "Blocked: No cost policy is set.");
+        StringAssert.Contains(blocked, "Blocked: the source gave no reason.");
+        StringAssert.Contains(blocked, "Reported ");
+        StringAssert.Contains(blocked, "the source decides again whenever a request is made");
+        Assert.IsFalse(blocked.Contains("Request for approval", StringComparison.Ordinal));
+        Assert.IsFalse(blocked.Contains("Download this copy", StringComparison.Ordinal));
+        Assert.IsFalse(blocked.Contains("<button", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
+    public async Task ASingleBlockedCopyIsCountedInTheSingular()
+    {
+        var html = await RenderAsync(Response(
+            Candidate("Only", requiresApproval: true, availability: "Blocked", cost: null, reason: "Excluded.")));
+
+        StringAssert.Contains(html, "<summary>1 copy blocked by the source&#x27;s policy</summary>");
+        StringAssert.Contains(html, "Every copy found is blocked by the source&#x27;s policy.");
+        Assert.AreEqual(0, ActionButtons(html), "When every copy is blocked nothing can be requested from this source.");
+    }
+
+    [TestMethod]
+    [DataRow("Unknown")]
+    [DataRow("Available")]
+    [DataRow("Conditional")]
+    [DataRow("")]
+    public async Task OnlyAnExplicitBlockIsCollapsed(string availability)
+    {
+        var html = await RenderAsync(Response(
+            Candidate("A copy", requiresApproval: true, availability: availability, cost: null)));
+
+        Assert.IsFalse(html.Contains("<details", StringComparison.Ordinal), "A copy that is not blocked is never hidden.");
+        Assert.AreEqual(1, ActionButtons(html));
+    }
+
+    [TestMethod]
+    public async Task AReasonFromASourceIsShownAsTextAndNotAsMarkup()
+    {
+        var html = await RenderAsync(Response(
+            Candidate("Hostile", requiresApproval: true, availability: "Blocked", cost: null,
+                reason: "<img src=x onerror=alert(1)> Excluded")));
+
+        Assert.IsFalse(html.Contains("<img", StringComparison.OrdinalIgnoreCase));
+        StringAssert.Contains(html, "&lt;img src=x onerror=alert(1)&gt; Excluded");
+    }
+
+    [TestMethod]
+    public async Task ASizeIsShownInBinaryUnitsAndAMissingSizeIsSaidToBeMissing()
+    {
+        var html = await RenderAsync(Response(
+            Candidate("Sized", requiresApproval: true, availability: "Conditional", cost: null, sizeBytes: 79_272_345),
+            Candidate("Unsized", requiresApproval: true, availability: "Conditional", cost: null, sizeBytes: null),
+            Candidate("Zero", requiresApproval: true, availability: "Conditional", cost: null, sizeBytes: 0)));
+
+        StringAssert.Contains(html, "75.6 MiB");
+        Assert.AreEqual(2, Regex.Count(html, "Size not provided"), "A missing or zero size is stated, never shown as 0.");
+        Assert.IsFalse(html.Contains(" MB", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -73,14 +158,34 @@ public sealed class SupervisedCopiesPanelRenderTests
         Assert.IsFalse(html.Contains("<img", StringComparison.OrdinalIgnoreCase));
     }
 
+    private static SupervisedSearchResponse Response(params SupervisedCandidateResponse[] candidates) =>
+        new(true,
+        [
+            new SupervisedFormatResponse(FormatId, "Ebook", true,
+            [
+                new SupervisedSourceResponse("example-source", "Example Source", DateTimeOffset.UtcNow, null, null, true, candidates)
+            ])
+        ]);
+
     private static SupervisedCandidateResponse Candidate(
-        string title, bool requiresApproval, string availability, string? cost) =>
-        new(title, title, "Corvin Hale", "the-salt-orchard.epub", "epub", "en", 4096, "StrictTitleAuthor", null,
-            "https://source.example.test/items/1", "Example listing", requiresApproval, availability, null,
+        string title, bool requiresApproval, string availability, string? cost, string? reason = null,
+        string? release = "the-salt-orchard.epub", long? sizeBytes = 4096) =>
+        new(title, title, "Corvin Hale", release, "epub", "en", sizeBytes, "StrictTitleAuthor", null,
+            "https://source.example.test/items/1", "Example listing", requiresApproval, availability, reason,
             cost is null ? null : "Incurred", cost, null);
 
     private static int Occurrences(string html, string attribute) =>
-        System.Text.RegularExpressions.Regex.Count(html, $@"<button[^>]*\s{attribute}(\s|=|>)");
+        Regex.Count(html, $@"<button[^>]*\s{attribute}(\s|=|>)");
+
+    /// <summary>Request/download buttons only; "Search again" is not an action on a copy.</summary>
+    private static int ActionButtons(string html) =>
+        Regex.Count(html, "Request for approval|Download this copy");
+
+    /// <summary>The markup inside the blocked disclosure, or empty when there is none.</summary>
+    private static string Blocked(string html) =>
+        Regex.Match(html, "<details.*?</details>", RegexOptions.Singleline).Value;
+
+    private static bool IsOpen(string html) => Regex.IsMatch(html, @"<details[^>]*\sopen[\s=>]");
 
     private static async Task<string> RenderAsync(SupervisedSearchResponse response)
     {

@@ -1,0 +1,16 @@
+@* The source's own words for a block, rendered as encoded text only (it is already length-bounded and control
+   characters are removed where it is read). The time is an observation, not proof of the source's current policy. *@
+<MudText Typo="Typo.caption">
+    Blocked: @(string.IsNullOrWhiteSpace(Reason) ? "the source gave no reason." : Reason)
+    @if (ObservedAtUtc is { } observed)
+    {
+        <span> Reported @observed.ToLocalTime().ToString("g").</span>
+    }
+</MudText>
+
+@code {
+    [Parameter] public string? Reason { get; set; }
+
+    /// <summary>When the source reported it; absent when that was not recorded.</summary>
+    [Parameter] public DateTimeOffset? ObservedAtUtc { get; set; }
+}

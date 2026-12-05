@@ -1,5 +1,6 @@
 @using FamilyLibrarian.Contracts.Acquisition
 @using FamilyLibrarian.Web.Client.Acquisition
+@using FamilyLibrarian.Web.Client.Formatting
 @inject SupervisedSearchApiClient Searches
 @inject MediaAssetsApiClient MediaAssets
 @inject ISnackbar Snackbar
@@ -63,25 +64,22 @@
                                 }
                             </div>
 
-                            @foreach (var candidate in source.Candidates)
+                            var permitted = source.Candidates.Where(candidate => !IsBlocked(candidate)).ToArray();
+                            var blocked = source.Candidates.Where(IsBlocked).ToArray();
+
+                            @if (permitted.Length == 0 && blocked.Length > 0)
+                            {
+                                <MudText Typo="Typo.caption">Every copy found is blocked by the source's policy.</MudText>
+                            }
+
+                            @foreach (var candidate in permitted)
                             {
                                 <MudPaper Outlined="true" Class="pa-2">
                                     <MudStack Spacing="1">
-                                        <MudText Typo="Typo.body2">
-                                            <strong>@candidate.Title</strong>@(string.IsNullOrWhiteSpace(candidate.Author) ? "" : $" — {candidate.Author}")
-                                        </MudText>
-                                        <MudText Typo="Typo.caption">@Describe(candidate)</MudText>
-                                        @if (!string.IsNullOrWhiteSpace(candidate.ReleaseName))
-                                        {
-                                            <MudText Typo="Typo.caption" Style="word-break: break-all;">Release: @candidate.ReleaseName</MudText>
-                                        }
+                                        @CandidateDetails(candidate)
                                         @foreach (var line in Notes(candidate))
                                         {
                                             <MudText Typo="Typo.caption">@line</MudText>
-                                        }
-                                        @if (!string.IsNullOrWhiteSpace(candidate.InspectionUri))
-                                        {
-                                            <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer">Open source record</a>
                                         }
                                         <div>
                                             <MudButton Variant="Variant.Outlined" Size="Size.Small"
@@ -105,6 +103,24 @@
                                     </MudStack>
                                 </MudPaper>
                             }
+
+                            @* Blocked copies keep their source, release details and reason, but have no action at all. *@
+                            <BlockedCandidateGroup Count="@blocked.Length">
+                                @foreach (var candidate in blocked)
+                                {
+                                    <MudPaper Outlined="true" Class="pa-2">
+                                        <MudStack Spacing="1">
+                                            <MudText Typo="Typo.caption">From @source.ProviderName</MudText>
+                                            @CandidateDetails(candidate)
+                                            <BlockedCandidateReason Reason="@candidate.Reason" ObservedAtUtc="@source.SearchedAtUtc" />
+                                            @foreach (var line in Notes(candidate))
+                                            {
+                                                <MudText Typo="Typo.caption">@line</MudText>
+                                            }
+                                        </MudStack>
+                                    </MudPaper>
+                                }
+                            </BlockedCandidateGroup>
                         }
                     </MudStack>
                 </MudPaper>
@@ -228,34 +244,41 @@
         }
     }
 
+    private static RenderFragment CandidateDetails(SupervisedCandidateResponse candidate) => @<text>
+        <MudText Typo="Typo.body2">
+            <strong>@candidate.Title</strong>@(string.IsNullOrWhiteSpace(candidate.Author) ? "" : $" — {candidate.Author}")
+        </MudText>
+        <MudText Typo="Typo.caption">@Describe(candidate)</MudText>
+        @if (!string.IsNullOrWhiteSpace(candidate.ReleaseName))
+        {
+            <MudText Typo="Typo.caption" Style="word-break: break-all;">Release: @candidate.ReleaseName</MudText>
+        }
+        @if (!string.IsNullOrWhiteSpace(candidate.InspectionUri))
+        {
+            <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer">Open source record</a>
+        }
+    </text>;
+
+    private static bool IsBlocked(SupervisedCandidateResponse candidate) =>
+        BlockedCandidateGroup.IsBlocked(candidate.Availability);
+
     private static bool CanRequest(
         SupervisedFormatResponse format, SupervisedSourceResponse source, SupervisedCandidateResponse candidate) =>
-        format.CanSearch && source.CanRequest && candidate.Availability != "Blocked";
+        format.CanSearch && source.CanRequest && !IsBlocked(candidate);
 
     private static string Describe(SupervisedCandidateResponse candidate) => string.Join(" · ", new[]
     {
         candidate.Format?.ToUpperInvariant(),
         candidate.Language,
-        candidate.SizeBytes is { } bytes ? FormatSize(bytes) : null,
+        BinarySize.Describe(candidate.SizeBytes) ?? "Size not provided",
         candidate.SourceSummary,
         candidate.MatchBasis is null ? "Not a confirmed match" : null
     }.Where(part => !string.IsNullOrWhiteSpace(part)));
 
-    private static string FormatSize(long bytes)
-    {
-        if (bytes >= 1_048_576) return $"{bytes / 1_048_576d:0.#} MB";
-        if (bytes >= 1_024) return $"{bytes / 1_024d:0.#} KB";
-        return $"{bytes} bytes";
-    }
-
     private static IEnumerable<string> Notes(SupervisedCandidateResponse candidate)
     {
-        if (candidate.Availability == "Blocked")
-        {
-            yield return "The source says this copy cannot be downloaded.";
-        }
-
-        foreach (var note in new[] { candidate.Reason, candidate.CostSummary, candidate.ReleaseConcern })
+        // A blocked copy's reason is shown by BlockedCandidateReason, not repeated here.
+        foreach (var note in new[] { IsBlocked(candidate) ? null : candidate.Reason, candidate.CostSummary, candidate.ReleaseConcern })
         {
             if (!string.IsNullOrWhiteSpace(note))
             {

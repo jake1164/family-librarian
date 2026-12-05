@@ -343,6 +343,25 @@ Setup instructions live in `Setup/` components shared by the setup guide and the
 matching settings page, so the two cannot drift apart. Add to those components
 instead of writing the steps again in a page.
 
+## Release sizes and blocked candidates
+
+**Sizes** shown for a release or candidate use binary units and name them: bytes, KiB, MiB, GiB, TiB, one decimal
+(`79,272,345` bytes is `75.6 MiB`). Never label a 1024-based value "MB". The wire and storage keep exact bytes; only
+the label is rounded. A missing, zero or negative size is "Size not provided", not `0`. Server text uses
+`Application/Formatting/BinarySize.cs` and the browser uses `Web.Client/Formatting/BinarySize.cs` (the client cannot
+reference Application, so the two implement one convention and run the same boundary table). Do not add another size
+formatter for release sizes.
+
+**Policy-blocked candidates** are collapsed by default under an accurate count, using
+`Pages/Admin/BlockedCandidateGroup.razor` (a native `<details>`/`<summary>` disclosure, so it is keyboard and
+screen-reader operable) and `BlockedCandidateReason.razor`. Only an explicit `Blocked` availability counts; a missing
+or unknown availability is never hidden. A blocked row keeps its source, release details and the source's reason, shows
+the time the source reported it, and has **no** request, approval or acquire control (not a disabled one). The reason
+is an observation, not current policy: do not word it as "currently blocked". The host refuses a blocked acquisition
+regardless of what is shown. Today only supervised-search results can carry a blocked copy to a screen (the normal
+review path filters blocked copies out before they are stored); a new screen that lists candidates should reuse these
+two components. This is not a chip; blocked is a list state, so no status color is involved.
+
 ## Adding a new status or media type
 
 1. Add the color/label mapping to `MediaTypeVisuals` — not to the page.
