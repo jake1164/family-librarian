@@ -1140,7 +1140,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 // let the database store the default instead.
                 .HasDefaultValue(ExternalProvider.DefaultInconclusiveSourceGraceMinutes).ValueGeneratedNever();
             entity.Property(provider => provider.ConfidenceLevel).HasColumnName("confidence_level")
-                .HasConversion<string>().HasMaxLength(16).HasDefaultValue(ProviderConfidenceLevel.Standard);
+                .HasConversion<string>().HasMaxLength(16).HasDefaultValue(ProviderConfidenceLevel.Standard)
+                // Enum is 1-based and the entity initialises to Strict, so 0 is never a real value:
+                // the column default only backfilled existing rows. Naming the sentinel keeps that
+                // and silences EF's "database-generated default has no sentinel" warning.
+                .HasSentinel((ProviderConfidenceLevel)0);
             entity.Property(provider => provider.EbookConfidenceLevel).HasColumnName("ebook_confidence_level")
                 .HasConversion<string>().HasMaxLength(16);
             entity.Property(provider => provider.AudiobookConfidenceLevel).HasColumnName("audiobook_confidence_level")
@@ -1915,7 +1919,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(settings => settings.SftpPort).HasColumnName("sftp_port");
             entity.Property(settings => settings.SftpUsername).HasColumnName("sftp_username").HasMaxLength(256);
             entity.Property(settings => settings.SftpIngestPath).HasColumnName("sftp_ingest_path").HasMaxLength(1_024);
-            entity.Property(settings => settings.SftpAuthenticationMode).HasColumnName("sftp_authentication_mode").HasConversion<string>().HasMaxLength(32).HasDefaultValue(CwaSftpAuthenticationMode.PrivateKey);
+            entity.Property(settings => settings.SftpAuthenticationMode).HasColumnName("sftp_authentication_mode").HasConversion<string>().HasMaxLength(32).HasDefaultValue(CwaSftpAuthenticationMode.PrivateKey)
+                // 1-based enum, constructor sets PrivateKey: 0 never occurs. See ConfidenceLevel above.
+                .HasSentinel((CwaSftpAuthenticationMode)0);
             entity.Property(settings => settings.ProtectedSftpPrivateKey).HasColumnName("protected_sftp_private_key").HasMaxLength(8_192);
             entity.Property(settings => settings.SftpPrivateKeyFormatVersion).HasColumnName("sftp_private_key_format_version");
             entity.Property(settings => settings.SftpPrivateKeyHint).HasColumnName("sftp_private_key_hint").HasMaxLength(8);

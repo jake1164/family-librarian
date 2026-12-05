@@ -39,6 +39,9 @@ services:
 
   family-librarian:
     environment:
+      # compose.yaml defaults to Production. Keep the e2e stack as it was (Development)
+      # until the suite is confirmed to pass under Production.
+      ASPNETCORE_ENVIRONMENT: Development
       SSL_CERT_FILE: /certs/cert.pem
       MetadataProviders__Gutenberg__Enabled: "false"
       MetadataProviders__LibriVox__Enabled: "false"

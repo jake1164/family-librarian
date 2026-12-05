@@ -102,7 +102,16 @@ services:
     ports:
       - "8080:8080"
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
+      # Production unless a dev/test overlay overrides it. This file is the one
+      # the deployment guide tells operators to run, so it must not ship the
+      # Development environment (no HSTS, WebAssembly debugging, http origins
+      # accepted). compose.debug-attach.yaml and compose.release-e2e.yaml set
+      # Development themselves.
+      ASPNETCORE_ENVIRONMENT: Production
+      # Initial values only; a choice saved in Admin > Metadata providers wins. These used
+      # to come from appsettings.Development.json, which Production no longer loads.
+      MetadataProviders__Demo__Enabled: "false"
+      MetadataProviders__OpenLibrary__Enabled: "true"
       ConnectionStrings__FamilyLibrarian: Host=postgres;Port=5432;Database=family_librarian;Username=family_librarian;Password=${FL_DB_PASSWORD:?Set FL_DB_PASSWORD in .env}
       MetadataProviders__OpenLibrary__ContactEmail: ${FL_OPENLIBRARY_CONTACT_EMAIL:-}
       MetadataProviders__OpenLibrary__RequestsPerSecond: ${FL_OPENLIBRARY_REQUESTS_PER_SECOND:-1}
