@@ -733,10 +733,11 @@ internal static class AdminRequestEndpoints
             administratorInitiated: true, acknowledgeCompetingDownload: acknowledgeCompetingDownload,
             supervisedSearch: supervisedSearch);
 
-        if (result.Outcome is ManualImportOutcome.Deferred
-            or ManualImportOutcome.CompetingDownloadAcknowledgementRequired)
+        if (result.IsQuestionOrRefusalNotFailure)
         {
-            // Nothing was started, so there is no source activity to record.
+            // Nothing was started and nothing went wrong: the administrator is asked to confirm, or the source's own
+            // policy refused the copy before it was sent. Neither is source activity, and recording one as a failure
+            // would raise a false "Failed" row and source-attention count. A confirmed retry is recorded as usual.
             return ToManualImportResult(result);
         }
 
@@ -779,7 +780,7 @@ internal static class AdminRequestEndpoints
             new ManualImportResultResponse(result.AcquisitionJobId!.Value, result.MediaAssetId!.Value)),
         ManualImportOutcome.AcquisitionInProgress => Results.Accepted(
             value: new ManualAcquisitionInProgressResponse(result.ProviderAcquisitionJobId!.Value)),
-        ManualImportOutcome.DuplicateDetected or ManualImportOutcome.Deferred =>
+        ManualImportOutcome.DuplicateDetected or ManualImportOutcome.Deferred or ManualImportOutcome.PolicyBlocked =>
             Results.Conflict(new { message = result.Error }),
         ManualImportOutcome.LowConfidenceMatchConfirmationRequired => Results.Conflict(
             new { message = result.Error, requiresConfirmation = true }),

@@ -340,6 +340,71 @@ public sealed class ExternalReleaseNameEvidenceTests
     private static ExternalProviderReleaseEvidence Release(string name) =>
         new(name, null, null, null, null, null, null, null, [], null);
 
+    // A trailing "[language / format]" tag separates two descriptors of one release; its slash is not a second work.
+    [TestMethod]
+    [DataRow("Onyx Storm [ENG / MP3]")]
+    [DataRow("Onyx Storm [ENG / M4B]")]
+    [DataRow("Onyx Storm - Rebecca Yarros [ENG / MP3]")]
+    [DataRow("Onyx Storm (eng / m4b)")]
+    [DataRow("Onyx Storm [M4B / ENG]")]
+    [DataRow("Onyx Storm [English/MP3]")]
+    [DataRow("Onyx Storm [ENG / MP3] [2025]")]
+    public void ALanguageAndFormatTagIsNotACombinedWork(string release)
+    {
+        var verdict = ExternalReleaseNameEvidence.Evaluate(release, ["Onyx Storm"], "Rebecca Yarros");
+
+        Assert.IsFalse(HasCombinedWorkCondition(verdict), release);
+        Assert.IsFalse(DeterministicBookMatcher.HasDerivativeOrCombinedWorkMarker(release), release);
+    }
+
+    // The same slash must still warn whenever it is not wholly a language/format tag, and the other safeguards stand.
+    [TestMethod]
+    [DataRow("Onyx Storm / Fourth Wing [ENG / MP3]")]
+    [DataRow("Onyx Storm / Fourth Wing")]
+    [DataRow("Onyx Storm [Unabridged / Dramatized]")]
+    [DataRow("Onyx Storm [ENG / Fourth Wing]")]
+    [DataRow("Onyx Storm [ENG / FRE / MP3]")]
+    [DataRow("Onyx Storm [ENG / MP3] / Fourth Wing")]
+    [DataRow("Onyx Storm / ENG / MP3")]
+    [DataRow("Onyx Storm [ENG / MP3 extra]")]
+    [DataRow("Onyx Storm [ENG // MP3]")]
+    [DataRow("Onyx Storm [ENG / / MP3]")]
+    [DataRow("Onyx Storm [/ ENG / MP3]")]
+    [DataRow("Onyx Storm [ENG / MP3 /]")]
+    [DataRow("Onyx Storm [/ ENG / MP3 /]")]
+    [DataRow("Onyx Storm (ENG / / M4B)")]
+    [DataRow("Onyx Storm & Fourth Wing [ENG / MP3]")]
+    public void ASlashThatIsNotOnlyALanguageAndFormatTagStillWarns(string release)
+    {
+        var verdict = ExternalReleaseNameEvidence.Evaluate(release, ["Onyx Storm"], "Rebecca Yarros");
+
+        Assert.IsTrue(HasCombinedWorkCondition(verdict), release);
+        Assert.IsTrue(DeterministicBookMatcher.HasDerivativeOrCombinedWorkMarker(release), release);
+        Assert.IsFalse(verdict.IsStrictWorkAssertion, release);
+    }
+
+    [TestMethod]
+    [DataRow("Onyx Storm Box Set [ENG / MP3]")]
+    [DataRow("Onyx Storm Excerpt [ENG / M4B]")]
+    [DataRow("Onyx Storm Omnibus (ENG / MP3)")]
+    public void ATagDoesNotHideAnExcerptOrBundleMarker(string release)
+    {
+        var verdict = ExternalReleaseNameEvidence.Evaluate(release, ["Onyx Storm"], "Rebecca Yarros");
+
+        Assert.IsFalse(verdict.IsStrictWorkAssertion, release);
+        Assert.IsTrue(DeterministicBookMatcher.HasDerivativeOrCombinedWorkMarker(release), release);
+    }
+
+    [TestMethod]
+    public void ARecognizedTagLeavesAnOtherwiseCleanReleaseStrict()
+    {
+        Assert.IsTrue(ExternalReleaseNameEvidence.Evaluate(
+            "Onyx Storm - Rebecca Yarros [ENG / M4B]", ["Onyx Storm"], "Rebecca Yarros").IsStrictWorkAssertion);
+    }
+
+    private static bool HasCombinedWorkCondition(ReleaseNameVerdict verdict) =>
+        verdict.Conditions!.Any(condition => condition.Code == Domain.Evidence.EvidenceReasonCodes.CandidateCondition.CombinedWork);
+
     [TestMethod]
     public void AReleaseOfADifferentSeriesVolumeStaysUnexplained()
     {

@@ -3,6 +3,7 @@
   "sources": {
     "src/FamilyLibrarian.Application/Conversation/BookIntentInterpreter.cs": "4223c9ce0a861e0404cdedd355ef0d15733505bc1e556ad5aaf0da25d474aa0a",
     "src/FamilyLibrarian.Application/Matching/AuthorAffinity.cs": "735a5a8d1993320c0c5605056e3b47540a68db0b0c2a17809fc8282f0075210c",
+    "src/FamilyLibrarian.Application/Matching/ReleaseLanguageFormatSuffix.cs": "56a139e6c011a4b9cb3e1eec8382112a547e78393af619ca3a34b440f55f8a68",
     "src/FamilyLibrarian.Application/Matching/ReleaseTitleEvidence.cs": "36febad83dcad28b9d2f13201d133ce15b0e10d158195307e014cd3b89b2c3cd",
     "src/FamilyLibrarian.Application/ModelTuning/BuiltInTuningCalibration.cs": "3cccc00ecb789d72649a791e26a48553d33bb025531cc07c075071b95c0322e5",
     "src/FamilyLibrarian.Application/ModelTuning/BuiltInTuningCorpus.cs": "55440ff8b96bb8569596a3f38d446f7116cf4bb79519300c3b98cf5aa695a8c5",
@@ -21,7 +22,7 @@
     "src/FamilyLibrarian.Application/Providers/CandidateEvidenceFindings.cs": "6cf736e1d527376489e8e122859c518d17916f0720050093bddbbf8a23cd7e5a",
     "src/FamilyLibrarian.Application/Providers/CandidateIdentityAssessment.cs": "7f760b95111a7560784d07c59ee18bdfb7818c636e1716712fa35572a613d748",
     "src/FamilyLibrarian.Application/Providers/ExternalCandidateRanker.cs": "6e61fbf4f365bf788f75118373a3f6e7d99027824782ad84b0dcd46f17c6e16c",
-    "src/FamilyLibrarian.Application/Providers/ExternalReleaseNameEvidence.cs": "4429405052515eebc919ca019c47b56fde47f55c881d9fef04338c49ec5bc575",
+    "src/FamilyLibrarian.Application/Providers/ExternalReleaseNameEvidence.cs": "c98ebbeb4fd4facc15147f8e82ade56880e0db4cd05c65e3fd37a0fa189b567b",
     "src/FamilyLibrarian.Application/SemanticAssessment/ArtifactDecision.cs": "fbfbf987323afe3b5509d35635e2b2af159f2b16f9cb617ad50fe20d8072e165",
     "src/FamilyLibrarian.Application/SemanticAssessment/ArtifactDecisionEvidence.cs": "506a31499f37fbc350c5647e653664682388155ef5dce5d017fe3da6e0877461",
     "src/FamilyLibrarian.Application/SemanticAssessment/ArtifactDecisionService.cs": "c7f195b58eddda02ba8bf9bc41268812d0217e977a3633fe2018e63bfb7c2635",

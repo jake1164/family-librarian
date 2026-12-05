@@ -703,11 +703,12 @@ public sealed partial class ExternalProviderRecheckService(
     {
         /// <summary>
         /// What this pass may act on. A copy that requires approval takes no part in anything it does: not the automatic
-        /// pick, not a requester's question, not a model's review. It is filtered here, where every source's results
+        /// pick, not a requester's question, not a model's review. A copy the source has blocked is filtered the same way.
+        /// It is filtered here, where every source's results
         /// arrive, rather than inside the confidence rules the model tuner freezes.
         /// </summary>
         public IReadOnlyList<FulfillmentOption> AutomaticChoices { get; } =
-            [.. Options.Where(option => !option.RequiresApproval)];
+            [.. Options.Where(option => !option.RequiresApproval && !CandidatePolicy.IsBlocked(option))];
 
         /// <summary>Remembers that this candidate (downloaded, or first in review) came from the variant that found it.</summary>
         public void MarkSelected(FulfillmentOption option, DateTimeOffset at)
@@ -800,7 +801,7 @@ public sealed partial class ExternalProviderRecheckService(
 
     /// <summary>An identifier or strict title-and-author copy with nothing left for a person to confirm.</summary>
     private static bool IsStrong(FulfillmentOption option, ExternalCandidateExclusions exclusions) =>
-        !option.RequiresApproval && CandidateConfidence.Classify(option) == CandidateConfidenceTier.Strong &&
+        !option.RequiresApproval && !CandidatePolicy.IsBlocked(option) && CandidateConfidence.Classify(option) == CandidateConfidenceTier.Strong &&
         !exclusions.Excludes(option);
 
     /// <summary>How long to leave a provider alone after it asked to be slowed down; null when the failure is not a rate limit.</summary>

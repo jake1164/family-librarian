@@ -375,6 +375,9 @@ public sealed class TuningCoreTests
     [TestMethod]
     public void ParserPolicyAndScorerSourceChangesInvalidateTheContractRevision()
     {
+        Assert.IsTrue(TuningContractIdentity.Snapshot.Sources.ContainsKey(
+            "src/FamilyLibrarian.Application/Matching/ReleaseLanguageFormatSuffix.cs"),
+            "The release-name policy delegates to this helper, so changes to it must invalidate calibration identity.");
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "FamilyLibrarian.slnx"))) root = root.Parent;
         Assert.IsNotNull(root, "Repository root is required for the contract revision guard.");

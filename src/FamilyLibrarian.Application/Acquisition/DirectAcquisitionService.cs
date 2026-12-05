@@ -368,6 +368,15 @@ public sealed class DirectAcquisitionService(
             return ManualImportResult.Invalid("That option is no longer available.");
         }
 
+        // The source said this copy may not be acquired at all. Checked against the freshly derived option, so it holds
+        // for every route here (an administrator, an automatic pass, a requester answer) whatever a page offered or
+        // disabled, and it precedes the approval rule below because approval cannot clear a block. Nothing has been
+        // saved or sent to the provider at this point. The source still enforces its own policy; this only refuses to ask.
+        if (CandidatePolicy.IsBlocked(externalOption))
+        {
+            return ManualImportResult.PolicyBlocked(CandidatePolicy.BlockedMessage(externalOption));
+        }
+
         // The last gate for every route here: no automatic pass, requester answer or confirmation of a match or
         // release concern starts a copy that only an administrator may approve.
         if (externalOption.RequiresApproval && !administratorInitiated)

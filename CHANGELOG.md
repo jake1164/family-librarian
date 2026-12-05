@@ -4,6 +4,12 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ## [Unreleased]
 
+### Fixes
+
+- A release name that ends in a language and format tag, such as `[ENG / MP3]` or `[ENG / M4B]`, is no longer flagged as a combined or slash-separated work. Only a trailing bracketed tag with 2–3 nonempty parts, all known formats or languages and at most one language, qualifies; a malformed tag, a slash anywhere else, or a bundle, excerpt or box-set marker still needs review.
+- Being asked to confirm a copy (an unverified match, or a release that needs a look) is no longer recorded as a failed acquisition. It no longer adds a red "Failed" row to provider activity or counts toward source attention. A genuine failure is still recorded.
+- A copy a source has marked as blocked is now refused by the server before anything is sent to the source, for every route including an administrator's confirmed request, and is never chosen automatically. Nothing is recorded as a failure for it, and the copy stays visible with the source's reason.
+
 ---
 
 ## [v1.0.0-alpha.7.6] — 2026-12-02

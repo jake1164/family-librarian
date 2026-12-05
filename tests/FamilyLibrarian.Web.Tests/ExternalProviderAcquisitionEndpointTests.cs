@@ -440,6 +440,13 @@ public sealed class ExternalProviderAcquisitionEndpointTests
             content: null);
         Assert.AreEqual(HttpStatusCode.Conflict, acquire.StatusCode, "An unverified title/author match must never be fetched silently.");
 
+        // Asking for confirmation is a question, not a failed acquisition: no source activity is recorded for it.
+        var afterQuestion = await admin.GetFromJsonAsync<ProviderAttemptResponse[]>(
+            $"/api/v1/admin/requests/{request.Id}/provider-attempts");
+        Assert.IsNotNull(afterQuestion);
+        Assert.IsFalse(afterQuestion.Any(attempt => attempt.ProviderId == "wrong-title-external" && attempt.Outcome == "Failed"),
+            "A confirmation prompt must not be recorded as a failed acquisition.");
+
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -455,6 +462,78 @@ public sealed class ExternalProviderAcquisitionEndpointTests
             HttpStatusCode.Accepted, confirmed.StatusCode, "Confirming the low-confidence match should let it proceed.");
         var confirmedResult = await confirmed.Content.ReadFromJsonAsync<ManualAcquisitionInProgressResponse>();
         Assert.IsNotNull(confirmedResult);
+
+        var afterConfirmation = await admin.GetFromJsonAsync<ProviderAttemptResponse[]>(
+            $"/api/v1/admin/requests/{request.Id}/provider-attempts");
+        Assert.IsNotNull(afterConfirmation);
+        Assert.AreEqual("Submitted", afterConfirmation.Single(attempt => attempt.ProviderId == "wrong-title-external").Outcome);
+    }
+
+    [TestMethod]
+    public async Task ABlockedCandidateIsRefusedByTheServerWithoutAFailureOrAProviderCall()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var client = new FakeExternalProviderClient(
+            acquisition: new ProviderCandidateAcquisition(
+                RequiresApproval: false, ProviderCandidateAvailability.Blocked, "Excluded by source policy."));
+        await using var factory = new FamilyLibrarianAppFactory(
+            fixture.ConnectionString,
+            services =>
+            {
+                services.RemoveAll<IExternalProviderClient>();
+                services.AddSingleton<IExternalProviderClient>(client);
+            });
+
+        using var admin = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(admin, FamilyLibrarianAppFactory.AdminEmail, FamilyLibrarianAppFactory.AdminPassword);
+        admin.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(admin));
+
+        var create = await admin.PostAsJsonAsync(
+            "/api/v1/admin/external-providers/",
+            new CreateExternalProviderRequest("blocked-external", "Blocked External", "http://fake-external.test"));
+        create.EnsureSuccessStatusCode();
+        var provider = await create.Content.ReadFromJsonAsync<ExternalProviderResponse>();
+        Assert.IsNotNull(provider);
+        (await admin.PutAsJsonAsync(
+            $"/api/v1/admin/external-providers/{provider.Id}/enabled", new SetExternalProviderEnabledRequest(true)))
+            .EnsureSuccessStatusCode();
+
+        var resolve = await admin.PostAsync("/api/v1/catalog/candidates/demo/a-wrinkle-in-time/resolve", content: null);
+        resolve.EnsureSuccessStatusCode();
+        var work = await resolve.Content.ReadFromJsonAsync<CatalogWorkResponse>();
+        Assert.IsNotNull(work);
+        var created = await admin.PostAsJsonAsync(
+            "/api/v1/requests/", new CreateBookRequestRequest(await fixture.CopyWorkForTestAsync(work.Id), ["Ebook"], null, false, false));
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
+        var request = await created.Content.ReadFromJsonAsync<BookRequestResponse>();
+        Assert.IsNotNull(request);
+        var format = request.Formats.Single(candidate => candidate.MediaType == "Ebook");
+
+        var fulfillment = await admin.GetFromJsonAsync<WorkFulfillmentOptionsResponse>(
+            $"/api/v1/catalog/works/{work.Id}/fulfillment-options");
+        Assert.IsNotNull(fulfillment);
+        var option = fulfillment.Ebook.SingleOrDefault(candidate => candidate.ProviderId == "blocked-external");
+        Assert.IsNotNull(option, "The blocked candidate is still listed; only acquiring it is refused.");
+
+        // Confirmed by an administrator: even then the server refuses it, whatever the page offered.
+        var acquire = await admin.PostAsync(
+            $"/api/v1/admin/requests/{request.Id}/formats/{format.FormatId}/direct-acquisitions/blocked-external/{option.ProviderResultId}" +
+            "?confirmLowConfidenceMatch=true",
+            content: null);
+
+        Assert.AreEqual(HttpStatusCode.Conflict, acquire.StatusCode);
+        StringAssert.Contains(await acquire.Content.ReadAsStringAsync(), "Excluded by source policy");
+        Assert.AreEqual(0, client.SubmitCount, "The provider must never be asked to acquire a blocked candidate.");
+
+        var attempts = await admin.GetFromJsonAsync<ProviderAttemptResponse[]>(
+            $"/api/v1/admin/requests/{request.Id}/provider-attempts");
+        Assert.IsNotNull(attempts);
+        Assert.IsFalse(attempts.Any(attempt => attempt.ProviderId == "blocked-external" &&
+            attempt.Outcome is "Failed" or "Blocked" or "Submitted"), "A refused selection is not source activity or a failure.");
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.AreEqual(0, await database.ProviderAcquisitionJobs.CountAsync(job => job.RequestFormatId == format.FormatId));
     }
 
     [TestMethod]
@@ -547,7 +626,8 @@ public sealed class ExternalProviderAcquisitionEndpointTests
     }
 
     /// <summary>Always finds "the-hobbit"-matching searches and fetches a real, minimal, valid EPUB.</summary>
-    private sealed class FakeExternalProviderClient(string providerId = "fake-external", bool withAuthor = true) : IExternalProviderClient
+    private sealed class FakeExternalProviderClient(
+        string providerId = "fake-external", bool withAuthor = true, ProviderCandidateAcquisition? acquisition = null) : IExternalProviderClient
     {
         private int submitCount;
         public int SubmitCount => submitCount;
@@ -570,7 +650,8 @@ public sealed class ExternalProviderAcquisitionEndpointTests
             CancellationToken cancellationToken)
         {
             IReadOnlyList<ExternalProviderCandidate> candidates = request.MediaType == RequestMediaType.Ebook
-                ? [ExternalProviderCandidate.FromSimple("fake-hobbit-1", "The Hobbit", withAuthor ? "J. R. R. Tolkien" : null, "epub", null)]
+                ? [ExternalProviderCandidate.FromSimple("fake-hobbit-1", "The Hobbit", withAuthor ? "J. R. R. Tolkien" : null, "epub", null) with
+                    { Acquisition = acquisition }]
                 : [];
             return Task.FromResult(candidates);
         }

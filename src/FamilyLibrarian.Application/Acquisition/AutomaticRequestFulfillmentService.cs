@@ -507,11 +507,29 @@ public sealed class AutomaticRequestFulfillmentService(
             return true;
         }
 
+        if (result.Outcome == ManualImportOutcome.PolicyBlocked)
+        {
+            // The source's policy refused this copy before anything was sent: nothing failed and nothing needs a person.
+            // Recorded as found-but-not-requested, with the usual retry pause so the next pass does not ask again at once.
+            attempts.Add(new ProviderAttempt(
+                request.Id, format.Id, option.ProviderId, ProviderAttemptOutcome.CandidatesFound,
+                result.Error ?? "The source's policy does not allow this copy.", clock.UtcNow,
+                nextEligibleCheckAtUtc: clock.UtcNow.Add(RetryCooldown)));
+            await attempts.SaveChangesAsync(cancellationToken);
+            return false;
+        }
+
         if (result.Outcome != ManualImportOutcome.Success)
         {
             format.MarkAcquisitionFailed(clock.UtcNow);
+            // A person is asked to confirm a match or release: that is a question, not a failed acquisition, so the
+            // ledger must not draw it as an error. The format is still handed to a person either way (that mark is how
+            // admission and supervised search know it waits on one), so review and the format's state are unchanged.
+            var needsConfirmation = result.Outcome is ManualImportOutcome.LowConfidenceMatchConfirmationRequired
+                or ManualImportOutcome.ReleaseConfirmationRequired;
             attempts.Add(new ProviderAttempt(
-                request.Id, format.Id, option.ProviderId, ProviderAttemptOutcome.Failed,
+                request.Id, format.Id, option.ProviderId,
+                needsConfirmation ? ProviderAttemptOutcome.CandidatesFound : ProviderAttemptOutcome.Failed,
                 result.Error ?? "The automatic copy could not be acquired.", clock.UtcNow,
                 nextEligibleCheckAtUtc: null));
             await MarkForReviewAsync(

@@ -673,6 +673,73 @@ public sealed class DirectAcquisitionServiceTests
         Assert.IsFalse(context.ProviderAcquisitionJobs.Jobs.Single().IsAutomaticAcquisition);
     }
 
+    // A source's `availability: blocked` is enforced here, not by a disabled button: whoever asks, however the page was
+    // reached, nothing is saved and the provider is never sent an acquisition.
+    [TestMethod]
+    [DataRow(true, false, false, true, DisplayName = "automatic")]
+    [DataRow(false, true, false, true, DisplayName = "a requester's or reviewer's confirmation")]
+    [DataRow(false, false, true, true, DisplayName = "an administrator")]
+    [DataRow(false, true, true, true, DisplayName = "a confirmed administrator")]
+    [DataRow(false, true, true, false, DisplayName = "an administrator, source says no approval is needed")]
+    public async Task ABlockedCopyIsRefusedBeforeAnythingIsSentWhoeverAsks(
+        bool automatic, bool confirmed, bool administrator, bool requiresApproval)
+    {
+        var (context, request, format) = CandidateContext(
+            new ProviderCandidateAcquisition(requiresApproval, ProviderCandidateAvailability.Blocked, "Excluded by source policy."));
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: confirmed, isAutomaticAcquisition: automatic, administratorInitiated: administrator);
+
+        Assert.AreEqual(ManualImportOutcome.PolicyBlocked, result.Outcome);
+        StringAssert.Contains(result.Error, "Excluded by source policy");
+        Assert.AreEqual(0, context.ExternalProviderClient.SubmitCount, "the provider must not be asked to acquire it");
+        Assert.AreEqual(0, context.ProviderAcquisitionJobs.Jobs.Count, "no job may be saved for it");
+    }
+
+    [TestMethod]
+    public async Task ABlockedCopyWithNoReasonStillGetsAnExplanation()
+    {
+        var (context, request, format) = CandidateContext(
+            new ProviderCandidateAcquisition(true, ProviderCandidateAvailability.Blocked));
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true);
+
+        Assert.AreEqual(ManualImportOutcome.PolicyBlocked, result.Outcome);
+        StringAssert.Contains(result.Error, "policy");
+        Assert.AreEqual(0, context.ExternalProviderClient.SubmitCount);
+    }
+
+    [TestMethod]
+    [DataRow(ProviderCandidateAvailability.Available, false)]
+    [DataRow(ProviderCandidateAvailability.Unknown, true)]
+    [DataRow(ProviderCandidateAvailability.Conditional, true)]
+    public async Task ACopyThatIsNotBlockedStillStartsAsBefore(ProviderCandidateAvailability availability, bool requiresApproval)
+    {
+        var (context, request, format) = CandidateContext(new ProviderCandidateAcquisition(requiresApproval, availability));
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true);
+
+        Assert.AreEqual(ManualImportOutcome.AcquisitionInProgress, result.Outcome);
+        Assert.AreEqual(1, context.ExternalProviderClient.SubmitCount);
+        Assert.AreEqual(1, context.ProviderAcquisitionJobs.Jobs.Count);
+    }
+
+    private static (TestContext Context, BookRequest Request, RequestFormat Format) CandidateContext(
+        ProviderCandidateAcquisition acquisition)
+    {
+        var (context, request, format) = ApprovalCandidateContext();
+        context.ExternalProviderClient.Candidates =
+        [
+            CandidateWithIsbn("ref-1", "The Hobbit", "J. R. R. Tolkien", "9780618260300") with { Acquisition = acquisition }
+        ];
+        return (context, request, format);
+    }
+
     /// <summary>One job for "ref-1", waiting at the provider, with a second copy and the built-in source on offer.</summary>
     private static async Task<(TestContext Context, BookRequest Request, RequestFormat Format)> WaitingApprovalContextAsync(
         bool supportsApproval = false)

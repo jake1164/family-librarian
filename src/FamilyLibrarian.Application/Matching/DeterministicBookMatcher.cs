@@ -194,6 +194,8 @@ public sealed class DeterministicBookMatcher : IBookMatcher
     /// </summary>
     internal static bool HasDerivativeOrCombinedWorkMarker(string value)
     {
+        // A trailing "[ENG / MP3]" tag names a language and a format; its slash is not a combined-work separator.
+        value = ReleaseLanguageFormatSuffix.Remove(value);
         var comparableWords = NormalizeWords(value);
         return DerivativeTitleMarkers.Any(marker =>
                 comparableWords.Contains(marker, StringComparison.OrdinalIgnoreCase)) ||
