@@ -139,163 +139,7 @@
             </MudStack>
         </MudPaper>
 
-        <MudPaper Outlined="true" Class="pa-4">
-            <MudText Typo="Typo.h6" Class="mb-1">Provider activity</MudText>
-            <MudText Typo="Typo.body2" Class="mb-2">
-                Every automatic lookup and download is recorded here, newest first, for each format. Earlier steps show
-                as finished once a later step replaces them.
-            </MudText>
-            @if (!string.IsNullOrWhiteSpace(providerActivityError))
-            {
-                <MudAlert Severity="Severity.Warning" Dense="true">@providerActivityError</MudAlert>
-            }
-            else if (providerAttempts.Count == 0)
-            {
-                <MudText Typo="Typo.body2">No provider lookups have been recorded yet.</MudText>
-            }
-            else
-            {
-                @foreach (var group in AttemptGroups())
-                {
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap" Class="mt-2">
-                        @if (group.Format is not null)
-                        {
-                            <MediaTypeChip MediaType="@group.Format.MediaType" />
-                            <MudText Typo="Typo.body2"><strong>@FormatSummary(group.Format, group.Attempts)</strong></MudText>
-                        }
-                        else
-                        {
-                            <MudText Typo="Typo.body2"><strong>Other activity</strong></MudText>
-                        }
-                    </MudStack>
-                    <MudList T="string" Dense="true">
-                        @foreach (var attempt in group.Attempts)
-                        {
-                            <MudListItem T="string">
-                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Wrap="Wrap.Wrap">
-                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@attempt.ProviderId</MudChip>
-                                    <ProviderAttemptChip Outcome="@(attempt.DisplayOutcome ?? attempt.Outcome)" />
-                                </MudStack>
-                                <MudText Typo="Typo.body2">@attempt.Summary</MudText>
-                                <MudText Typo="Typo.caption">
-                                    @attempt.AttemptedAtUtc.ToLocalTime().ToString("g")
-                                    @if (attempt.NextEligibleCheckAtUtc is not null)
-                                    {
-                                        <span> · Next eligible @attempt.NextEligibleCheckAtUtc.Value.ToLocalTime().ToString("g")</span>
-                                    }
-                                </MudText>
-                            </MudListItem>
-                        }
-                    </MudList>
-                }
-                @foreach (var line in searchVariants)
-                {
-                    <MudText Typo="Typo.caption" Class="d-block">@line.Summary</MudText>
-                }
-            }
-
-            @if (externalProviders.Count > 0)
-            {
-                <MudDivider Class="my-3" />
-                <MudText Typo="Typo.subtitle2">Debug: search a provider right now</MudText>
-                <MudText Typo="Typo.caption" Class="mb-2">
-                    Asks one provider immediately, outside its recheck schedule. Shows its raw results and whether
-                    the matcher accepted them -- nothing here is saved or acquired.
-                </MudText>
-                <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
-                    <MudSelect T="Guid" @bind-Value="debugFormatId" Label="Format" Dense="true" Style="min-width: 160px;">
-                        @foreach (var format in request!.Request.Formats)
-                        {
-                            <MudSelectItem T="Guid" Value="@format.FormatId">@format.MediaType</MudSelectItem>
-                        }
-                    </MudSelect>
-                    <MudSelect T="string" @bind-Value="debugProviderId" Label="Provider" Dense="true" Style="min-width: 160px;">
-                        @foreach (var provider in externalProviders)
-                        {
-                            <MudSelectItem T="string" Value="@provider.ProviderId">@provider.DisplayName</MudSelectItem>
-                        }
-                    </MudSelect>
-                    <MudButton Variant="Variant.Outlined" Size="Size.Small"
-                               Disabled="@(isDebugSearching || debugFormatId == Guid.Empty || string.IsNullOrEmpty(debugProviderId))"
-                               OnClick="RunDebugSearchAsync">
-                        @(isDebugSearching ? "Searching…" : "Run live search")
-                    </MudButton>
-                </MudStack>
-                @if (!string.IsNullOrWhiteSpace(debugSearchError))
-                {
-                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@debugSearchError</MudAlert>
-                }
-                else if (debugSearchResults is not null)
-                {
-                    <MudText Typo="Typo.caption" Class="mt-2">
-                        @(debugSearchResults.Count == 0
-                            ? "This provider returned nothing for this work right now."
-                            : $"{debugSearchResults.Count} raw result(s) from this provider:")
-                    </MudText>
-                    @foreach (var candidate in debugSearchResults)
-                    {
-                        <MudPaper Outlined="true" Class="pa-2 mt-1">
-                            <MudStack Spacing="0">
-                                <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
-                                    <MudText Typo="Typo.body2"><strong>@candidate.Title</strong>@(string.IsNullOrWhiteSpace(candidate.Author) ? "" : $" — {candidate.Author}")</MudText>
-                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
-                                             Color="@(candidate.MatchBasis is null ? Color.Default : Color.Success)">
-                                        @(candidate.MatchBasis ?? "No confirmed match")
-                                    </MudChip>
-                                    @if (candidate.RequiresLanguageConfirmation)
-                                    {
-                                        <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">Wrong language</MudChip>
-                                    }
-                                    @if (candidate.RequiresReleaseConfirmation)
-                                    {
-                                        <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">Release needs confirmation</MudChip>
-                                    }
-                                </MudStack>
-                                <MudText Typo="Typo.caption">
-                                    @DescribeDebugCandidate(candidate)
-                                </MudText>
-                                <AdminCandidateIdentityEvidence Evidence="candidate.IdentityEvidence" />
-                                <AdminSemanticFinding Finding="candidate.SemanticFinding" />
-                                @if (!string.IsNullOrWhiteSpace(candidate.ReleaseName))
-                                {
-                                    <MudText Typo="Typo.caption" Style="font-family: var(--mud-typography-monospace-family, monospace); word-break: break-all;">
-                                        Release: @candidate.ReleaseName
-                                    </MudText>
-                                }
-                                @if (!string.IsNullOrWhiteSpace(candidate.ReleaseConcern))
-                                {
-                                    <MudText Typo="Typo.caption">@candidate.ReleaseConcern</MudText>
-                                }
-                                @if (!string.IsNullOrWhiteSpace(candidate.InspectionUri))
-                                {
-                                    <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer">Open source record</a>
-                                }
-                            </MudStack>
-                        </MudPaper>
-                    }
-                }
-            }
-        </MudPaper>
-
         <ProviderApprovalPanel RequestId="RequestId" Revision="supervisedRevision" Changed="@(() => LoadAsync(preserveDraft: true))" />
-
-        <SupervisedCopiesPanel RequestId="RequestId" Revision="supervisedRevision" Requested="@(() => LoadAsync(preserveDraft: true))" />
-
-        <MudPaper Outlined="true" Class="pa-4">
-            <MudStack Spacing="2">
-                <MudText Typo="Typo.h6">Librarian note</MudText>
-                <MudTextField @bind-Value="adminNote"
-                              Label="Visible to the requester"
-                              Lines="4"
-                              Counter="2000"
-                              MaxLength="2000"
-                              Disabled="@isBusy" />
-                <MudButton Variant="Variant.Filled" Color="Color.Primary"
-                           Disabled="@isBusy" OnClick="SaveNoteAsync">
-                    Save note
-                </MudButton>
-            </MudStack>
-        </MudPaper>
 
         @if (request.Request.NeedsReview is { Category: "PreferenceAmbiguity" } &&
              request.ReviewCandidates is { Count: > 0 } reviewCandidates)
@@ -343,6 +187,10 @@
                 </MudStack>
             </MudPaper>
         }
+
+        <SupervisedCopiesPanel RequestId="RequestId" Revision="supervisedRevision" Requested="@(() => LoadAsync(preserveDraft: true))" />
+
+        <ProviderActivityPanel RequestId="RequestId" Revision="supervisedRevision" />
 
         <MudPaper Outlined="true" Class="pa-4">
             <MudStack Spacing="2">
@@ -440,6 +288,22 @@
         </MudPaper>
 
         <MudPaper Outlined="true" Class="pa-4">
+            <MudStack Spacing="2">
+                <MudText Typo="Typo.h6">Librarian note</MudText>
+                <MudTextField @bind-Value="adminNote"
+                              Label="Visible to the requester"
+                              Lines="4"
+                              Counter="2000"
+                              MaxLength="2000"
+                              Disabled="@isBusy" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                           Disabled="@isBusy" OnClick="SaveNoteAsync">
+                    Save note
+                </MudButton>
+            </MudStack>
+        </MudPaper>
+
+        <MudPaper Outlined="true" Class="pa-4">
             <MudText Typo="Typo.h6" Class="mb-2">Status timeline</MudText>
             <MudList T="string" Dense="true">
                 @foreach (var entry in request.StatusHistory)
@@ -459,6 +323,94 @@
                 }
             </MudList>
         </MudPaper>
+
+        @if (externalProviders.Count > 0)
+        {
+            @* Diagnostics, not part of deciding or watching a request: collapsed, and nothing in it is saved or acquired. *@
+            <MudPaper Outlined="true" Class="pa-4">
+                <details data-advanced-diagnostics>
+                    <summary style="cursor: pointer;"><strong>Advanced diagnostics</strong> — search a source right now</summary>
+                    <div class="mt-2">
+                        <MudText Typo="Typo.caption" Class="mb-2">
+                            Asks one provider immediately, outside its recheck schedule. Shows its raw results and whether
+                            the matcher accepted them -- nothing here is saved or acquired.
+                        </MudText>
+                        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                            <MudSelect T="Guid" @bind-Value="debugFormatId" Label="Format" Dense="true" Style="min-width: 160px;">
+                                @foreach (var format in request!.Request.Formats)
+                                {
+                                    <MudSelectItem T="Guid" Value="@format.FormatId">@format.MediaType</MudSelectItem>
+                                }
+                            </MudSelect>
+                            <MudSelect T="string" @bind-Value="debugProviderId" Label="Provider" Dense="true" Style="min-width: 160px;">
+                                @foreach (var provider in externalProviders)
+                                {
+                                    <MudSelectItem T="string" Value="@provider.ProviderId">@provider.DisplayName</MudSelectItem>
+                                }
+                            </MudSelect>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small"
+                                       Disabled="@(isDebugSearching || debugFormatId == Guid.Empty || string.IsNullOrEmpty(debugProviderId))"
+                                       OnClick="RunDebugSearchAsync">
+                                @(isDebugSearching ? "Searching…" : "Run live search")
+                            </MudButton>
+                        </MudStack>
+                        @if (!string.IsNullOrWhiteSpace(debugSearchError))
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@debugSearchError</MudAlert>
+                        }
+                        else if (debugSearchResults is not null)
+                        {
+                            <MudText Typo="Typo.caption" Class="mt-2">
+                                @(debugSearchResults.Count == 0
+                                    ? "This provider returned nothing for this work right now."
+                                    : $"{debugSearchResults.Count} raw result(s) from this provider:")
+                            </MudText>
+                            @foreach (var candidate in debugSearchResults)
+                            {
+                                <MudPaper Outlined="true" Class="pa-2 mt-1">
+                                    <MudStack Spacing="0">
+                                        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                                            <MudText Typo="Typo.body2"><strong>@candidate.Title</strong>@(string.IsNullOrWhiteSpace(candidate.Author) ? "" : $" — {candidate.Author}")</MudText>
+                                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
+                                                     Color="@(candidate.MatchBasis is null ? Color.Default : Color.Success)">
+                                                @(candidate.MatchBasis ?? "No confirmed match")
+                                            </MudChip>
+                                            @if (candidate.RequiresLanguageConfirmation)
+                                            {
+                                                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">Wrong language</MudChip>
+                                            }
+                                            @if (candidate.RequiresReleaseConfirmation)
+                                            {
+                                                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">Release needs confirmation</MudChip>
+                                            }
+                                        </MudStack>
+                                        <MudText Typo="Typo.caption">
+                                            @DescribeDebugCandidate(candidate)
+                                        </MudText>
+                                        <AdminCandidateIdentityEvidence Evidence="candidate.IdentityEvidence" />
+                                        <AdminSemanticFinding Finding="candidate.SemanticFinding" />
+                                        @if (!string.IsNullOrWhiteSpace(candidate.ReleaseName))
+                                        {
+                                            <MudText Typo="Typo.caption" Style="font-family: var(--mud-typography-monospace-family, monospace); word-break: break-all;">
+                                                Release: @candidate.ReleaseName
+                                            </MudText>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(candidate.ReleaseConcern))
+                                        {
+                                            <MudText Typo="Typo.caption">@candidate.ReleaseConcern</MudText>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(candidate.InspectionUri))
+                                        {
+                                            <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer">Open source record</a>
+                                        }
+                                    </MudStack>
+                                </MudPaper>
+                            }
+                        }
+                    </div>
+                </details>
+            </MudPaper>
+        }
     }
 </MudStack>
 
@@ -476,51 +428,6 @@
         AdminFormatPresentation.Description(
             format, ActiveAcquisitions.FirstOrDefault(activity => activity.RequestFormatId == format.FormatId));
 
-    private sealed record AttemptGroup(BookRequestFormatResponse? Format, IReadOnlyList<ProviderAttemptResponse> Attempts);
-
-    /// <summary>The ledger split by requested format, newest first inside each; anything for an unknown format goes last.</summary>
-    private IEnumerable<AttemptGroup> AttemptGroups()
-    {
-        var formats = request?.Request.Formats ?? [];
-        foreach (var format in formats)
-        {
-            var rows = providerAttempts.Where(attempt => attempt.RequestFormatId == format.FormatId)
-                .OrderByDescending(attempt => attempt.AttemptedAtUtc).ToArray();
-            if (rows.Length > 0)
-            {
-                yield return new AttemptGroup(format, rows);
-            }
-        }
-
-        var known = formats.Select(format => format.FormatId).ToHashSet();
-        var other = providerAttempts.Where(attempt => !known.Contains(attempt.RequestFormatId))
-            .OrderByDescending(attempt => attempt.AttemptedAtUtc).ToArray();
-        if (other.Length > 0)
-        {
-            yield return new AttemptGroup(null, other);
-        }
-    }
-
-    /// <summary>
-    /// One plain line for a format: where it stands now and when it is next checked, from data the page already has.
-    /// </summary>
-    private string FormatSummary(BookRequestFormatResponse format, IReadOnlyList<ProviderAttemptResponse> rows)
-    {
-        if (format.Status == "Available")
-        {
-            return "In the library";
-        }
-
-        var now = FormatDescription(format) ?? format.Status;
-        var next = rows
-            .GroupBy(row => row.ProviderId)
-            .Select(group => group.First().NextEligibleCheckAtUtc)
-            .Where(time => time is not null && time > DateTimeOffset.UtcNow)
-            .OrderBy(time => time)
-            .FirstOrDefault();
-        return next is { } due ? $"{now}. Next check {due.ToLocalTime():g}" : now;
-    }
-
     private string FormatName(Guid formatId) =>
         request?.Request.Formats.FirstOrDefault(format => format.FormatId == formatId)?.MediaType ?? "format";
 
@@ -529,15 +436,12 @@
 
     private AdminBookRequestResponse? request;
     private WorkFulfillmentOptionsResponse? fulfillment;
-    private IReadOnlyList<ProviderAttemptResponse> providerAttempts = [];
-    private IReadOnlyList<SearchVariantSummaryResponse> searchVariants = [];
     private ProviderInteractionResponse? waitingInteraction;
     private string? adminNote;
     private string? transitionReason;
     private bool isLoading = true;
     private bool isBusy;
     private string? errorMessage;
-    private string? providerActivityError;
     private IReadOnlyList<ExternalProviderResponse> externalProviders = [];
     private Guid debugFormatId;
     private string? debugProviderId;
@@ -575,12 +479,9 @@
         StopFulfillmentOptionsLoad();
         isLoading = !preserveDraft;
         errorMessage = null;
-        providerActivityError = null;
         if (!preserveDraft)
         {
             fulfillment = null;
-            providerAttempts = [];
-            searchVariants = [];
             waitingInteraction = null;
             request = null;
         }
@@ -605,20 +506,6 @@
         if (request is null)
         {
             return;
-        }
-
-        try
-        {
-            var attempts = await Requests.GetProviderAttemptsAsync(loadingRequestId);
-            if (loadingRequestId != RequestId) return;
-            providerAttempts = attempts;
-            // How each source was searched is a footnote to the activity list; losing it must not hide the list.
-            try { searchVariants = await Requests.GetSearchVariantsAsync(loadingRequestId); }
-            catch (HttpRequestException) { searchVariants = []; }
-        }
-        catch (HttpRequestException)
-        {
-            providerActivityError = "Provider activity could not be loaded. The request is still available.";
         }
 
         try
@@ -962,8 +849,9 @@
         request = outcome.Request;
         adminNote = request?.Request.AdminNote;
         // Reload after a successful command so the detail's timeline and version
-        // are both the authoritative server state.
-        await LoadAsync();
+        // are both the authoritative server state. In place: a full reload swaps the page for a spinner, which would
+        // discard the open provider history, its filters and any half-made choice in the panels below.
+        await LoadAsync(preserveDraft: true);
     }
 
     private static string TransitionLabel(string status) => status switch

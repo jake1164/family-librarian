@@ -1,0 +1,118 @@
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Requests
+@inject AdminRequestsApiClient Requests
+
+@* The individual lookups behind one folded line of the provider history, read a page at a time. A repeat group can hold
+   thousands of lookups, so the host never sends them with the history page: this component asks for one page when the line
+   is opened and again only when the group grows or the page changes. It belongs to one group of one request (the parent keys
+   it by the group's id), and an answer that arrives after the group, the request or the page has moved on is dropped. *@
+<div id="@ElementId" data-history-entries="@Group.Id" aria-live="polite">
+    @if (failed && page is null)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="my-1">
+            These lookups could not be loaded.
+            <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="ReloadAsync">Try again</MudButton>
+        </MudAlert>
+    }
+    else if (page is null)
+    {
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" aria-label="Loading the lookups in this line" />
+    }
+    else
+    {
+        @if (failed)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="my-1">These lookups could not be refreshed; they may be out of date.</MudAlert>
+        }
+        <ul style="margin: 4px 0 0; padding-left: 20px;">
+            @foreach (var entry in page.Entries)
+            {
+                <li @key="entry.Id" data-history-entry="@entry.Id">
+                    <MudText Typo="Typo.caption">@ProviderHistoryText.Entry(entry)</MudText>
+                </li>
+            }
+        </ul>
+        <MudText Typo="Typo.caption" Class="d-block" data-entries-summary>@Summary</MudText>
+        @if (page.Total > page.PageSize)
+        {
+            <MudPagination Count="PageCount" Selected="page.Page" SelectedChanged="ChangePageAsync"
+                           ShowFirstButton="true" ShowLastButton="true" Size="Size.Small" Class="d-flex justify-center my-1"
+                           aria-label="Lookups in this line" />
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid RequestId { get; set; }
+
+    [Parameter, EditorRequired] public ProviderHistoryGroupResponse Group { get; set; } = default!;
+
+    private ProviderHistoryEntriesResponse? page;
+    private bool failed;
+    private int pageNumber = 1;
+    private int loadVersion;
+    private (Guid RequestId, Guid GroupId, Guid LastEntryId, int Count)? loaded;
+
+    private string ElementId => $"history-entries-{Group.Id}";
+
+    private int PageCount => page is null ? 1 : Math.Max(1, (page.Total + page.PageSize - 1) / page.PageSize);
+
+    private string Summary
+    {
+        get
+        {
+            if (page is null || page.Entries.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var first = ((page.Page - 1) * page.PageSize) + 1;
+            return $"Showing {first}–{first + page.Entries.Count - 1} of {page.Total} lookups, newest first.";
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Blazor can run this without any parameter changing; only a different group, request or size reads again.
+        var current = (RequestId, Group.Id, Group.LastEntryId, Group.Count);
+        if (loaded == current)
+        {
+            return;
+        }
+
+        if (loaded is { } previous && (previous.RequestId != RequestId || previous.GroupId != Group.Id))
+        {
+            page = null;
+            pageNumber = 1;
+        }
+
+        loaded = current;
+        await ReloadAsync();
+    }
+
+    /// <summary>A newer read replaces an older one still in flight, and a read for a group no longer shown is dropped.</summary>
+    private async Task ReloadAsync()
+    {
+        var version = ++loadVersion;
+        var (requestId, groupId, lastEntryId) = (RequestId, Group.Id, Group.LastEntryId);
+        try
+        {
+            var result = await Requests.GetProviderActivityGroupEntriesAsync(
+                requestId, groupId, lastEntryId, pageNumber, ProviderActivityQuery.DefaultPageSize);
+            if (version != loadVersion || requestId != RequestId || groupId != Group.Id) return;
+            page = result;
+            pageNumber = result.Page;
+            failed = false;
+        }
+        catch (HttpRequestException)
+        {
+            if (version == loadVersion) failed = true;
+        }
+    }
+
+    private Task ChangePageAsync(int value)
+    {
+        pageNumber = value;
+        return ReloadAsync();
+    }
+}

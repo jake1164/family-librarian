@@ -58,11 +58,34 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
         httpClient.GetFromJsonAsync<AdminBookRequestResponse>(
             $"api/v1/admin/requests/{requestId}", cancellationToken);
 
-    public async Task<IReadOnlyList<ProviderAttemptResponse>> GetProviderAttemptsAsync(
-        Guid requestId,
+    /// <summary>
+    /// The latest outcome per source, format and search mode, and one page of the grouped history. Blank filters mean
+    /// "any"; the host filters, groups and pages, and returns the last page when the requested one is past the end.
+    /// </summary>
+    public async Task<ProviderActivityResponse> GetProviderActivityAsync(
+        Guid requestId, string provider, string format, string outcome, int page, int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { $"page={page}", $"pageSize={pageSize}" };
+        if (!string.IsNullOrWhiteSpace(provider)) query.Add($"provider={Uri.EscapeDataString(provider)}");
+        if (!string.IsNullOrWhiteSpace(format)) query.Add($"format={Uri.EscapeDataString(format)}");
+        if (!string.IsNullOrWhiteSpace(outcome)) query.Add($"outcome={Uri.EscapeDataString(outcome)}");
+        var response = await httpClient.GetFromJsonAsync<ProviderActivityResponse>(
+            $"api/v1/admin/requests/{requestId}/provider-activity?{string.Join('&', query)}", cancellationToken);
+        return response ?? new ProviderActivityResponse(
+            [], new ProviderHistoryResponse([], 0, 0, 1, pageSize, new ProviderHistoryOptionsResponse([], [], [])));
+    }
+
+    /// <summary>
+    /// One page, newest first, of a repeat group's recorded lookups. <paramref name="groupId"/> and <paramref name="lastEntryId"/>
+    /// are the group's two end records as the history page returned them.
+    /// </summary>
+    public async Task<ProviderHistoryEntriesResponse> GetProviderActivityGroupEntriesAsync(
+        Guid requestId, Guid groupId, Guid lastEntryId, int page, int pageSize,
         CancellationToken cancellationToken = default) =>
-        await httpClient.GetFromJsonAsync<ProviderAttemptResponse[]>(
-            $"api/v1/admin/requests/{requestId}/provider-attempts", cancellationToken) ?? [];
+        await httpClient.GetFromJsonAsync<ProviderHistoryEntriesResponse>(
+            $"api/v1/admin/requests/{requestId}/provider-activity/groups/{groupId}/entries?through={lastEntryId}&page={page}&pageSize={pageSize}",
+            cancellationToken) ?? new ProviderHistoryEntriesResponse([], 0, 1, pageSize);
 
     public async Task<IReadOnlyList<SearchVariantSummaryResponse>> GetSearchVariantsAsync(
         Guid requestId,

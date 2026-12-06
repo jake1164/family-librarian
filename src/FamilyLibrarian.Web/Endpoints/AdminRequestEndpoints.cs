@@ -42,6 +42,8 @@ internal static class AdminRequestEndpoints
         adminRequests.MapGet("/{requestId:guid}", GetAdminRequestAsync);
         adminRequests.MapGet("/{requestId:guid}/provider-interaction", GetProviderInteractionForRequestAsync);
         adminRequests.MapGet("/{requestId:guid}/provider-attempts", ListProviderAttemptsAsync);
+        adminRequests.MapGet("/{requestId:guid}/provider-activity", GetProviderActivityAsync);
+        adminRequests.MapGet("/{requestId:guid}/provider-activity/groups/{groupId:guid}/entries", GetProviderActivityGroupEntriesAsync);
         adminRequests.MapGet("/{requestId:guid}/search-variants", ListSearchVariantsAsync);
         adminRequests.MapGet(
             "/{requestId:guid}/formats/{formatId:guid}/providers/{providerId}/debug-search",
@@ -480,6 +482,128 @@ internal static class AdminRequestEndpoints
                 displayOutcomes[attempt.Id],
                 mediaTypes.GetValueOrDefault(attempt.RequestFormatId)))
             .ToArray());
+    }
+
+    /// <summary>
+    /// A request's provider activity: the latest outcome per source, format and search mode, then the history of lookups with
+    /// identical consecutive results grouped, filtered by source, format and outcome, newest first and paged. The raw ledger
+    /// stays available through <see cref="ListProviderAttemptsAsync"/>; nothing is removed or hidden here.
+    /// </summary>
+    private static async Task<IResult> GetProviderActivityAsync(
+        Guid requestId,
+        ProviderActivityService service,
+        CancellationToken cancellationToken,
+        string? provider = null, string? format = null, string? outcome = null,
+        int page = 1, int pageSize = ProviderActivityPaging.DefaultPageSize)
+    {
+        var problems = new Dictionary<string, string[]>();
+        var providerFilter = string.IsNullOrWhiteSpace(provider) ? null : provider.Trim();
+        if (providerFilter is { Length: > ProviderActivityPaging.MaximumProviderIdLength })
+        {
+            problems["provider"] = [$"A source id is at most {ProviderActivityPaging.MaximumProviderIdLength} characters."];
+        }
+
+        Guid? formatFilter = null;
+        if (!string.IsNullOrWhiteSpace(format))
+        {
+            if (Guid.TryParse(format, out var formatId))
+            {
+                formatFilter = formatId;
+            }
+            else
+            {
+                problems["format"] = ["A format filter is the id of one of the request's formats."];
+            }
+        }
+
+        // By name only: Enum.TryParse would also accept numbers and comma-separated combinations.
+        var outcomeFilter = string.IsNullOrWhiteSpace(outcome) ? null : outcome.Trim();
+        if (outcomeFilter is not null && !ProviderActivityOutcomes.IsKnown(outcomeFilter))
+        {
+            problems["outcome"] = ["That is not an outcome the activity records."];
+        }
+
+        if (page < 1)
+        {
+            problems["page"] = ["The page starts at 1."];
+        }
+
+        if (!ProviderActivityPaging.PageSizes.Contains(pageSize))
+        {
+            problems["pageSize"] = [$"The page size is one of {string.Join(", ", ProviderActivityPaging.PageSizes)}."];
+        }
+
+        if (problems.Count > 0)
+        {
+            return Results.ValidationProblem(problems);
+        }
+
+        var activity = await service.GetAsync(
+            requestId, new ProviderHistoryFilter(providerFilter, formatFilter, outcomeFilter), page, pageSize, cancellationToken);
+        if (activity is null)
+        {
+            return Results.NotFound();
+        }
+
+        var history = activity.History;
+        return Results.Ok(new ProviderActivityResponse(
+            [.. activity.Latest.Select(item => new ProviderLatestOutcomeResponse(
+                item.RequestFormatId, item.MediaType, item.ProviderId, item.ProviderName, item.Mode.ToString(), item.Outcome,
+                item.Summary, item.LastRecordedAtUtc, item.LastCompleteAnswerAtUtc, item.NextCheck, item.NextCheckAtUtc,
+                item.RecordedCount))],
+            new ProviderHistoryResponse(
+                [.. history.Groups.Select(group => new ProviderHistoryGroupResponse(
+                    group.Id, group.LastEntryId, group.RequestFormatId, group.MediaType, group.ProviderId, group.ProviderName,
+                    group.Outcome, group.Summary, group.FirstAtUtc, group.LastAtUtc, group.Count, group.CompleteAnswer,
+                    group.NewestNextEligibleCheckAtUtc))],
+                history.TotalGroups, history.TotalRecords, history.Page, history.PageSize,
+                new ProviderHistoryOptionsResponse(
+                    [.. history.Options.Providers.Select(item => new ProviderFilterProviderResponse(item.ProviderId, item.ProviderName))],
+                    [.. history.Options.Formats.Select(item => new ProviderFilterFormatResponse(item.RequestFormatId, item.MediaType))],
+                    history.Options.Outcomes))));
+    }
+
+    /// <summary>
+    /// One page, newest first, of a repeat group's lookups: the group a history page named by its two end records
+    /// (<paramref name="groupId"/> is the oldest, <paramref name="through"/> the newest). Reads one page and a count, so a
+    /// group of any size is reachable without ever being loaded whole. 404 when the records are not part of this request, are
+    /// not the same format and source, or are out of order, so a record of another request is never read through this one.
+    /// </summary>
+    private static async Task<IResult> GetProviderActivityGroupEntriesAsync(
+        Guid requestId,
+        Guid groupId,
+        ProviderActivityService service,
+        CancellationToken cancellationToken,
+        Guid? through = null, int page = 1, int pageSize = ProviderActivityPaging.EntriesPageSize)
+    {
+        var problems = new Dictionary<string, string[]>();
+        if (through is null)
+        {
+            problems["through"] = ["The group's newest record id is required."];
+        }
+
+        if (page < 1)
+        {
+            problems["page"] = ["The page starts at 1."];
+        }
+
+        if (!ProviderActivityPaging.PageSizes.Contains(pageSize))
+        {
+            problems["pageSize"] = [$"The page size is one of {string.Join(", ", ProviderActivityPaging.PageSizes)}."];
+        }
+
+        if (problems.Count > 0)
+        {
+            return Results.ValidationProblem(problems);
+        }
+
+        var entries = await service.GetGroupEntriesAsync(requestId, groupId, through!.Value, page, pageSize, cancellationToken);
+        return entries is null
+            ? Results.NotFound()
+            : Results.Ok(new ProviderHistoryEntriesResponse(
+                [.. entries.Entries.Select(entry => new ProviderHistoryEntryResponse(
+                    entry.Id, entry.AttemptedAtUtc, entry.CompleteAnswer, entry.NextEligibleCheckAtUtc))],
+                entries.Total, entries.Page, entries.PageSize));
     }
 
     /// <summary>AUTOFIND 2b: how each provider was searched for this request, one line per format and provider.</summary>

@@ -1,0 +1,169 @@
+using System.Net;
+using System.Net.Http.Json;
+using Bunit;
+using FamilyLibrarian.Contracts.Acquisition;
+using FamilyLibrarian.Contracts.Realtime;
+using FamilyLibrarian.Contracts.Requests;
+using FamilyLibrarian.Web.Client.Acquisition;
+using FamilyLibrarian.Web.Client.Authentication;
+using FamilyLibrarian.Web.Client.Catalog;
+using FamilyLibrarian.Web.Client.Pages.Admin;
+using FamilyLibrarian.Web.Client.Providers;
+using FamilyLibrarian.Web.Client.Realtime;
+using FamilyLibrarian.Web.Client.Requests;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using MudBlazor.Services;
+
+namespace FamilyLibrarian.Web.Client.Tests;
+
+/// <summary>
+/// The administrator's request page (77-12 / FL-77-02): what needs a decision or an action comes first, the compact latest
+/// outcome per source follows, and the detailed history and the live-search diagnostics are collapsed behind them.
+/// </summary>
+[TestClass]
+public sealed class RequestDetailLayoutTests
+{
+    private static readonly Guid RequestId = Guid.NewGuid();
+    private static readonly Guid Ebook = Guid.NewGuid();
+    private static readonly DateTimeOffset Now = new(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
+
+    [TestMethod]
+    public async Task DecisionsAndActionsComeFirstThenTheLatestOutcomesAndTheHistoryAndDiagnosticsAreCollapsedLast()
+    {
+        await using var context = NewContext();
+
+        var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Provider history"));
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Advanced diagnostics"));
+
+        var markup = cut.Markup;
+        string[] inOrder =
+        [
+            "Needs approval",                    // the request's own status and why it needs a person
+            "Approve this copy",                 // the approval itself
+            "Librarian candidate review",        // the candidate to review
+            "Copies that need your approval",    // supervised copies
+            "Where each source stands",          // latest outcome per source
+            "Provider history",                  // the collapsed detail
+            "Review action",
+            "Files",
+            "Librarian note",
+            "Status timeline",
+            "Advanced diagnostics"
+        ];
+        var positions = inOrder.Select(text => (text, index: markup.IndexOf(text, StringComparison.Ordinal))).ToArray();
+        foreach (var (text, index) in positions)
+        {
+            Assert.IsGreaterThanOrEqualTo(0, index, $"'{text}' is on the page.");
+        }
+
+        // "Provider history" and "Review action" are both after the latest rows; everything that asks for a decision is before them.
+        var latest = markup.IndexOf("Where each source stands", StringComparison.Ordinal);
+        foreach (var decision in new[] { "Approve this copy", "Librarian candidate review", "Copies that need your approval" })
+        {
+            Assert.IsLessThan(latest, markup.IndexOf(decision, StringComparison.Ordinal), $"{decision} is above the latest outcomes.");
+        }
+
+        Assert.IsLessThan(markup.IndexOf("Review action", StringComparison.Ordinal), latest);
+        Assert.IsLessThan(markup.IndexOf("Status timeline", StringComparison.Ordinal), markup.IndexOf("Provider history", StringComparison.Ordinal));
+        Assert.IsLessThan(markup.IndexOf("Advanced diagnostics", StringComparison.Ordinal), markup.IndexOf("Status timeline", StringComparison.Ordinal));
+
+        Assert.IsFalse(cut.Find("[data-provider-history-details]").HasAttribute("open"));
+        var diagnostics = cut.Find("[data-advanced-diagnostics]");
+        Assert.IsFalse(diagnostics.HasAttribute("open"));
+        StringAssert.Contains(diagnostics.TextContent, "Run live search");
+        Assert.IsNull(cut.Find("[data-provider-latest]").QuerySelector("button"), "The compact rows carry no debug control.");
+        Assert.HasCount(1, cut.FindAll("[data-latest-row]"));
+    }
+
+    private static BunitContext NewContext()
+    {
+        var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddMudServices();
+        context.AddAuthorization().SetAuthorized("admin");
+        var http = new HttpClient(new FakeServer()) { BaseAddress = new Uri("http://localhost/") };
+        var antiforgery = new AntiforgeryTokenProvider(http);
+        context.Services.AddSingleton(new AdminRequestsApiClient(http, antiforgery));
+        context.Services.AddSingleton(new MediaAssetsApiClient(http, antiforgery));
+        context.Services.AddSingleton(new CatalogApiClient(http, antiforgery));
+        context.Services.AddSingleton(new ExternalProviderApiClient(http, antiforgery));
+        context.Services.AddSingleton(new ProviderApprovalApiClient(http, antiforgery));
+        context.Services.AddSingleton(new ProviderInteractionsApiClient(http, antiforgery));
+        context.Services.AddSingleton(new SupervisedSearchApiClient(http, antiforgery));
+        context.Services.AddSingleton(provider => new LiveUpdatesService(new NoConnection(),
+            provider.GetRequiredService<AuthenticationStateProvider>(), NullLogger<LiveUpdatesService>.Instance));
+        context.Render<MudBlazor.MudPopoverProvider>();
+        return context;
+    }
+
+    private static AdminBookRequestResponse Request()
+    {
+        var attention = new FormatAttentionResponse(
+            "AwaitingApproval", "Administrator", "Approval", "A copy is waiting for your approval.", "Needs approval", 1, 0, [], []);
+        var format = new BookRequestFormatResponse(Ebook, "Ebook", "Requested", "AwaitingApproval", "Needs approval", null, attention);
+        var request = new BookRequestResponse(
+            RequestId, Guid.NewGuid(), "The Hobbit", ["J. R. R. Tolkien"], null, "NeedsReview", "Needs approval", true, [format],
+            null, null, Now, Now, ["Cancelled"], 1,
+            NeedsReview: new NeedsReviewResponse("PreferenceAmbiguity", [], "Several copies need a look."));
+        return new AdminBookRequestResponse(
+            request, "Reader", "reader@example.test", [new BookRequestStatusHistoryResponse(null, "PendingAcquisition", null, Now)],
+            ReviewCandidates:
+            [
+                new AdminRequestReviewCandidateResponse(
+                    Guid.NewGuid(), Ebook, "example-source", "copy-1", "The Hobbit", "J. R. R. Tolkien", "en", "EPUB", null)
+            ]);
+    }
+
+    private static ProviderApprovalsResponse Approvals() => new(
+        [
+            new ProviderApprovalResponse(
+                Guid.NewGuid(), Ebook, "Example Source", "awaiting-approval", "Needs approval", "offer-1", null,
+                [new ProviderApprovalActionResponse("approve", "Approve this copy", false, null, null, [], null)],
+                null, null, null, null, true, null, false)
+        ], []);
+
+    private sealed class FakeServer : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            object? body = path switch
+            {
+                _ when path.EndsWith("/provider-activity", StringComparison.Ordinal) => new ProviderActivityResponse(
+                    [new ProviderLatestOutcomeResponse(Ebook, "Ebook", "example-source", "Example Source", "Normal", "NoMatch",
+                        "Nothing eligible.", Now, Now, "NoneRecorded", null, 1)],
+                    new ProviderHistoryResponse([], 0, 0, 1, 25, new ProviderHistoryOptionsResponse([], [], []))),
+                _ when path.EndsWith("/search-variants", StringComparison.Ordinal) => Array.Empty<SearchVariantSummaryResponse>(),
+                _ when path.EndsWith("/supervised-searches", StringComparison.Ordinal) => new SupervisedSearchResponse(
+                    true, [new SupervisedFormatResponse(Ebook, "Ebook", true, [])]),
+                _ when path.EndsWith("/approvals", StringComparison.Ordinal) => Approvals(),
+                _ when path.Contains("/external-providers", StringComparison.Ordinal) => new[]
+                {
+                    new { id = Guid.NewGuid(), providerId = "example-source", displayName = "Example Source", baseUrl = "https://source.example", isEnabled = true }
+                },
+                _ when path.EndsWith($"/requests/{RequestId}", StringComparison.Ordinal) => Request(),
+                _ => null
+            };
+
+            return Task.FromResult(body is null
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body, body.GetType()) });
+        }
+    }
+
+    private sealed class NoConnection : ILiveUpdatesConnection
+    {
+        public event Action<LiveUpdateTopics>? Changed { add { } remove { } }
+
+        public event Action? Closed { add { } remove { } }
+
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}

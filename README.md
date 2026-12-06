@@ -247,9 +247,14 @@ updates go only to request participants and current admins; personal notificatio
 private. Kindle attempt updates reach only the recipient and current admins,
 including on shared requests; source/security/publishing diagnostics remain admin-only.
 
-Each admin request detail page includes an append-only provider-activity
-timeline, including no-match, found-candidate, blocked, failed, and acquired
-outcomes. New external sources default to **Daily** discovery rechecks; an admin
+Each admin request detail page puts what needs a decision first (approvals, candidate
+review, copies awaiting approval), then **Where each source stands**: one compact row
+per source, format and search mode with its latest outcome, when it was last attempted,
+when it last gave a complete answer, and any stored next-check time. The append-only
+provider-activity history (no-match, found-candidate, blocked, failed and acquired
+outcomes) is collapsed beneath it, newest first, filterable by source, format and
+outcome, with identical consecutive results folded into one line whose individual
+records are read 25 at a time when it is opened (nothing is truncated or removed). New external sources default to **Daily** discovery rechecks; an admin
 can choose Manual or Weekly instead. Existing sources retain their saved schedule.
 Enabled sources download candidates permitted by the source's download confidence
 level, with optional ebook and audiobook overrides. **Suggest only** keeps a source

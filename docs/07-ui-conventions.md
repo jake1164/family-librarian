@@ -120,6 +120,58 @@ Chip colour keeps its single meaning: amber is an administrator action, blue is 
 sees generic wording (**A librarian is reviewing this** or **This is being arranged**); approval, policy, hold and source
 facts are administrator-only and travel only in the administrator's responses.
 
+## Request page: decisions first, provider activity second
+
+The administrator's request page (`Pages/Admin/RequestDetail.razor`) is ordered by what a person has to do. The request's
+own status and why it needs a person come first, then approval, candidate review and copies awaiting approval, then
+**Where each source stands**, then the rarely used actions (**Review action**, **Files**, **Librarian note**), the status
+timeline, and last the collapsed **Advanced diagnostics** (the live-search debug tool; nothing in it is saved or acquired).
+`Pages/Admin/ProviderActivityPanel.razor` draws the two provider-activity parts; the host decides everything they show
+(`ProviderActivityProjection`, served by `GET /api/v1/admin/requests/{id}/provider-activity`), so the page never re-derives it.
+
+**Where each source stands** is one compact row per source, requested format and search mode (a source that needs your approval
+is its own **Approval source** row beside the same source's normal one). It is never filtered, paged or collapsed, so an
+actionable state cannot be hidden by what the history is showing. The row's outcome uses `ProviderAttemptChip`; the times
+keep two facts apart:
+
+- **Last attempt** is when the newest row was recorded. A failure, a block or a "nothing found" that was not confirmed
+  complete is an *attempt*.
+- **Last complete answer** (shown as **Answered** when the newest row is itself one) is when the source last answered a search
+  to the end: it offered copies, started a download, or was searched completely and had nothing eligible. The last case is
+  recorded either as "nothing found" or, when every offered copy was tried and none worked, as **Failed** with the ledger's
+  `FoundNoEligibleSource` flag; both count, and the outcome shown stays **Failed** because a finished search is not a successful
+  acquisition. A failed, blocked, paused or partial row without that flag is never an answer, and a newer one never replaces
+  the last answer; "no complete answer on record" is said plainly.
+- **Earliest next check** is shown only when the newest ledger row stored a next-eligible time, and says it is the earliest the
+  schedule allows, not a promised run. A supervised search shows its stored retry time, or that it is not repeated
+  automatically. A lookup row with no stored time says "No next check time is recorded"; a time is never inferred from an
+  interval, a cooldown the row does not hold, or a page refresh.
+
+**Provider history** is a native `<details>` disclosure, collapsed by default. Inside it: **Source**, **Format** and **Outcome**
+filters (their choices come from the whole history, so a filter can always be changed) and **Per page** (25 by default, 25/50/100),
+newest first, with a polite count line and a pager only when there is more than one page. Any filter or page-size change returns
+to the first page; **Clear filters** appears while one is set. Identical consecutive results for one source and format (same
+outcome, same words, same completeness) are folded into one line, "repeated N times"; a different result in between ends the
+run, and another source's rows do not. A history page carries at most 25/50/100 lines and **no** members: a line gives its
+count, its time span and its two end records. **Show the N lookups** reads the members one page at a time (25 a page, newest
+first, its own pager) from `GET /api/v1/admin/requests/{id}/provider-activity/groups/{groupId}/entries?through={lastEntryId}`,
+which reads one page and a count straight from the database by (format, source, time) range and returns 404 for records that
+are not the same request, format and source. So every individual record stays reachable and nothing is truncated, whatever
+the group's size. The raw ledger (`/provider-attempts`) is unchanged and still holds every row. Supervised searches keep one
+record per source and format, so they appear in the latest rows and not in the history.
+
+What is bounded, and what is not: the *response* is (lines per page, members per page). Finding the lines is not yet bounded
+in the database: `GET .../provider-activity` still reads the request's own ledger rows once (one indexed, untracked query over
+one request), because a line is a run of consecutive rows with the same *display* outcome and a row's display outcome depends
+on later rows and on its download job's current state (`ProviderAttemptDisplay`), so it cannot be paged in SQL without porting
+that rule to SQL or storing the run key on the row. That is deliberate remaining scope (see the delivery plan), not a claim of
+database-bounded history.
+
+State follows the record, not the position: rows and groups are keyed (a group by its oldest record, which does not change when
+an identical result joins it), the filters, page and which lines are open survive a live refresh (an open line reads again only
+when it grew), and moving to another request clears all of them and the data of the previous one. A slower earlier response,
+for the history or for one line's members, never replaces a newer one.
+
 ## Availability badges are a separate vocabulary from status
 
 A search-result availability badge (`AvailabilityBadges` in
@@ -197,7 +249,8 @@ The ledger is append-only, so a `Submitted` or `Retrying` row is never updated w
 copy is tried. The server works out what each row means *now* when the list is loaded (`ProviderAttemptDisplay`, using
 the job the row is linked to, or a later row for the same source when the row predates the link) and sends it as
 `DisplayOutcome`; pages draw `DisplayOutcome ?? Outcome`. `Finished` and `MovedOn` exist only there: they are never
-stored and never count as an issue. The request page groups rows by format, with one "now / next" line each.
+stored and never count as an issue. The administrator's request page reads the ledger through the provider-activity
+projection described next, not row by row.
 
 The rule worth protecting is that **red means a person must act**. The retry
 loop deliberately moves on from a bad copy by itself, so that step is
