@@ -24,7 +24,16 @@ public interface ILibraryImportRepository
     /// </summary>
     Task<IReadOnlyList<Guid>> ListAwaitingVerificationIdsAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// How the most recent publish that reached an outcome went (confirmed, failed, or handed over and not yet seen in the
+    /// catalog), or null when none has. A publish still in progress says nothing yet.
+    /// </summary>
+    Task<CwaPublishOutcome?> FindLatestOutcomeAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<CwaPublishOutcome?>(null);
+
     void Add(LibraryImport import);
 
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }
+
+public sealed record CwaPublishOutcome(LibraryImportStatus Status, DateTimeOffset AtUtc);

@@ -55,7 +55,8 @@ public sealed record CwaSettingsResponse(
     bool IsEreaderDeliveryEnabled = false,
     PublishingCapabilityHealthResponse? IngestHealth = null,
     PublishingCapabilityHealthResponse? OpdsHealth = null,
-    PublishingCapabilityHealthResponse? EreaderHealth = null);
+    PublishingCapabilityHealthResponse? EreaderHealth = null,
+    IReadOnlyList<PublishingReadinessCheckResponse>? Readiness = null);
 
 public sealed record SetCwaSettingsRequest(
     string TransportMode,

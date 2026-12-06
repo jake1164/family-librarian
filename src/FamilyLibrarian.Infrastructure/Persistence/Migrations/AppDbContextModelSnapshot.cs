@@ -4673,6 +4673,16 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(256)")
                         .HasColumnName("ereader_service_account_username");
 
+                    b.Property<string>("IngestConnectionResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("ingest_connection_result");
+
+                    b.Property<string>("IngestFolderAccessResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("ingest_folder_access_result");
+
                     b.Property<string>("IngestLastTestMessage")
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)")
@@ -4685,6 +4695,20 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("IngestLastTestedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("ingest_last_tested_at_utc");
+
+                    b.Property<string>("IngestWriteMessage")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("ingest_write_message");
+
+                    b.Property<string>("IngestWriteResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("ingest_write_result");
+
+                    b.Property<DateTimeOffset?>("IngestWriteTestedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ingest_write_tested_at_utc");
 
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("boolean")

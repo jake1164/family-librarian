@@ -33,6 +33,9 @@ internal static class CwaSettingsEndpoints
         cwaSettings.MapDelete("/ereader-service-account-password", ClearCwaEreaderServiceAccountPasswordAsync);
         cwaSettings.MapPost("/test", TestAllCwaConnectionsAsync);
         cwaSettings.MapPost("/test-ingest", TestCwaIngestConnectionAsync);
+        // The only route that writes to the ingest folder. Saving, enabling, the periodic health check and opening the
+        // page use the read-only checks above; this runs only when an administrator asks for it.
+        cwaSettings.MapPost("/test-ingest-write", TestCwaIngestWriteAsync);
         cwaSettings.MapPost("/test-opds", TestCwaOpdsConnectionAsync);
         cwaSettings.MapPut("/connection", SetConnectionAsync);
         cwaSettings.MapPut("/ingest", SetIngestAsync);
@@ -86,7 +89,10 @@ internal static class CwaSettingsEndpoints
         CwaSettingsService service, CancellationToken cancellationToken)
     {
         var result = await service.TestCapabilityAsync(capability, cancellationToken);
-        return Results.Ok(new PublishingConnectionTestResponse(result.Outcome.Succeeded, result.Outcome.Message));
+        return Results.Ok(new PublishingConnectionTestResponse(
+            result.Outcome.Succeeded,
+            result.Outcome.Message,
+            Checks: ToChecks(CwaReadinessSummary.Build(result.Status, result.Outcome.Readiness))));
     }
 
     private static async Task<IResult> GetCwaSettingsAsync(
@@ -202,7 +208,20 @@ internal static class CwaSettingsEndpoints
             result.Succeeded,
             result.Message,
             result.RequiresSftpHostKeyTrust,
-            result.SftpHostKeyFingerprint));
+            result.SftpHostKeyFingerprint,
+            ToChecks(CwaReadinessSummary.BuildForIngestTest(mode, result.Readiness))));
+    }
+
+    private static async Task<IResult> TestCwaIngestWriteAsync(
+        CwaSettingsService service, CancellationToken cancellationToken)
+    {
+        var result = await service.TestIngestWriteAsync(cancellationToken);
+        return Results.Ok(new PublishingConnectionTestResponse(
+            result.Outcome.Succeeded,
+            result.Outcome.Message,
+            result.Outcome.RequiresSftpHostKeyTrust,
+            result.Outcome.SftpHostKeyFingerprint,
+            ToChecks(CwaReadinessSummary.Build(result.Status, result.Outcome.Readiness))));
     }
 
     private static async Task<IResult> TestCwaOpdsConnectionAsync(
@@ -226,7 +245,8 @@ internal static class CwaSettingsEndpoints
             result.Outcome.Succeeded,
             result.Outcome.Message,
             result.Outcome.RequiresSftpHostKeyTrust,
-            result.Outcome.SftpHostKeyFingerprint));
+            result.Outcome.SftpHostKeyFingerprint,
+            ToChecks(CwaReadinessSummary.Build(result.Status, result.Outcome.Readiness))));
     }
 
     private static IResult ToCwaResult(CwaCommandResult result) => result.Outcome switch
@@ -276,7 +296,11 @@ internal static class CwaSettingsEndpoints
         status.IsEreaderDeliveryEnabled,
         ToHealthResponse(status.IngestHealth),
         ToHealthResponse(status.OpdsHealth),
-        ToHealthResponse(status.EreaderHealth));
+        ToHealthResponse(status.EreaderHealth),
+        ToChecks(CwaReadinessSummary.Build(status)));
+
+    private static PublishingReadinessCheckResponse[] ToChecks(IReadOnlyList<PublishingReadinessCheck> checks) =>
+        [.. checks.Select(check => new PublishingReadinessCheckResponse(check.Capability, check.Result, check.Detail))];
 
     private static PublishingCapabilityHealthResponse? ToHealthResponse(CwaCapabilityHealth? health) => health is null
         ? null : new(health.TestedAtUtc, health.Succeeded, health.Message);

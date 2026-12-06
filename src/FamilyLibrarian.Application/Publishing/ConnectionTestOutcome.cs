@@ -24,4 +24,5 @@ public sealed record PublishingReadiness(
     PublishingCheckResult UploadPermission,
     string? ConnectionDetail = null,
     string? LibraryAccessDetail = null,
-    string? UploadPermissionDetail = null);
+    string? UploadPermissionDetail = null,
+    string? UploadCleanupWarning = null);

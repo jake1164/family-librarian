@@ -257,6 +257,30 @@ public sealed class CwaPublishingServiceTests
     }
 
     [TestMethod]
+    public async Task APermissionRefusalAndAConnectionFailureAreExplainedDifferently()
+    {
+        var refused = context_Configured();
+        var refusedAsset = refused.CreateAsset();
+        refused.Transport.WriteException = new UnauthorizedAccessException("Access to the path '/ingest/x.epub' is denied.");
+        await refused.Service.PublishAsync(refusedAsset, CancellationToken.None);
+
+        var dropped = context_Configured();
+        var droppedAsset = dropped.CreateAsset();
+        dropped.Transport.WriteException = new IOException("Broken pipe");
+        await dropped.Service.PublishAsync(droppedAsset, CancellationToken.None);
+
+        var refusedReason = (await refused.Repository.FindByAssetIdAsync(refusedAsset.Id, CancellationToken.None))!.FailureReason!;
+        var droppedReason = (await dropped.Repository.FindByAssetIdAsync(droppedAsset.Id, CancellationToken.None))!.FailureReason!;
+        StringAssert.Contains(refusedReason, "does not have permission to add files");
+        StringAssert.Contains(refusedReason, "Technical detail:");
+        Assert.IsFalse(droppedReason.Contains("does not have permission", StringComparison.OrdinalIgnoreCase), droppedReason);
+        StringAssert.Contains(droppedReason, "Broken pipe");
+        StringAssert.Contains(
+            refused.Audit.Entries.Single(entry => entry.Action == "asset.publish_failed").Detail!.ToString()!,
+            "does not have permission");
+    }
+
+    [TestMethod]
     public async Task ATransportFailureIsRecordedAsFailedRatherThanThrowing()
     {
         var context = context_Configured();
@@ -688,8 +712,15 @@ public sealed class CwaPublishingServiceTests
 
         public bool ThrowOnWrite { get; set; }
 
+        public Exception? WriteException { get; set; }
+
         public Task WriteAsync(Stream content, string targetFilename, CancellationToken cancellationToken)
         {
+            if (WriteException is not null)
+            {
+                throw WriteException;
+            }
+
             if (ThrowOnWrite)
             {
                 throw new IOException("Simulated transport failure.");

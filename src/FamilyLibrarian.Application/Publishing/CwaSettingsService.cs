@@ -13,7 +13,8 @@ public sealed partial class CwaSettingsService(
     IAuditWriter audit,
     ICurrentUser currentUser,
     IClock clock,
-    ICwaEreaderSessionClient? ereaderSessionClient = null)
+    ICwaEreaderSessionClient? ereaderSessionClient = null,
+    ILibraryImportRepository? imports = null)
 {
     private const string SftpPrivateKeyPurpose = PublishingSecretPurposes.CwaSftpPrivateKey;
     private const string SftpPassphrasePurpose = PublishingSecretPurposes.CwaSftpPassphrase;
@@ -24,7 +25,14 @@ public sealed partial class CwaSettingsService(
     public async Task<CwaStatus> GetStatusAsync(CancellationToken cancellationToken)
     {
         var settings = await store.FindAsync(cancellationToken);
-        return ToStatus(settings);
+        return await StatusAsync(settings, cancellationToken);
+    }
+
+    /// <summary>The settings plus how the most recent real publish went, which no connection test can tell.</summary>
+    private async Task<CwaStatus> StatusAsync(CwaSettings? settings, CancellationToken cancellationToken)
+    {
+        var latest = imports is null ? null : await imports.FindLatestOutcomeAsync(cancellationToken);
+        return ToStatus(settings) with { LatestPublishOutcome = latest };
     }
 
     /// <summary>
@@ -80,7 +88,7 @@ public sealed partial class CwaSettingsService(
             new { Destination = "cwa", Enabled = isEnabled },
             cancellationToken);
 
-        return CwaCommandResult.Success(ToStatus(settings));
+        return CwaCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     public async Task<CwaCommandResult> SetSettingsAsync(
@@ -130,7 +138,7 @@ public sealed partial class CwaSettingsService(
             new { Destination = "cwa" },
             cancellationToken);
 
-        return CwaCommandResult.Success(ToStatus(settings));
+        return CwaCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     public Task<CwaCommandResult> SetSftpPrivateKeyAsync(
@@ -206,7 +214,7 @@ public sealed partial class CwaSettingsService(
             new { Destination = "cwa", Field = "sftp-host-key" },
             cancellationToken);
 
-        return CwaCommandResult.Success(ToStatus(settings));
+        return CwaCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     public Task<CwaCommandResult> SetOpdsPasswordAsync(
@@ -253,7 +261,7 @@ public sealed partial class CwaSettingsService(
             var opds = await TestSavedCapabilityAsync(settings, CwaCapability.Opds, cancellationToken);
             outcome = new ConnectionTestOutcome(ingest.Succeeded && opds.Succeeded,
                 $"Ingest: {ingest.Message} OPDS: {opds.Message}",
-                ingest.RequiresSftpHostKeyTrust, ingest.SftpHostKeyFingerprint);
+                ingest.RequiresSftpHostKeyTrust, ingest.SftpHostKeyFingerprint, ingest.Readiness);
             settings.RecordTestResult(outcome.Succeeded, outcome.Message, currentUser.UserId, clock.UtcNow);
         }
         else
@@ -274,7 +282,7 @@ public sealed partial class CwaSettingsService(
             new { Destination = "cwa", Target = target.ToString(), outcome.Succeeded },
             cancellationToken);
 
-        return new CwaConnectionTestResult(ToStatus(settings), outcome);
+        return new CwaConnectionTestResult(await StatusAsync(settings, cancellationToken), outcome);
     }
 
     /// <summary>
@@ -410,7 +418,7 @@ public sealed partial class CwaSettingsService(
             new { Destination = "cwa", Field = purpose },
             cancellationToken);
 
-        return CwaCommandResult.Success(ToStatus(settings));
+        return CwaCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     private async Task<CwaCommandResult> SaveAndAuditSecretClearedAsync(
@@ -425,7 +433,7 @@ public sealed partial class CwaSettingsService(
             new { Destination = "cwa" },
             cancellationToken);
 
-        return CwaCommandResult.Success(ToStatus(settings));
+        return CwaCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     private static CwaStatus ToStatus(CwaSettings? settings) => settings is null
@@ -469,7 +477,12 @@ public sealed partial class CwaSettingsService(
             settings.IsEreaderDeliveryEnabled,
             new(settings.IngestLastTestedAtUtc, settings.IngestLastTestSucceeded, settings.IngestLastTestMessage),
             new(settings.OpdsLastTestedAtUtc, settings.OpdsLastTestSucceeded, settings.OpdsLastTestMessage),
-            new(settings.EreaderLastTestedAtUtc, settings.EreaderLastTestSucceeded, settings.EreaderLastTestMessage));
+            new(settings.EreaderLastTestedAtUtc, settings.EreaderLastTestSucceeded, settings.EreaderLastTestMessage),
+            settings.IngestConnectionResult,
+            settings.IngestFolderAccessResult,
+            settings.IngestWriteResult,
+            settings.IngestWriteTestedAtUtc,
+            settings.IngestWriteMessage);
 
     private static string? GetDeliveryConfigurationError(
         CwaTransportMode transportMode,

@@ -55,6 +55,18 @@ public sealed class LibraryImportRepository(AppDbContext database) : ILibraryImp
             .Select(import => import.Id)
             .ToArrayAsync(cancellationToken);
 
+    public async Task<CwaPublishOutcome?> FindLatestOutcomeAsync(CancellationToken cancellationToken)
+    {
+        // A publish still being handed over has no outcome yet. One awaiting verification has no completion time, so its
+        // creation time orders it.
+        var latest = await database.LibraryImports.AsNoTracking()
+            .Where(import => import.Status != LibraryImportStatus.Publishing)
+            .OrderByDescending(import => import.CompletedAtUtc ?? import.CreatedAtUtc)
+            .Select(import => new { import.Status, At = import.CompletedAtUtc ?? import.CreatedAtUtc })
+            .FirstOrDefaultAsync(cancellationToken);
+        return latest is null ? null : new CwaPublishOutcome(latest.Status, latest.At);
+    }
+
     public void Add(LibraryImport import) => database.LibraryImports.Add(import);
 
     public Task SaveChangesAsync(CancellationToken cancellationToken) => database.SaveChangesAsync(cancellationToken);

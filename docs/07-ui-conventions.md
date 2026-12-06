@@ -54,7 +54,7 @@ Publishing settings use `Publishing/PublishingHealth.razor`, with labels and
 colors in `MediaTypeVisuals.PublishingHealthLabel` / `PublishingHealthColor`.
 Off is neutral, missing setup is amber, checking is blue, a failed check is red,
 and a passed check is green. Each capability names the evidence: **Ingest
-writable**, **Catalog reachable**, or **Service sign-in passed**. These are
+reachable**, **Catalog reachable**, or **Service sign-in passed**. These are
 checks of saved settings, not evidence of book import, SMTP success or device
 receipt. Show when a draft differs from the checked settings and keep the
 capabilities' results separate.
@@ -66,6 +66,14 @@ permission** and **Publishing** (the latest real outcome). Passed is green, fail
 is red, **Unverified** is amber, and not checked is neutral. Unverified means the
 server did not state the answer; never show it as passed. A passing read check does
 not imply upload permission, and nothing is uploaded to find out.
+
+The CWA ebook panel uses the same list with five results: **Ingest connection
+and sign-in**, **Ingest folder access**, **Write permission**, **Catalog (OPDS) read**
+and **Publishing** (the latest real import). Only the first two come from the
+automatic read-only checks, so **Write permission** shows **Unverified** until an
+administrator presses **Test write access**, the only action that writes to the
+ingest folder. A passing catalog read is labelled as reading only. The list
+describes the saved settings and never replaces the real publish result.
 
 Delivery rows in Publishing activity use `MediaTypeVisuals.AudiobookshelfDeliveryColor`
 / `AudiobookshelfDeliveryLabel`. **Needs review** (amber) means an upload may have

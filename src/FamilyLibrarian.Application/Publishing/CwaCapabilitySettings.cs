@@ -92,7 +92,7 @@ public sealed partial class CwaSettingsService
         await store.SaveChangesAsync(cancellationToken);
         await audit.WriteAsync(enabled ? AuditActions.PublishingDestinationEnabled : AuditActions.PublishingDestinationDisabled,
             AuditSubjectTypes.PublishingDestination, "cwa-kindle", new { Enabled = enabled }, cancellationToken);
-        return CwaCommandResult.Success(ToStatus(settings));
+        return CwaCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     public async Task<CwaConnectionTestResult> TestCapabilityAsync(CwaCapability capability, CancellationToken cancellationToken)
@@ -106,7 +106,7 @@ public sealed partial class CwaSettingsService
         await store.SaveChangesAsync(cancellationToken);
         await audit.WriteAsync(AuditActions.PublishingDestinationTested, AuditSubjectTypes.PublishingDestination,
             "cwa", new { Capability = capability.ToString(), result.Succeeded }, cancellationToken);
-        return new(ToStatus(settings), result);
+        return new(await StatusAsync(settings, cancellationToken), result);
     }
 
     private async Task<ConnectionTestOutcome> TestSavedCapabilityAsync(
@@ -140,8 +140,50 @@ public sealed partial class CwaSettingsService
             result = await connectionTester.TestAsync(settings,
                 capability == CwaCapability.Ingest ? CwaConnectionTestTarget.Ingest : CwaConnectionTestTarget.Opds, cancellationToken);
         }
-        settings.RecordCapabilityTest(capability, result.Succeeded, result.Message, currentUser.UserId, clock.UtcNow);
+        settings.RecordCapabilityTest(capability, result.Succeeded, result.Message, currentUser.UserId, clock.UtcNow,
+            result.Readiness?.Connection, result.Readiness?.LibraryAccess);
         return result;
+    }
+
+    /// <summary>
+    /// The administrator's explicit write probe of the saved ingest settings: a temporary file is written into the ingest
+    /// folder and removed again. Nothing else ever runs this -- saving, enabling, the periodic health check and opening the
+    /// page all use the read-only ingest check -- and it needs no enabled destination.
+    /// </summary>
+    public async Task<CwaConnectionTestResult> TestIngestWriteAsync(CancellationToken cancellationToken)
+    {
+        var settings = await store.GetOrCreateAsync(cancellationToken);
+        ConnectionTestOutcome outcome;
+        if (GetIngestConfigurationError(settings) is { } configurationError)
+        {
+            outcome = new ConnectionTestOutcome(false, configurationError);
+        }
+        else
+        {
+            outcome = await connectionTester.TestAsync(settings, CwaConnectionTestTarget.IngestWriteProbe, cancellationToken);
+            var readiness = outcome.Readiness;
+            var write = readiness?.UploadPermission ??
+                (outcome.Succeeded ? PublishingCheckResult.Passed : PublishingCheckResult.Unverified);
+            // A write that worked keeps only its cleanup warning: the rest of the message would describe the whole probe, and a
+            // saved result with no warning is what lets the readiness list say the file was removed.
+            var recorded = write == PublishingCheckResult.Passed ? readiness?.UploadCleanupWarning : outcome.Message;
+            settings.RecordIngestWriteProbe(write, recorded, currentUser.UserId, clock.UtcNow);
+
+            // The probe also had to reach and open the folder. When it could not, the saved ingest check is wrong to go on
+            // saying it works, so that failure is recorded as the ingest check's own; a refused write is not one.
+            if (readiness is not null &&
+                (readiness.Connection != PublishingCheckResult.Passed || readiness.LibraryAccess != PublishingCheckResult.Passed))
+            {
+                settings.RecordCapabilityTest(CwaCapability.Ingest, false, outcome.Message, currentUser.UserId,
+                    clock.UtcNow, readiness.Connection, readiness.LibraryAccess);
+                settings.RecordTestResult(false, outcome.Message, currentUser.UserId, clock.UtcNow);
+            }
+        }
+
+        await store.SaveChangesAsync(cancellationToken);
+        await audit.WriteAsync(AuditActions.PublishingDestinationTested, AuditSubjectTypes.PublishingDestination,
+            "cwa", new { Destination = "cwa", Capability = "IngestWriteProbe", outcome.Succeeded }, cancellationToken);
+        return new(await StatusAsync(settings, cancellationToken), outcome);
     }
 
     private void ApplySection(CwaSettings settings, string? baseUrl = null, string? publicUrl = null,
@@ -167,7 +209,7 @@ public sealed partial class CwaSettingsService
         await store.SaveChangesAsync(cancellationToken);
         await audit.WriteAsync(AuditActions.PublishingDestinationSettingsChanged, AuditSubjectTypes.PublishingDestination,
             "cwa", new { Section = section }, cancellationToken);
-        return CwaCommandResult.Success(ToStatus(settings));
+        return CwaCommandResult.Success(await StatusAsync(settings, cancellationToken));
     }
 
     private static bool IsSiteUrl(string? value) => Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri) &&

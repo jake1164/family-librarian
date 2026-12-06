@@ -155,6 +155,9 @@ public sealed class CwaPublishingService(
             return;
         }
 
+        // True only while the transport itself is writing, so a failure there is explained as an ingest-folder problem
+        // (permission refused, folder missing, unreachable) and any other failure keeps its own message.
+        var writing = false;
         try
         {
             var transport = transportFactory.Create(settings);
@@ -162,7 +165,9 @@ public sealed class CwaPublishingService(
                 MediaAssetStorageState.Trusted, asset.StoredFilename, cancellationToken);
 
             var targetFilename = PublishingFilenames.BuildTargetFilename(title, asset.Format);
+            writing = true;
             await transport.WriteAsync(content, targetFilename, cancellationToken);
+            writing = false;
 
             import.MarkAwaitingVerification(targetFilename);
             await repository.SaveChangesAsync(cancellationToken);
@@ -180,14 +185,17 @@ public sealed class CwaPublishingService(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            import.MarkFailed(exception.Message, clock.UtcNow);
+            var reason = writing
+                ? CwaIngestFailure.Describe(exception, CwaIngestStep.Write).Message
+                : exception.Message;
+            import.MarkFailed(reason, clock.UtcNow);
             await repository.SaveChangesAsync(cancellationToken);
 
             await audit.WriteAsync(
                 AuditActions.AssetPublishFailed,
                 AuditSubjectTypes.MediaAsset,
                 asset.Id.ToString(),
-                new { asset.Id, Destination = "cwa", Reason = exception.Message },
+                new { asset.Id, Destination = "cwa", Reason = reason },
                 cancellationToken);
         }
     }

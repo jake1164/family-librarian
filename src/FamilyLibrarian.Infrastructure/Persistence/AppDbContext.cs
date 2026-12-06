@@ -1906,6 +1906,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(settings => settings.IngestLastTestedAtUtc).HasColumnName("ingest_last_tested_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(settings => settings.IngestLastTestSucceeded).HasColumnName("ingest_last_test_succeeded");
             entity.Property(settings => settings.IngestLastTestMessage).HasColumnName("ingest_last_test_message").HasMaxLength(512);
+            entity.Property(settings => settings.IngestConnectionResult).HasColumnName("ingest_connection_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.IngestFolderAccessResult).HasColumnName("ingest_folder_access_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.IngestWriteResult).HasColumnName("ingest_write_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.IngestWriteTestedAtUtc).HasColumnName("ingest_write_tested_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(settings => settings.IngestWriteMessage).HasColumnName("ingest_write_message").HasMaxLength(512);
             entity.Property(settings => settings.OpdsLastTestedAtUtc).HasColumnName("opds_last_tested_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(settings => settings.OpdsLastTestSucceeded).HasColumnName("opds_last_test_succeeded");
             entity.Property(settings => settings.OpdsLastTestMessage).HasColumnName("opds_last_test_message").HasMaxLength(512);

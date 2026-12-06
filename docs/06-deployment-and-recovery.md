@@ -240,8 +240,13 @@ and catalog credentials under **CWA catalog / OPDS**. The publishing switch
 requires saved ingest and OPDS settings and a passing combined check. Each
 section saves only its own fields and credentials. Ingest, OPDS and Kindle
 have independent check results and timestamps; changing a connection or
-credential invalidates the checks that depend on it. An ingest write check
-does not prove that a book imported, and an OPDS check does not test Kindle.
+credential invalidates the checks that depend on it. The ingest check, which
+runs when you save, enable, open the page and on the periodic health pass, only
+reads: it reaches the destination, signs in and opens the ingest folder, and it
+never writes to it, so permission to add files stays **Unverified**. **Test write
+access** is the one check that writes (a small temporary file, removed again) and
+runs only when an administrator presses it. Neither an ingest check nor a write
+probe proves that a book imported, and an OPDS check does not test Kindle.
 
 Audiobookshelf is the initial permanent audiobook store. Back up its persistent
 configuration and library volumes separately from PostgreSQL, and test their

@@ -38,6 +38,24 @@ public sealed class CwaSettings
     public DateTimeOffset? IngestLastTestedAtUtc { get; private set; }
     public bool? IngestLastTestSucceeded { get; private set; }
     public string? IngestLastTestMessage { get; private set; }
+
+    /// <summary>
+    /// The separate results behind the last ingest check: whether the transport could be reached and signed in to, and
+    /// whether the configured ingest folder could be opened. Neither says anything about permission to add files.
+    /// </summary>
+    public PublishingCheckResult? IngestConnectionResult { get; private set; }
+
+    public PublishingCheckResult? IngestFolderAccessResult { get; private set; }
+
+    /// <summary>
+    /// The outcome of an explicitly requested write probe, recorded apart from the ingest check because only an
+    /// administrator's own request ever writes to the ingest folder. Null until one has been run for the saved settings.
+    /// </summary>
+    public PublishingCheckResult? IngestWriteResult { get; private set; }
+
+    public DateTimeOffset? IngestWriteTestedAtUtc { get; private set; }
+
+    public string? IngestWriteMessage { get; private set; }
     public DateTimeOffset? OpdsLastTestedAtUtc { get; private set; }
     public bool? OpdsLastTestSucceeded { get; private set; }
     public string? OpdsLastTestMessage { get; private set; }
@@ -358,7 +376,8 @@ public sealed class CwaSettings
     }
 
     public void RecordCapabilityTest(CwaCapability capability, bool succeeded, string? message,
-        Guid? actorUserId, DateTimeOffset testedAtUtc)
+        Guid? actorUserId, DateTimeOffset testedAtUtc,
+        PublishingCheckResult? connection = null, PublishingCheckResult? folderAccess = null)
     {
         switch (capability)
         {
@@ -366,6 +385,8 @@ public sealed class CwaSettings
                 IngestLastTestedAtUtc = testedAtUtc;
                 IngestLastTestSucceeded = succeeded;
                 IngestLastTestMessage = Truncate(message, 512);
+                IngestConnectionResult = connection;
+                IngestFolderAccessResult = folderAccess;
                 break;
             case CwaCapability.Opds:
                 OpdsLastTestedAtUtc = testedAtUtc;
@@ -383,12 +404,29 @@ public sealed class CwaSettings
         Touch(actorUserId, testedAtUtc);
     }
 
+    /// <summary>
+    /// Records an administrator-requested write probe. It deliberately leaves the ingest check alone: a probe that wrote
+    /// a file is evidence about permission to write, not about whether the saved settings are reachable. For a passed
+    /// result <paramref name="message"/> is only the cleanup warning (the probe file may remain), and is null when removal was
+    /// confirmed; for any other result it explains why permission was not shown.
+    /// </summary>
+    public void RecordIngestWriteProbe(PublishingCheckResult result, string? message, Guid? actorUserId,
+        DateTimeOffset testedAtUtc)
+    {
+        IngestWriteResult = result;
+        IngestWriteTestedAtUtc = testedAtUtc;
+        IngestWriteMessage = Truncate(message, 512);
+        Touch(actorUserId, testedAtUtc);
+    }
+
     private void ResetCapabilityTest(CwaCapability capability)
     {
         switch (capability)
         {
             case CwaCapability.Ingest:
                 IngestLastTestedAtUtc = null; IngestLastTestSucceeded = null; IngestLastTestMessage = null;
+                IngestConnectionResult = null; IngestFolderAccessResult = null;
+                IngestWriteResult = null; IngestWriteTestedAtUtc = null; IngestWriteMessage = null;
                 break;
             case CwaCapability.Opds:
                 OpdsLastTestedAtUtc = null; OpdsLastTestSucceeded = null; OpdsLastTestMessage = null;
