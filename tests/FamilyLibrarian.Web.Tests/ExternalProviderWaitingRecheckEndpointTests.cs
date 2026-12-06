@@ -104,6 +104,18 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     /// <summary>When set, the approval never gets an answer: it fails as a lost connection does.</summary>
     public Exception? ApproveFailure { get; set; }
 
+    /// <summary>What a submission is answered with, or null for the ordinary acceptance below.</summary>
+    public Func<ExternalAcquireRequest, string, ExternalProviderAcquireSubmission>? SubmitOverride { get; set; }
+
+    /// <summary>When set, the submission gets no usable answer, as when the response is lost.</summary>
+    public Exception? SubmitFailure { get; set; }
+
+    /// <summary>Every idempotency key sent, in order, so a replay is visible as the same key.</summary>
+    public List<string> SubmittedKeys { get; } = [];
+
+    /// <summary>The job each idempotency key created: a replay returns the same one, as the protocol requires.</summary>
+    private readonly Dictionary<string, string> _jobsByKey = [];
+
     /// <summary>Runs while an approval is being sent, after the source has it and before it answers.</summary>
     public Func<Task>? DuringApprove { get; set; }
 
@@ -206,8 +218,25 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
         lock (_gate)
         {
             SubmittedCandidates.Add(request.CandidateReference);
-            var jobId = $"waiting-job-{_jobs.Count + 1}";
-            _jobs[jobId] = request.CandidateReference;
+            SubmittedKeys.Add(idempotencyKey);
+            if (SubmitFailure is not null)
+            {
+                return Task.FromException<ExternalProviderAcquireSubmission>(SubmitFailure);
+            }
+
+            if (SubmitOverride is { } answer)
+            {
+                return Task.FromResult(answer(request, idempotencyKey));
+            }
+
+            // A key already accepted returns the same job, never a second one.
+            if (!_jobsByKey.TryGetValue(idempotencyKey, out var jobId))
+            {
+                jobId = $"waiting-job-{_jobs.Count + 1}";
+                _jobsByKey[idempotencyKey] = jobId;
+                _jobs[jobId] = request.CandidateReference;
+            }
+
             return Task.FromResult(ExternalProviderAcquireSubmission.Accepted(
                 jobId, SubmitState, phase: null, pollAfterSeconds: 0));
         }

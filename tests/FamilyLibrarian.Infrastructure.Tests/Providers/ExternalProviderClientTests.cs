@@ -675,6 +675,70 @@ public sealed class ExternalProviderClientTests
             client.SubmitAcquireAsync("http://provider.test", null, request, "key", CancellationToken.None));
     }
 
+    // The provider's own policy refusing this exact copy before it creates any job. This is the one synchronous refusal
+    // Family Librarian may settle on: the caller must be able to tell it from a transport failure, which may have
+    // reached the provider and left a job behind.
+    [TestMethod]
+    public async Task ASynchronousPolicyRefusalIsATypedDefiniteRefusal()
+    {
+        var client = new ExternalProviderClient(new RecordingHttpClientFactory(new StaticSearchHandler(
+            """{"code":"POLICY_BLOCKED","message":"Excluded by this source's policy: the title ends with a marker it never downloads.","retryable":false}""",
+            status: HttpStatusCode.Forbidden)));
+        var request = new ExternalAcquireRequest(Guid.NewGuid(), "ref", null, null, RequestMediaType.Ebook);
+
+        var submission = await client.SubmitAcquireAsync(
+            "http://provider.test", null, request, "key", CancellationToken.None);
+
+        Assert.AreEqual(ProviderAcquireOutcome.PolicyBlocked, submission.Outcome);
+        Assert.IsNull(submission.JobId, "A refusal creates no job.");
+        StringAssert.Contains(submission.RefusalMessage, "Excluded by this source's policy");
+    }
+
+    [TestMethod]
+    [DataRow("""{"code":"POLICY_BLOCKED"}""", null, DisplayName = "no message")]
+    [DataRow("""{"code":"policy_blocked","message":"  No.\u0000 "}""", "No.", DisplayName = "the code is matched without case, and the message cleaned")]
+    public async Task APolicyRefusalIsRecognizedByItsCodeWithOrWithoutAUsableMessage(string body, string? message)
+    {
+        var client = new ExternalProviderClient(new RecordingHttpClientFactory(new StaticSearchHandler(
+            body, status: HttpStatusCode.Forbidden)));
+        var request = new ExternalAcquireRequest(Guid.NewGuid(), "ref", null, null, RequestMediaType.Ebook);
+
+        var submission = await client.SubmitAcquireAsync(
+            "http://provider.test", null, request, "key", CancellationToken.None);
+
+        Assert.AreEqual(ProviderAcquireOutcome.PolicyBlocked, submission.Outcome);
+        Assert.AreEqual(message, submission.RefusalMessage);
+    }
+
+    // Everything else is unknown: it may have been accepted, so the caller must keep treating the submission as
+    // unconfirmed rather than as proof that nothing happened.
+    [TestMethod]
+    [DataRow(HttpStatusCode.Forbidden, """{"code":"AUTH_REQUIRED","message":"No."}""")]
+    [DataRow(HttpStatusCode.Forbidden, """{"message":"No code."}""")]
+    [DataRow(HttpStatusCode.Forbidden, "not json")]
+    [DataRow(HttpStatusCode.BadRequest, """{"code":"POLICY_BLOCKED","message":"Wrong status."}""")]
+    [DataRow(HttpStatusCode.ServiceUnavailable, """{"code":"POLICY_BLOCKED","message":"Wrong status."}""")]
+    public async Task OnlyAnExactForbiddenPolicyRefusalIsDefinitive(HttpStatusCode status, string body)
+    {
+        var client = new ExternalProviderClient(new RecordingHttpClientFactory(new StaticSearchHandler(
+            body, status: status)));
+        var request = new ExternalAcquireRequest(Guid.NewGuid(), "ref", null, null, RequestMediaType.Ebook);
+
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+            client.SubmitAcquireAsync("http://provider.test", null, request, "key", CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task ALostAcquireResponseIsNeverReadAsARefusal()
+    {
+        var client = new ExternalProviderClient(new RecordingHttpClientFactory(
+            new ThrowingHandler(new TimeoutException("The response was lost."))));
+        var request = new ExternalAcquireRequest(Guid.NewGuid(), "ref", null, null, RequestMediaType.Ebook);
+
+        await Assert.ThrowsExactlyAsync<TimeoutException>(() =>
+            client.SubmitAcquireAsync("http://provider.test", null, request, "key", CancellationToken.None));
+    }
+
     [TestMethod]
     [DataRow("queued", ProviderAcquisitionJobLifecycleState.Queued)]
     [DataRow("RUNNING", ProviderAcquisitionJobLifecycleState.Running)]
@@ -785,13 +849,22 @@ public sealed class ExternalProviderClientTests
         }
     }
 
-    private sealed class StaticSearchHandler(string payload, int? retryAfterSeconds = null) : HttpMessageHandler
+    private sealed class ThrowingHandler(Exception failure) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(failure);
+    }
+
+    private sealed class StaticSearchHandler(
+        string payload, int? retryAfterSeconds = null, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
-            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            var response = new HttpResponseMessage(status)
             {
                 Content = new StringContent(payload)
             };

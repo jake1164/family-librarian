@@ -156,6 +156,12 @@ public sealed class AcquisitionJobPollingService(
                         false, null, null, wasWaitingForInteraction, cancellationToken);
                     return;
                 }
+
+                if (submission.Outcome == ProviderAcquireOutcome.PolicyBlocked)
+                {
+                    await RecordPolicyRefusalAsync(job, submission.RefusalMessage, cancellationToken);
+                    return;
+                }
                 try
                 {
                     job.RecordSubmission(submission.JobId!, submission.State!.Value,
@@ -346,6 +352,41 @@ public sealed class AcquisitionJobPollingService(
     private static bool EndedBeforeDownload(ProviderAcquisitionJob job, ProviderAuthorizationState? authorization) =>
         !job.IsAutomaticAcquisition && job.IsApprovalFlow && job.FirstRanAtUtc is null &&
         authorization is not (ProviderAuthorizationState.Submitted or ProviderAuthorizationState.Uncertain);
+
+    /// <summary>
+    /// The source refused a saved, still-unsubmitted intent by its own policy (protocol v2 §8's synchronous
+    /// <c>403 POLICY_BLOCKED</c>). It created no job, so the intent is settled now: not polled again, holding nothing.
+    /// This is the same refusal Family Librarian already understands when a search marks the copy blocked — not a failed
+    /// acquisition, an outage or a spent attempt — so it is recorded as found-but-not-requested and the source is left
+    /// alone for a while rather than asked again immediately.
+    /// </summary>
+    private async Task RecordPolicyRefusalAsync(
+        ProviderAcquisitionJob job, string? refusalMessage, CancellationToken cancellationToken)
+    {
+        var now = clock.UtcNow;
+        var reason = CandidatePolicy.BlockedMessage(refusalMessage);
+        if (job.IsPartSetMember && partSetFailures is not null)
+        {
+            // A set cannot complete without this part. The existing abandonment path stops the others and asks a
+            // librarian, which is the only safe outcome once one member can never be acquired.
+            await partSetFailures.FailAsync(job, reason, cancellationToken);
+            attempts.Add(new ProviderAttempt(
+                job.RequestId, job.RequestFormatId, job.ProviderId, ProviderAttemptOutcome.CandidatesFound,
+                $"{reason} The audiobook set was abandoned and the request needs a librarian.", now,
+                nextEligibleCheckAtUtc: null, providerAcquisitionJobId: job.Id));
+        }
+        else
+        {
+            job.Cancel(reason, now, CandidatePolicy.ErrorCode);
+            attempts.Add(new ProviderAttempt(
+                job.RequestId, job.RequestFormatId, job.ProviderId, ProviderAttemptOutcome.CandidatesFound,
+                reason, now, nextEligibleCheckAtUtc: now + CandidatePolicy.RetryCooldown,
+                providerAcquisitionJobId: job.Id));
+        }
+
+        await jobs.SaveChangesAsync(cancellationToken);
+        await attempts.SaveChangesAsync(cancellationToken);
+    }
 
     private async Task RecordApprovalEndedAsync(
         ProviderAcquisitionJob job, string? errorCode, string? message, DateTimeOffset now, CancellationToken cancellationToken)

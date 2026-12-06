@@ -21,7 +21,14 @@ public enum ProviderAcquireOutcome
     /// candidate should be invalidated and the request re-searched, not
     /// treated as permanently dead.
     /// </summary>
-    CandidateChanged
+    CandidateChanged,
+
+    /// <summary>
+    /// The synchronous <c>403 POLICY_BLOCKED</c> refusal (protocol v2 §8): the source's own policy does not allow this
+    /// exact copy, and it created no job. Definitive that this submission was not accepted, so the saved intent is
+    /// settled rather than replayed. It is a policy decision, not a failed download, an outage or a spent attempt.
+    /// </summary>
+    PolicyBlocked
 }
 
 /// <summary>A replay conflicted with a different request under the same idempotency key.</summary>
@@ -30,12 +37,17 @@ public sealed class ExternalProviderSubmissionConflictException(string message) 
 /// <summary>A provider response broke the protocol (for example an unrecognized lifecycle state), so retrying the same call would not help.</summary>
 public sealed class ExternalProviderProtocolException(string message) : Exception(message);
 
+/// <param name="RefusalMessage">
+/// For <see cref="ProviderAcquireOutcome.PolicyBlocked"/> only: the provider's own explanation, already cleaned of
+/// control characters and bounded. Null when it gave none. Untrusted display text, never a reason to act.
+/// </param>
 public sealed record ExternalProviderAcquireSubmission(
     ProviderAcquireOutcome Outcome,
     string? JobId,
     ProviderAcquisitionJobLifecycleState? State,
     string? Phase,
-    int? PollAfterSeconds)
+    int? PollAfterSeconds,
+    string? RefusalMessage = null)
 {
     public static ExternalProviderAcquireSubmission Accepted(
         string jobId, ProviderAcquisitionJobLifecycleState state, string? phase, int? pollAfterSeconds) =>
@@ -43,6 +55,10 @@ public sealed record ExternalProviderAcquireSubmission(
 
     public static readonly ExternalProviderAcquireSubmission CandidateChanged =
         new(ProviderAcquireOutcome.CandidateChanged, null, null, null, null);
+
+    /// <summary>A provider's definite refusal of this exact copy by its own policy. No job was created.</summary>
+    public static ExternalProviderAcquireSubmission PolicyBlocked(string? message) =>
+        new(ProviderAcquireOutcome.PolicyBlocked, null, null, null, null, message);
 }
 
 /// <summary>Protocol v2 §8's <c>waiting</c>/<c>user-interaction</c> object.</summary>

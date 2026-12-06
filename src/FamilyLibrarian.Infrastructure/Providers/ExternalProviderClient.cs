@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Domain.Acquisition;
@@ -682,6 +683,17 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
                 "The provider rejected the idempotency-key replay because it does not match the original request.");
         }
 
+        // A provider that refuses this exact copy by its own policy has created no job. Only that one exact answer is
+        // definite; every other non-success may have reached the provider, so it stays a thrown failure to replay.
+        if (response.StatusCode == HttpStatusCode.Forbidden)
+        {
+            var (isRefusal, refusalMessage) = await ReadPolicyRefusalAsync(response, cancellationToken);
+            if (isRefusal)
+            {
+                return ExternalProviderAcquireSubmission.PolicyBlocked(refusalMessage);
+            }
+        }
+
         response.EnsureSuccessStatusCode();
         var json = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken))
             ?? throw new HttpRequestException("The acquire response was not valid JSON.");
@@ -693,6 +705,36 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
             ParseLifecycleState(json["state"]?.GetValue<string>()),
             json["phase"]?.GetValue<string>(),
             ParsePollAfterSeconds(response, json));
+    }
+
+    /// <summary>The protocol's one definite synchronous policy refusal (protocol v2 §8).</summary>
+    internal const string PolicyBlockedCode = "POLICY_BLOCKED";
+
+    /// <summary>
+    /// Whether a <c>403</c> answer is exactly the protocol's <c>POLICY_BLOCKED</c> refusal, and the provider's cleaned
+    /// message when it is. Only that exact code counts: a JSON body that cannot be read, a different code, or any other
+    /// status leaves the submission unknown, because it may have reached the provider and created a job. A refusal
+    /// without a readable message is still a refusal.
+    /// </summary>
+    private static async Task<(bool IsRefusal, string? Message)> ReadPolicyRefusalAsync(
+        HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        JsonObject? problem;
+        try
+        {
+            problem = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return (false, null);
+        }
+
+        if (!string.Equals(ReadText(problem?["code"]), PolicyBlockedCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, null);
+        }
+
+        return (true, SanitizeText(ReadText(problem?["message"]), MaxApprovalNoteLength));
     }
 
     public async Task<ExternalProviderJobStatus> GetAcquireStatusAsync(

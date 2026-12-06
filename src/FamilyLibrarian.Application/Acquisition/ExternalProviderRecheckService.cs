@@ -556,6 +556,17 @@ public sealed partial class ExternalProviderRecheckService(
                                 break;
                             }
 
+                            if (acquireResult.Outcome == ManualImportOutcome.PolicyBlocked)
+                            {
+                                // The source's policy refused this copy and nothing was sent. Like the same refusal
+                                // found at search time: not a failed copy, not an attempt, and no person is needed --
+                                // the next scheduled check or another source may still find a usable copy.
+                                AddAttempt(request, format, provider, ProviderAttemptOutcome.CandidatesFound,
+                                    acquireResult.Error ?? "The source's policy does not allow this copy.",
+                                    waitingNext);
+                                break;
+                            }
+
                             // This candidate is spent. Rule it out and let the
                             // next pass advance to the next ranked record --
                             // one bad copy is not a reason to stop looking, it
@@ -1194,6 +1205,14 @@ public sealed partial class ExternalProviderRecheckService(
 
         if (result.Outcome == ManualImportOutcome.Deferred)
         {
+            return;
+        }
+
+        if (result.Outcome == ManualImportOutcome.PolicyBlocked)
+        {
+            // Refused by the source's policy before anything was sent: the review stays open and nothing was ruled out.
+            AddAttempt(request, format, provider, ProviderAttemptOutcome.CandidatesFound,
+                result.Error ?? "The source's policy does not allow this copy.", nextCheck);
             return;
         }
 

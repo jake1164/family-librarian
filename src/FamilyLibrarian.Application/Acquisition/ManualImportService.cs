@@ -172,9 +172,10 @@ public sealed record ManualImportResult(
             "download is cancelled, and anything already spent to make it eligible is not recovered.");
 
     /// <summary>
-    /// The source's own policy blocks this candidate (<c>availability: blocked</c>). Nothing was sent to the provider and
-    /// nothing was started, so it is neither a failed acquisition nor a failed source: it must never be recorded as one.
-    /// <paramref name="message"/> is <see cref="Providers.CandidatePolicy.BlockedMessage"/>.
+    /// The source's own policy refuses this candidate: <c>availability: blocked</c> at search time, or the synchronous
+    /// <c>403 POLICY_BLOCKED</c> when the submission is made. Nothing was downloaded and nothing was started, so it is
+    /// neither a failed acquisition nor a failed source: it must never be recorded as one.
+    /// <paramref name="message"/> is <see cref="Providers.CandidatePolicy.BlockedMessage(Catalog.FulfillmentOption)"/>.
     /// </summary>
     public static ManualImportResult PolicyBlocked(string message) =>
         new(ManualImportOutcome.PolicyBlocked, null, null, message);

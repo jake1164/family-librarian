@@ -560,6 +560,34 @@ expected to detect or report this condition at all.
 An unrecognized `candidateReference` (stale or never valid) that isn't a
 revision conflict should still return a plain `404`.
 
+### Policy refusal: `POLICY_BLOCKED`
+
+If your own policy does not allow this exact copy to be acquired — an excluded release, a title you never
+download, a source rule that binds one item — answer synchronously, before creating any job:
+
+```
+403 Forbidden
+Content-Type: application/problem+json
+```
+
+```json
+{
+  "code": "POLICY_BLOCKED",
+  "message": "Excluded by this source's policy: the title ends with a marker it never downloads.",
+  "retryable": false
+}
+```
+
+This is a definite refusal. Family Librarian settles that attempt: it records neither a download failure nor a
+source problem, does not count it against its automatic attempt limit, stops polling it, and tells its
+administrator your reason. That copy is not requested again on its own. `message` is plain text shown to an
+administrator, so keep it free of credentials, links and account detail, and short enough to read.
+
+Only this exact `403` is read as a refusal. Any other status, any other `code`, or a body that is not a JSON
+object is an unknown outcome: it may have reached you and created a job, so Family Librarian replays the same
+`Idempotency-Key` rather than settling. As everywhere else in this section, that replay must resolve to the
+original job and never start a second acquisition.
+
 ### Accepting the job
 
 Any `2xx` status containing a `jobId`:

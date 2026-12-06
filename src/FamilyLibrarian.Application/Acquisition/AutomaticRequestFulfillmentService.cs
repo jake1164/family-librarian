@@ -5,6 +5,7 @@ using FamilyLibrarian.Application.DecisionCapture;
 using FamilyLibrarian.Domain.DecisionCapture;
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Notifications;
+using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Domain.Accounts;
 using FamilyLibrarian.Domain.Acquisition;
@@ -514,7 +515,7 @@ public sealed class AutomaticRequestFulfillmentService(
             attempts.Add(new ProviderAttempt(
                 request.Id, format.Id, option.ProviderId, ProviderAttemptOutcome.CandidatesFound,
                 result.Error ?? "The source's policy does not allow this copy.", clock.UtcNow,
-                nextEligibleCheckAtUtc: clock.UtcNow.Add(RetryCooldown)));
+                nextEligibleCheckAtUtc: clock.UtcNow.Add(CandidatePolicy.RetryCooldown)));
             await attempts.SaveChangesAsync(cancellationToken);
             return false;
         }

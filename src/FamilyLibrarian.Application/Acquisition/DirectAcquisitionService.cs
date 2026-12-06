@@ -597,6 +597,17 @@ public sealed class DirectAcquisitionService(
                 "That candidate has changed upstream. Search again for a fresh result.");
         }
 
+        if (submission.Outcome == ProviderAcquireOutcome.PolicyBlocked)
+        {
+            // The source's own policy refused this exact copy and created no job. The intent saved a moment ago is
+            // settled here, or the poller would replay a submission that can never be accepted: cancelled, so it is not
+            // polled and holds nothing, and coded as a policy decision rather than a failed download.
+            var reason = CandidatePolicy.BlockedMessage(submission.RefusalMessage);
+            job.Cancel(reason, clock.UtcNow, CandidatePolicy.ErrorCode);
+            await providerAcquisitionJobs.SaveChangesAsync(cancellationToken);
+            return ManualImportResult.PolicyBlocked(reason);
+        }
+
         job.RecordSubmission(
             submission.JobId!,
             submission.State!.Value,
