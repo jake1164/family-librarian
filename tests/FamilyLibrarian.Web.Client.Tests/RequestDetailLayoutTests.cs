@@ -122,7 +122,7 @@ public sealed class RequestDetailLayoutTests
             new ProviderApprovalResponse(
                 Guid.NewGuid(), Ebook, "Example Source", "awaiting-approval", "Needs approval", "offer-1", null,
                 [new ProviderApprovalActionResponse("approve", "Approve this copy", false, null, null, [], null)],
-                null, null, null, null, true, null, false)
+                null, null, null, true, null, false)
         ], []);
 
     private sealed class FakeServer : HttpMessageHandler

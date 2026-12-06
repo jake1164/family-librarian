@@ -76,7 +76,11 @@
                 @foreach (var format in request.Request.Formats)
                 {
                     <FormatAttentionLine RequestId="RequestId" Format="@format" ShowAction="false" />
-                    <FormatWithdrawalLine RequestId="RequestId" Format="@format" Retried="@(() => LoadAsync(preserveDraft: true))" />
+                    @* A withdrawal shown on the copy's own card is not said twice. *@
+                    @if (!copies.Any(copy => copy.RequestFormatId == format.FormatId && copy.CanRetryWithdrawal))
+                    {
+                        <FormatWithdrawalLine RequestId="RequestId" Format="@format" Retried="@(() => LoadAsync(preserveDraft: true))" />
+                    }
                 }
                 @if (!ActiveForRequest.Any())
                 {
@@ -140,7 +144,9 @@
             </MudStack>
         </MudPaper>
 
-        <ProviderApprovalPanel RequestId="RequestId" Revision="supervisedRevision" Changed="@(() => LoadAsync(preserveDraft: true))" />
+        <ProviderApprovalPanel RequestId="RequestId" Revision="supervisedRevision" Changed="@(() => LoadAsync(preserveDraft: true))"
+                               Draft="copyDraft" DraftClosed="@(() => copyDraft = null)" Focus="copyFocus"
+                               CopiesLoaded="@(loadedCopies => copies = loadedCopies)" />
 
         @if (request.Request.NeedsReview is { Category: "PreferenceAmbiguity" } &&
              request.ReviewCandidates is { Count: > 0 } reviewCandidates)
@@ -173,11 +179,18 @@
                                                       ProviderResultId="@candidate.ProviderResultId"
                                                       SourceSummary="@candidate.SourceSummary"
                                                       InspectionUri="@candidate.InspectionUri" />
-                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Success"
-                                           Disabled="@isBusy"
-                                           OnClick="() => ResolveNeedsReviewAsync(candidate.CandidateId)">
-                                    Acquire this reviewed copy
-                                </MudButton>
+                                @if (AlternativesOf(candidate.RequestFormatId) == ProviderCopyRules.Closed)
+                                {
+                                    <MudText Typo="Typo.caption">Another copy of this format is active, so this one cannot start.</MudText>
+                                }
+                                else
+                                {
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Success"
+                                               Disabled="@isBusy"
+                                               OnClick="() => ResolveNeedsReviewAsync(candidate.CandidateId)">
+                                        Acquire this reviewed copy
+                                    </MudButton>
+                                }
                             </MudStack>
                         </MudPaper>
                     }
@@ -189,7 +202,9 @@
             </MudPaper>
         }
 
-        <SupervisedCopiesPanel RequestId="RequestId" Revision="supervisedRevision" Requested="@(() => LoadAsync(preserveDraft: true))" />
+        <SupervisedCopiesPanel RequestId="RequestId" Revision="supervisedRevision" Requested="@(() => LoadAsync(preserveDraft: true))"
+                               Copies="copies" ReviewRequested="@(draft => copyDraft = draft)"
+                               OpenCopyRequested="@(jobId => copyFocus = new ProviderCopyFocus(jobId, (copyFocus?.Sequence ?? 0) + 1))" />
 
         <ProviderActivityPanel RequestId="RequestId" Revision="supervisedRevision" />
 
@@ -243,7 +258,8 @@
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
                             <MudText Typo="Typo.body2" Style="min-width: 100px;">@format.MediaType</MudText>
                             <InputFile OnChange="@(args => ImportFileAsync(format.FormatId, args))" disabled="@isBusy" />
-                            @if (DirectAcquisitionOption(format.MediaType) is { } option)
+                            @if (AlternativesOf(format.FormatId) != ProviderCopyRules.Closed &&
+                                 DirectAcquisitionOption(format.MediaType) is { } option)
                             {
                                 <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@isBusy"
                                            OnClick="@(() => AcquireDirectAsync(format.FormatId, option))">
@@ -464,6 +480,11 @@
 
     private Guid loadedRequestId;
     private int supervisedRevision;
+    private IReadOnlyList<ProviderCopyResponse> copies = [];
+    private ProviderCopyDraft? copyDraft;
+    private ProviderCopyFocus? copyFocus;
+
+    private string AlternativesOf(Guid formatId) => ProviderCopyRules.Alternatives(copies, formatId);
 
     // Cascading parameters (e.g. the layout's active-acquisitions list) also
     // trigger OnParametersSet; only a route change should do a full reload.
@@ -472,6 +493,9 @@
     {
         if (loadedRequestId == RequestId) return Task.CompletedTask;
         loadedRequestId = RequestId;
+        copies = [];
+        copyDraft = null;
+        copyFocus = null;
         return LoadAsync();
     }
 

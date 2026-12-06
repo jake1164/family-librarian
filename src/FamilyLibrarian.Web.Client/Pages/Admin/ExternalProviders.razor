@@ -286,6 +286,12 @@
                     </MudAlert>
                 }
 
+                @if (provider.IsEnabled)
+                {
+                    <ProviderAccountsPanel ProviderId="provider.Id"
+                                           Revision="@($"{provider.BaseUrl}|{provider.ApiKeySetAtUtc:O}|{provider.LastTestedAtUtc:O}")" />
+                }
+
                 <MudDivider Class="my-2" />
                 <MudText Typo="Typo.subtitle2">Automatic rechecks</MudText>
                 <MudText Typo="Typo.body2" Class="mb-2">

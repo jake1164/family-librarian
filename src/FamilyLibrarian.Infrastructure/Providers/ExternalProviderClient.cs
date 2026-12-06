@@ -671,8 +671,11 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
         httpRequest.Headers.Add("Idempotency-Key", idempotencyKey);
         if (request.AcquireWithdrawal)
         {
-            // Announced on the original request and on every retry of it, so the provider records which job accepted the key.
-            httpRequest.Headers.Add(FeaturesHeader, AcquireWithdrawalFeature);
+            // Announced on the original request and on every retry of it, so the provider records which job accepted the
+            // key, and under which approval terms the job was created.
+            httpRequest.Headers.Add(FeaturesHeader, request.PersistentApproval
+                ? $"{AcquireWithdrawalFeature}, {PersistentApprovalFeature}"
+                : AcquireWithdrawalFeature);
         }
 
         using var response = await client.SendAsync(httpRequest, cancellationToken);
@@ -716,6 +719,8 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
     internal const string FeaturesHeader = "Family-Librarian-Features";
 
     internal const string AcquireWithdrawalFeature = "acquire-withdrawal";
+
+    internal const string PersistentApprovalFeature = "persistent-approval";
 
     public async Task<ExternalProviderAcquireWithdrawal> WithdrawAcquireAsync(
         string baseUrl, string? apiKey, string idempotencyKey, CancellationToken cancellationToken)
@@ -866,7 +871,8 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
             jobId, state, json["phase"]?.GetValue<string>(), interaction, progress, error,
             ParsePollAfterSeconds(response, json),
             ParseAuthorization(json["authorization"]),
-            ParseJobEvents(json["events"]));
+            ParseJobEvents(json["events"]),
+            ReadIdentifier(json["accountId"], MaxApprovalIdLength));
     }
 
     public async Task<IReadOnlyList<ExternalProviderOutput>> ListOutputsAsync(

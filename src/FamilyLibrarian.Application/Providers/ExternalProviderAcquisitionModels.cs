@@ -10,7 +10,8 @@ public sealed record ExternalAcquireRequest(
     string? CandidateRevision,
     string? AcquireToken,
     RequestMediaType MediaType,
-    bool AcquireWithdrawal = false);
+    bool AcquireWithdrawal = false,
+    bool PersistentApproval = false);
 
 public enum ProviderAcquireOutcome
 {
@@ -96,7 +97,9 @@ public sealed record ExternalProviderJobStatus(
     ProviderJobError? Error,
     int? PollAfterSeconds,
     ProviderAuthorization? Authorization = null,
-    IReadOnlyList<ProviderJobEvent>? Events = null);
+    IReadOnlyList<ProviderJobEvent>? Events = null,
+    // The row of GET /accounts this job belongs to (docs/04 §8d). Opaque and case-sensitive; null when not stated.
+    string? AccountId = null);
 
 /// <summary>One entry from protocol v2 §8a's <c>GET /acquire/{jobId}/outputs</c> listing.</summary>
 public sealed record ExternalProviderOutput(

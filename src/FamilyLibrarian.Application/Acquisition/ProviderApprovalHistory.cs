@@ -51,7 +51,7 @@ public sealed class ProviderJobEventRecorder(IProviderJobEventStore store, IAudi
                 job.Id, job.RequestId, job.RequestFormatId, job.ProviderId, entry.Id, entry.AtUtc, entry.Type, entry.Origin,
                 entry.ActionId, entry.AllowsCost, entry.Acknowledged, entry.Cost?.State.ToString(), entry.Cost?.Summary,
                 entry.ObservedCost?.State.ToString(), entry.ObservedCost?.Summary, entry.Warnings, entry.Message,
-                clock.UtcNow));
+                clock.UtcNow, entry.ObservedCost?.ObservedAtUtc));
         }
 
         await store.SaveChangesAsync(cancellationToken);

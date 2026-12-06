@@ -319,6 +319,7 @@ app.MapRequestEndpoints();
 app.MapAdminRequestEndpoints();
 app.MapSupervisedSearchEndpoints();
 app.MapProviderApprovalEndpoints();
+app.MapProviderAccountEndpoints();
 app.MapAdminTasksEndpoints();
 app.MapGutenbergCatalogEndpoints();
 app.MapNotificationEndpoints();

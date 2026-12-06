@@ -492,6 +492,20 @@ public sealed class DirectAcquisitionService(
         if (existingJob is not null)
             return ManualImportResult.AcquisitionInProgress(existingJob.Id);
 
+        // Asking again for a copy that still waits to be approved returns that job, even if the source has since revised
+        // its listing: nothing is approved yet, and what gets approved is the offer the job states at that moment.
+        if (externalOption.RequiresApproval && partSet is null &&
+            activeJobs.FirstOrDefault(active =>
+                active.ExternalProviderId == externalProvider.Id &&
+                active.CandidateReference == externalOption.ProviderResultId &&
+                active.FormatHold == ProviderJobFormatHold.None && !active.IsWithdrawalPending &&
+                active.LifecycleState is ProviderAcquisitionJobLifecycleState.Waiting
+                    or ProviderAcquisitionJobLifecycleState.Queued &&
+                active.InteractionType is null or "approval") is { } awaitingApproval)
+        {
+            return ManualImportResult.AcquisitionInProgress(awaitingApproval.Id);
+        }
+
         // Check again just before submission. The acknowledgement never authorizes a later unresolved withdrawal.
         var currentCompeting = await EvaluateCompetingCopyAsync(
             activeJobs, providerId, providerResultId: null, verifyApproval: canOverrideApproval, probeUnheld: canOverrideApproval,
@@ -524,9 +538,11 @@ public sealed class DirectAcquisitionService(
         var acquireRequestId = Guid.NewGuid();
         // Decided once, saved with the intent before anything is sent, and repeated on every retry of this request.
         var withdrawalOptIn = ProviderInteractionFeatures.SupportsAcquireWithdrawal(externalProvider);
+        var persistentOptIn = withdrawalOptIn && !string.IsNullOrWhiteSpace(externalOption.CandidateRevision) &&
+            ProviderInteractionFeatures.SupportsPersistentApproval(externalProvider);
         var acquireRequest = new ExternalAcquireRequest(
             acquireRequestId, externalOption.ProviderResultId, externalOption.CandidateRevision, externalOption.AcquireToken,
-            format.MediaType, withdrawalOptIn);
+            format.MediaType, withdrawalOptIn, persistentOptIn);
         var now = clock.UtcNow;
         var job = new ProviderAcquisitionJob(
             request.Id,
@@ -552,10 +568,16 @@ public sealed class DirectAcquisitionService(
             // file's own tags have to say it is the requested book.
             identityPreConfirmed: partSet is null && externalOption.MatchBasis
                 is BookMatchBasis.Identifier or BookMatchBasis.StrictTitleAuthor or BookMatchBasis.StrictTitle,
-            acquireWithdrawalOptIn: withdrawalOptIn);
+            acquireWithdrawalOptIn: withdrawalOptIn,
+            persistentApprovalOptIn: persistentOptIn);
         if (partSet is not null)
         {
             job.AssignToPartSet(partSet.SetId, partSet.Number, partSet.Total);
+        }
+
+        if (externalOption.RequiresApproval)
+        {
+            job.RecordReviewedRelease(ProviderCopyRelease.From(externalOption, now).Serialize());
         }
 
         if (isAutomaticAcquisition && partSet is null && peerSizeEvidence is { } peers)

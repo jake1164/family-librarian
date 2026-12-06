@@ -108,6 +108,15 @@ public interface IExternalProviderClient
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The provider does not support approval control.");
 
+    /// <summary>
+    /// Optional <c>account-readiness</c> operation (§8d): <c>GET /accounts</c>, which reads and changes nothing. The
+    /// caller must first verify the provider advertised the feature. An unreachable provider or an unreadable answer
+    /// throws <see cref="HttpRequestException"/>, <see cref="TaskCanceledException"/> or
+    /// <see cref="ExternalProviderProtocolException"/>.
+    /// </summary>
+    Task<ProviderAccountList> GetAccountsAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The provider does not report account information.");
+
     /// <summary><c>DELETE /acquire/{jobId}</c> — release retained resources; best-effort.</summary>
     Task DeleteAcquireAsync(
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken);

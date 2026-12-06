@@ -126,6 +126,24 @@ public sealed class RequestFormatLifecycleTests
     }
 
     [TestMethod]
+    [DataRow(ProviderJobApprovalHold.Automatic, RequestFormatLifecycle.ApprovedHeld, RequestAttention.None, 0)]
+    [DataRow(ProviderJobApprovalHold.ActionNeeded, RequestFormatLifecycle.ApprovedHeldAction, RequestAttention.Administrator, 1)]
+    public void AHeldApprovalAsksForAttentionOnlyWhenAPersonMustAct(
+        ProviderJobApprovalHold approvalHold, string code, RequestAttention attention, int counted)
+    {
+        var result = RequestFormatLifecycle.Project(
+            null,
+            Facts(job: ProviderAcquisitionJobLifecycleState.Waiting, interaction: "external-action",
+                hold: ProviderJobFormatHold.Approved) with { JobApprovalHold = approvalHold });
+
+        Assert.AreEqual(code, result.Code);
+        Assert.AreEqual(attention, result.Attention);
+        Assert.AreEqual(counted, Count(result).ReadinessAction);
+        Assert.AreEqual(counted, Count(result).Total);
+        Assert.AreEqual(RequestFormatLifecycle.BeingArranged, RequestFormatLifecycle.ForRequester(NoBase, result)!.Code);
+    }
+
+    [TestMethod]
     public void AnUnreportedHoldIsNeverInventedFromAMissingFact()
     {
         // A waiting job whose provider reported neither an interaction nor a hold says nothing a person can act on.

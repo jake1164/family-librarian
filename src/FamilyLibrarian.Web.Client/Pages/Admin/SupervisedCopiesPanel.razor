@@ -72,36 +72,52 @@
                                 <MudText Typo="Typo.caption">Every copy found is blocked by the source's policy.</MudText>
                             }
 
-                            @foreach (var candidate in permitted)
+                            var alternatives = ProviderCopyRules.Alternatives(Copies, format.RequestFormatId);
+                            var chosen = permitted.Where(candidate => ChosenCopy(format, source, candidate) is not null).ToArray();
+                            var others = permitted.Except(chosen).ToArray();
+
+                            @foreach (var candidate in chosen)
                             {
+                                var copy = ChosenCopy(format, source, candidate)!;
                                 <MudPaper Outlined="true" Class="pa-2">
                                     <MudStack Spacing="1">
                                         @CandidateDetails(candidate)
-                                        @foreach (var line in Notes(candidate))
-                                        {
-                                            <MudText Typo="Typo.caption">@line</MudText>
-                                        }
+                                        <MudText Typo="Typo.caption">@copy.Label — followed on its approval card.</MudText>
                                         <div>
                                             <MudButton Variant="Variant.Outlined" Size="Size.Small"
-                                                       Disabled="@(busy || !CanRequest(format, source, candidate))"
-                                                       OnClick="@(() => RequestAsync(new(format.RequestFormatId, source.ProviderId, candidate.ProviderResultId, candidate.RequiresApproval)))">
-                                                @(candidate.RequiresApproval ? "Request for approval" : "Download this copy")
+                                                       OnClick="@(() => OpenCopyRequested.InvokeAsync(copy.JobId))">
+                                                @(copy.Stage is "AwaitingApproval" or "Preparing" ? "Continue review" : "Show its card")
                                             </MudButton>
                                         </div>
-                                        @if (pending is { } waiting && waiting.Choice.Matches(format.RequestFormatId, source.ProviderId, candidate.ProviderResultId))
-                                        {
-                                            <MudAlert Severity="Severity.Warning" Dense="true">
-                                                @waiting.Message
-                                                <div class="mt-2">
-                                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" Disabled="@busy"
-                                                               OnClick="@(() => ConfirmAsync(waiting))">
-                                                        @(waiting.IsCompeting ? "Start this copy as well" : "Request anyway")
-                                                    </MudButton>
-                                                </div>
-                                            </MudAlert>
-                                        }
                                     </MudStack>
                                 </MudPaper>
+                            }
+
+                            @if (alternatives == ProviderCopyRules.Open)
+                            {
+                                @foreach (var candidate in others)
+                                {
+                                    @Alternative(format, source, candidate, alternatives)
+                                }
+                            }
+                            else if (others.Length > 0)
+                            {
+                                <details data-alternatives>
+                                    <summary style="cursor: pointer;">
+                                        @(others.Length == 1 ? "1 other copy" : $"{others.Length} other copies")
+                                    </summary>
+                                    <MudStack Spacing="2" Class="mt-2">
+                                        <MudText Typo="Typo.caption">
+                                            @(alternatives == ProviderCopyRules.Closed
+                                                ? "No other copy of this format can start while the chosen one is active."
+                                                : "The chosen copy is approved and waiting. Starting another asks you to accept that first.")
+                                        </MudText>
+                                        @foreach (var candidate in others)
+                                        {
+                                            @Alternative(format, source, candidate, alternatives)
+                                        }
+                                    </MudStack>
+                                </details>
                             }
 
                             @* Blocked copies keep their source, release details and reason, but have no action at all. *@
@@ -137,6 +153,15 @@
 
     /// <summary>Raised after a copy was requested.</summary>
     [Parameter] public EventCallback Requested { get; set; }
+
+    /// <summary>The copies already chosen for this request; their formats' other copies step back for them.</summary>
+    [Parameter] public IReadOnlyList<ProviderCopyResponse> Copies { get; set; } = [];
+
+    /// <summary>A copy that needs approval is opened for review; nothing has been asked of the source.</summary>
+    [Parameter] public EventCallback<ProviderCopyDraft> ReviewRequested { get; set; }
+
+    /// <summary>The card of a copy that already has a job is to be shown.</summary>
+    [Parameter] public EventCallback<Guid> OpenCopyRequested { get; set; }
 
     private SupervisedSearchResponse? overview;
     private (Guid RequestId, int Revision)? loaded;
@@ -216,11 +241,7 @@
                 supervisedSearch: true);
             if (outcome.Succeeded)
             {
-                Snackbar.Add(
-                    choice.RequiresApproval
-                        ? "Requested. Nothing downloads until you approve it in the Approval section of this page."
-                        : "Requested. Watch this request's format status.",
-                    Severity.Info);
+                Snackbar.Add("Requested. Watch this request's format status.", Severity.Info);
                 await LoadAsync();
                 await Requested.InvokeAsync();
             }
@@ -243,6 +264,54 @@
             busy = false;
         }
     }
+
+    private ProviderCopyResponse? ChosenCopy(
+        SupervisedFormatResponse format, SupervisedSourceResponse source, SupervisedCandidateResponse candidate) =>
+        Copies.FirstOrDefault(copy => ProviderCopyRules.IsActive(copy) && copy.RequestFormatId == format.RequestFormatId &&
+            copy.ProviderId == source.ProviderId && copy.CandidateReference == candidate.ProviderResultId);
+
+    private RenderFragment Alternative(
+        SupervisedFormatResponse format, SupervisedSourceResponse source, SupervisedCandidateResponse candidate,
+        string alternatives) => @<MudPaper Outlined="true" Class="pa-2">
+        <MudStack Spacing="1">
+            @CandidateDetails(candidate)
+            @foreach (var line in Notes(candidate))
+            {
+                <MudText Typo="Typo.caption">@line</MudText>
+            }
+            @if (alternatives != ProviderCopyRules.Closed)
+            {
+                <div>
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small"
+                               Disabled="@(busy || !CanRequest(format, source, candidate))"
+                               OnClick="@(() => ChooseAsync(format, source, candidate))">
+                        @(candidate.RequiresApproval ? "Review for approval" : "Download this copy")
+                    </MudButton>
+                </div>
+            }
+            @if (pending is { } waiting && waiting.Choice.Matches(format.RequestFormatId, source.ProviderId, candidate.ProviderResultId))
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">
+                    @waiting.Message
+                    <div class="mt-2">
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" Disabled="@busy"
+                                   OnClick="@(() => ConfirmAsync(waiting))">
+                            @(waiting.IsCompeting ? "Start this copy as well" : "Request anyway")
+                        </MudButton>
+                    </div>
+                </MudAlert>
+            }
+        </MudStack>
+    </MudPaper>;
+
+    // A copy that needs approval is reviewed on its card first; the source is asked only from there.
+    private Task ChooseAsync(
+        SupervisedFormatResponse format, SupervisedSourceResponse source, SupervisedCandidateResponse candidate) =>
+        candidate.RequiresApproval
+            ? ReviewRequested.InvokeAsync(new(
+                format.RequestFormatId, format.MediaType, source.ProviderId, source.ProviderName, source.SearchedAtUtc,
+                candidate))
+            : RequestAsync(new(format.RequestFormatId, source.ProviderId, candidate.ProviderResultId));
 
     private static RenderFragment CandidateDetails(SupervisedCandidateResponse candidate) => @<text>
         <MudText Typo="Typo.body2">
@@ -287,7 +356,7 @@
         }
     }
 
-    private sealed record Choice(Guid FormatId, string ProviderId, string ResultId, bool RequiresApproval)
+    private sealed record Choice(Guid FormatId, string ProviderId, string ResultId)
     {
         public bool Matches(Guid formatId, string providerId, string resultId) =>
             FormatId == formatId && ProviderId == providerId && ResultId == resultId;

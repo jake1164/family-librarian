@@ -3,10 +3,67 @@ namespace FamilyLibrarian.Contracts.Acquisition;
 // A provider's approval offer, shown to an administrator. Every word of text is the provider's own; Family Librarian
 // shows it and sends back the choice, and knows nothing about what a cost or condition means.
 
-/// <summary>What a request's waiting provider jobs offer now, and the record of approvals so far.</summary>
+/// <summary>
+/// What a request's waiting provider jobs offer now, the record of approvals so far, and where each chosen copy stands.
+/// </summary>
 public sealed record ProviderApprovalsResponse(
     IReadOnlyList<ProviderApprovalResponse> Approvals,
-    IReadOnlyList<ProviderApprovalEventResponse> History);
+    IReadOnlyList<ProviderApprovalEventResponse> History,
+    IReadOnlyList<ProviderCopyResponse>? Copies = null);
+
+/// <summary>One chosen copy, from review to delivery. A null fact was not reported and is not to be guessed.</summary>
+/// <param name="CandidateReference">The source's own id for the release, to recognise it among search results.</param>
+/// <param name="ChipStatus">With <paramref name="ProgressCode"/>, what the shared status chip is colored by.</param>
+/// <param name="Alternatives">
+/// <c>Open</c>, <c>AcknowledgeToStart</c> (approved and waiting at the source) or <c>Closed</c>. Presentation only: the
+/// host refuses a competing start whatever a page offers.
+/// </param>
+/// <param name="DeliveryUrl">The family library's own page for the delivered book. Never a source's page.</param>
+public sealed record ProviderCopyResponse(
+    Guid JobId,
+    Guid RequestFormatId,
+    string MediaType,
+    string ProviderId,
+    string ProviderName,
+    string CandidateReference,
+    ProviderCopyReleaseResponse? Release,
+    string Stage,
+    string ChipStatus,
+    string? ProgressCode,
+    string Label,
+    string Explanation,
+    string Alternatives,
+    bool CanCancel,
+    bool CanRetryWithdrawal,
+    double? ProgressPercent = null,
+    long? BytesCompleted = null,
+    long? BytesTotal = null,
+    DateTimeOffset? ApprovedAtUtc = null,
+    DateTimeOffset? LastCheckedAtUtc = null,
+    DateTimeOffset? NextCheckAtUtc = null,
+    string? ObservedCost = null,
+    DateTimeOffset? ObservedCostAtUtc = null,
+    string? DeliveryUrl = null,
+    string? HoldMessage = null,
+    DateTimeOffset? HoldSinceUtc = null,
+    DateTimeOffset? WithdrawalTriedAtUtc = null);
+
+/// <summary>The release as it was shown when the copy was asked for. Every text is the source's own.</summary>
+public sealed record ProviderCopyReleaseResponse(
+    string? Title,
+    string? Author,
+    string? ReleaseName,
+    string? Format,
+    string? Language,
+    long? SizeBytes,
+    string? SourceSummary,
+    string? ReleaseConcern,
+    string? Availability,
+    string? PolicyReason,
+    string? CostState,
+    string? CostSummary,
+    long? CostBytes,
+    DateTimeOffset ObservedAtUtc);
 
 public sealed record ProviderApprovalResponse(
     Guid JobId,
@@ -17,13 +74,13 @@ public sealed record ProviderApprovalResponse(
     string? OfferId,
     string? Confirmation,
     IReadOnlyList<ProviderApprovalActionResponse> Actions,
-    ProviderApprovalLinkResponse? Link,
     DateTimeOffset? NextCheckAtUtc,
     ProviderApprovalCheckResponse? Check,
     ProviderApprovalAuthorizationResponse? Authorization,
     bool CanApprove,
     string? CannotApproveReason,
-    bool Unreachable);
+    bool Unreachable,
+    string? WithheldReason = null);
 
 /// <param name="AllowsCost">Whether choosing this permits a download that costs something, or whose cost is not readable.</param>
 /// <param name="CostState"><c>None</c>, <c>Incurred</c> or <c>Unknown</c>; unknown is never read as free.</param>
@@ -35,15 +92,17 @@ public sealed record ProviderApprovalActionResponse(
     string? CostState,
     string? CostSummary,
     IReadOnlyList<string> Warnings,
-    string? Acknowledgement);
-
-/// <summary>A page the administrator may open to act at the source. Untrusted text; never a download address.</summary>
-public sealed record ProviderApprovalLinkResponse(string Url, string? Label);
+    string? Acknowledgement,
+    long? MaxCostBytes = null,
+    bool ConfirmsHold = false);
 
 public sealed record ProviderApprovalCheckResponse(bool Available, DateTimeOffset? AvailableAtUtc, int? Remaining);
 
+/// <param name="Profile"><c>Finite</c>, <c>Persistent</c> (stays until used or withdrawn) or <c>Unreadable</c>.</param>
+/// <param name="MaxCostBytes">The ceiling of an approval that allows a counted download; null when none was stated.</param>
 public sealed record ProviderApprovalAuthorizationResponse(
-    string State, string? ActionId, bool? AllowsCost, DateTimeOffset? ApprovedAtUtc, DateTimeOffset? ExpiresAtUtc);
+    string State, string? ActionId, bool? AllowsCost, DateTimeOffset? ApprovedAtUtc, DateTimeOffset? ExpiresAtUtc,
+    string Profile = "Finite", long? MaxCostBytes = null);
 
 public sealed record ProviderApprovalEventResponse(
     Guid JobId,

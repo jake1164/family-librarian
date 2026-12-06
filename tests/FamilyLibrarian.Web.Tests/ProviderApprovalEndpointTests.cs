@@ -44,7 +44,6 @@ public sealed class ProviderApprovalEndpointTests
         Assert.AreEqual("Counts up to 1.2 GB.", shown.Actions[1].CostSummary);
         CollectionAssert.AreEqual(CountedWarnings, shown.Actions[1].Warnings.ToArray());
         Assert.AreEqual(ApprovalScenario.CountedStatement, shown.Actions[1].Acknowledgement);
-        Assert.AreEqual("https://source.example.test/items/abc", shown.Link!.Url);
 
         using var member = scenario.Harness.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         var path = $"/api/v1/admin/requests/{scenario.Request.Id}/approvals";
@@ -205,13 +204,18 @@ public sealed class ProviderApprovalEndpointTests
     }
 
     [TestMethod]
-    public async Task ALinkThatBreaksTheRulesIsNeverReturned()
+    public async Task TheSourcesOwnPageIsNeverSentToTheBrowser()
     {
         await using var scenario = await ApprovalScenario.CreateAsync();
-        scenario.Link = new ProviderActionLink(new Uri("https://source.example.test/items/abc?download=1"), "Open");
+        scenario.Link = new ProviderActionLink(new Uri("https://source.example.test/items/abc"), "Open the item page");
         await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
 
-        Assert.IsNull((await scenario.GetAsync()).Approvals.Single().Link);
+        using var response = await scenario.Harness.Admin.GetAsync($"/api/v1/admin/requests/{scenario.Request.Id}/approvals");
+        var body = await response.Content.ReadAsStringAsync();
+
+        StringAssert.Contains(body, "offer-1");
+        Assert.IsFalse(body.Contains("source.example.test", StringComparison.OrdinalIgnoreCase), body);
+        Assert.IsFalse(body.Contains("Open the item page", StringComparison.Ordinal), body);
     }
 
     [TestMethod]
@@ -608,6 +612,9 @@ internal sealed class ApprovalScenario : IAsyncDisposable
     /// <summary>The candidate the waiting job is for.</summary>
     public string Reference { get; set; } = "approved-copy";
 
+    /// <summary>What the supervised search says about where its copy comes from.</summary>
+    public string? SourceSummary { get; set; }
+
     public HoldScenario Hold { get; }
 
     public WaitingHarness Harness => Hold.Harness;
@@ -673,7 +680,8 @@ internal sealed class ApprovalScenario : IAsyncDisposable
     {
         await SupervisedSetup.EnableAsync(Harness, graceMinutes: 0);
         Client.SubmitState = ProviderAcquisitionJobLifecycleState.Waiting;
-        Client.Script = SupervisedSetup.OnlyWhenAskedForSupervisedCopies;
+        Client.Script = search => SupervisedSetup.OnlyWhenAskedForSupervisedCopies(search)
+            .Select(candidate => candidate with { SourceSummary = SourceSummary }).ToArray();
         Assert.AreEqual(1, await SupervisedSetup.PassAsync(Harness), "The supervised search ran.");
         var response = await Harness.Admin.PostAsync(
             $"/api/v1/admin/requests/{Request.Id}/formats/{Request.Formats.Single().FormatId}" +

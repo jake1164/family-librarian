@@ -1,0 +1,584 @@
+{
+  "offered": {
+    "jobId": "job-1",
+    "state": "waiting",
+    "phase": "awaiting-approval",
+    "pollAfterSeconds": 60,
+    "interaction": {
+      "type": "approval",
+      "message": "Choose how this copy may be downloaded.",
+      "offerId": "Z6M6Vcd25OU1zSlWsP6p1g-1",
+      "confirmation": "I approve this exact release under the terms shown.",
+      "nextCheckAt": null,
+      "check": {
+        "available": false,
+        "availableAt": null,
+        "remaining": null
+      },
+      "actions": [
+        {
+          "id": "when-free",
+          "label": "Approve when free",
+          "allowsCost": false,
+          "cost": {
+            "state": "none",
+            "summary": "Starts only when a fresh check reports zero download cost. Final source accounting cannot be guaranteed."
+          },
+          "warnings": []
+        },
+        {
+          "id": "allow-cost",
+          "label": "Download as soon as allowed, even if it counts",
+          "allowsCost": true,
+          "cost": {
+            "state": "unknown",
+            "summary": "May count up to 5000000 bytes. Current cost is unknown. A fresh check must confirm it is within the maximum."
+          },
+          "warnings": [
+            "Account limits are not checked by this software."
+          ],
+          "acknowledgement": "I accept that up to 5000000 bytes may count against my account.",
+          "maxCostBytes": 5000000
+        }
+      ]
+    },
+    "authorization": {
+      "state": "none",
+      "profile": "persistent-approval"
+    },
+    "events": []
+  },
+  "approvedHeld": {
+    "jobId": "job-1",
+    "state": "waiting",
+    "phase": "held",
+    "pollAfterSeconds": 60,
+    "interaction": {
+      "type": "external-action",
+      "message": "Confirm that this account can accept one more download under the source's account limits.",
+      "offerId": "Z6M6Vcd25OU1zSlWsP6p1g-2",
+      "confirmation": "I confirm the account capacity stated below.",
+      "nextCheckAt": null,
+      "check": {
+        "available": false,
+        "availableAt": null,
+        "remaining": null
+      },
+      "actions": [
+        {
+          "id": "ack-account-headroom",
+          "label": "Confirm account capacity",
+          "allowsCost": false,
+          "cost": {
+            "state": "unknown",
+            "summary": "Keeps the existing approval terms."
+          },
+          "warnings": [],
+          "acknowledgement": "Confirm that this account can accept one more download under the source's account limits.",
+          "acknowledges": "account-headroom"
+        }
+      ]
+    },
+    "authorization": {
+      "state": "active",
+      "profile": "persistent-approval",
+      "actionId": "allow-cost",
+      "allowsCost": true,
+      "approvedAt": "2026-12-02T12:00:00+00:00",
+      "maxCostBytes": 5000000,
+      "hold": {
+        "code": "account-headroom",
+        "message": "Confirm that this account can accept one more download under the source's account limits.",
+        "automatic": false,
+        "since": "2026-12-02T12:00:00+00:00"
+      }
+    },
+    "events": [
+      {
+        "id": "Z6M6Vcd25OU1zSlWsP6p1g-eb7b1d07abffc",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "approved",
+        "origin": "family-librarian",
+        "actionId": "allow-cost",
+        "allowsCost": true,
+        "acknowledged": true,
+        "cost": {
+          "state": "unknown",
+          "summary": "May count up to 5000000 bytes. Current cost is unknown. A fresh check must confirm it is within the maximum."
+        },
+        "warnings": [
+          "Account limits are not checked by this software."
+        ],
+        "observedCost": null,
+        "message": null
+      }
+    ]
+  },
+  "confirmed": {
+    "jobId": "job-1",
+    "state": "waiting",
+    "phase": "awaiting-eligibility",
+    "pollAfterSeconds": 60,
+    "interaction": {
+      "type": "external-action",
+      "message": "Approved. Waiting until this download is allowed to start.",
+      "offerId": "Z6M6Vcd25OU1zSlWsP6p1g-3",
+      "confirmation": "I approve this exact release under the terms shown.",
+      "nextCheckAt": "2026-12-02T12:00:00+00:00",
+      "check": {
+        "available": true,
+        "availableAt": null,
+        "remaining": null
+      },
+      "actions": []
+    },
+    "authorization": {
+      "state": "active",
+      "profile": "persistent-approval",
+      "actionId": "allow-cost",
+      "allowsCost": true,
+      "approvedAt": "2026-12-02T12:00:00+00:00",
+      "maxCostBytes": 5000000
+    },
+    "events": [
+      {
+        "id": "Z6M6Vcd25OU1zSlWsP6p1g-eb7b1d07abffc",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "approved",
+        "origin": "family-librarian",
+        "actionId": "allow-cost",
+        "allowsCost": true,
+        "acknowledged": true,
+        "cost": {
+          "state": "unknown",
+          "summary": "May count up to 5000000 bytes. Current cost is unknown. A fresh check must confirm it is within the maximum."
+        },
+        "warnings": [
+          "Account limits are not checked by this software."
+        ],
+        "observedCost": null,
+        "message": null
+      },
+      {
+        "id": "Z6M6Vcd25OU1zSlWsP6p1g-e3b7c13918807",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "acknowledged",
+        "origin": "family-librarian",
+        "actionId": "ack-account-headroom",
+        "allowsCost": null,
+        "acknowledged": true,
+        "cost": null,
+        "warnings": [],
+        "observedCost": null,
+        "message": "Confirm that this account can accept one more download under the source's account limits."
+      }
+    ]
+  },
+  "rateLimited": {
+    "jobId": "job-1",
+    "state": "waiting",
+    "phase": "held",
+    "pollAfterSeconds": 60,
+    "interaction": {
+      "type": "external-action",
+      "message": "The source asked for a wait before the next check.",
+      "offerId": "Z6M6Vcd25OU1zSlWsP6p1g-3",
+      "confirmation": "I approve this exact release under the terms shown.",
+      "nextCheckAt": "2026-12-02T12:25:00+00:00",
+      "check": {
+        "available": false,
+        "availableAt": "2026-12-02T12:25:00+00:00",
+        "remaining": null
+      },
+      "actions": []
+    },
+    "authorization": {
+      "state": "active",
+      "profile": "persistent-approval",
+      "actionId": "allow-cost",
+      "allowsCost": true,
+      "approvedAt": "2026-12-02T12:00:00+00:00",
+      "maxCostBytes": 5000000,
+      "hold": {
+        "code": "rate-limited",
+        "message": "The source asked for a wait before the next check.",
+        "automatic": true,
+        "since": "2026-12-02T12:10:00+00:00"
+      }
+    },
+    "events": [
+      {
+        "id": "Z6M6Vcd25OU1zSlWsP6p1g-eb7b1d07abffc",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "approved",
+        "origin": "family-librarian",
+        "actionId": "allow-cost",
+        "allowsCost": true,
+        "acknowledged": true,
+        "cost": {
+          "state": "unknown",
+          "summary": "May count up to 5000000 bytes. Current cost is unknown. A fresh check must confirm it is within the maximum."
+        },
+        "warnings": [
+          "Account limits are not checked by this software."
+        ],
+        "observedCost": null,
+        "message": null
+      },
+      {
+        "id": "Z6M6Vcd25OU1zSlWsP6p1g-e3b7c13918807",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "acknowledged",
+        "origin": "family-librarian",
+        "actionId": "ack-account-headroom",
+        "allowsCost": null,
+        "acknowledged": true,
+        "cost": null,
+        "warnings": [],
+        "observedCost": null,
+        "message": "Confirm that this account can accept one more download under the source's account limits."
+      },
+      {
+        "id": "Z6M6Vcd25OU1zSlWsP6p1g-e15b9cd765750",
+        "at": "2026-12-02T12:10:00+00:00",
+        "type": "checked",
+        "origin": "provider",
+        "actionId": null,
+        "allowsCost": null,
+        "acknowledged": null,
+        "cost": null,
+        "warnings": [],
+        "observedCost": null,
+        "message": "The source asked for a wait before the next check."
+      }
+    ]
+  },
+  "countedRead": {
+    "jobId": "job-1",
+    "state": "waiting",
+    "phase": "awaiting-eligibility",
+    "pollAfterSeconds": 60,
+    "interaction": {
+      "type": "external-action",
+      "message": "The source does not show this release as free yet. Eligibility is checked again later; no second approval is needed.",
+      "offerId": "aBGVCDgsRlOnFoUGMlqtkg-3",
+      "confirmation": "I approve this exact release under the terms shown.",
+      "nextCheckAt": "2026-12-02T12:05:00+00:00",
+      "check": {
+        "available": false,
+        "availableAt": "2026-12-02T12:05:00+00:00",
+        "remaining": null
+      },
+      "actions": []
+    },
+    "authorization": {
+      "state": "active",
+      "profile": "persistent-approval",
+      "actionId": "when-free",
+      "allowsCost": false,
+      "approvedAt": "2026-12-02T12:00:00+00:00",
+      "maxCostBytes": null
+    },
+    "events": [
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-e4d2cacf171b3",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "approved",
+        "origin": "family-librarian",
+        "actionId": "when-free",
+        "allowsCost": false,
+        "acknowledged": false,
+        "cost": {
+          "state": "none",
+          "summary": "Starts only when a fresh check reports zero download cost. Final source accounting cannot be guaranteed."
+        },
+        "warnings": [],
+        "observedCost": null,
+        "message": null
+      },
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-e577be072283c",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "acknowledged",
+        "origin": "family-librarian",
+        "actionId": "ack-account-headroom",
+        "allowsCost": null,
+        "acknowledged": true,
+        "cost": null,
+        "warnings": [],
+        "observedCost": null,
+        "message": "Confirm that this account can accept one more download under the source's account limits."
+      },
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-eb8a4c04580d5",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "checked",
+        "origin": "provider",
+        "actionId": null,
+        "allowsCost": null,
+        "acknowledged": null,
+        "cost": null,
+        "warnings": [],
+        "observedCost": {
+          "state": "incurred",
+          "summary": "Counts at 1 of its size.",
+          "observedAt": "2026-12-02T12:00:00+00:00",
+          "countedFraction": 1.0,
+          "bytes": 5000000,
+          "provenance": "eligibility-read"
+        },
+        "message": "The source does not show this release as free yet."
+      }
+    ]
+  },
+  "failedCheck": {
+    "jobId": "job-1",
+    "state": "waiting",
+    "phase": "held",
+    "pollAfterSeconds": 60,
+    "interaction": {
+      "type": "external-action",
+      "message": "The source could not be read. Eligibility is checked again later; no second approval is needed.",
+      "offerId": "aBGVCDgsRlOnFoUGMlqtkg-3",
+      "confirmation": "I approve this exact release under the terms shown.",
+      "nextCheckAt": "2026-12-02T12:15:00+00:00",
+      "check": {
+        "available": false,
+        "availableAt": "2026-12-02T12:15:00+00:00",
+        "remaining": null
+      },
+      "actions": []
+    },
+    "authorization": {
+      "state": "active",
+      "profile": "persistent-approval",
+      "actionId": "when-free",
+      "allowsCost": false,
+      "approvedAt": "2026-12-02T12:00:00+00:00",
+      "maxCostBytes": null,
+      "hold": {
+        "code": "source-unavailable",
+        "message": "The source could not be read.",
+        "automatic": true,
+        "since": "2026-12-02T12:10:00+00:00"
+      }
+    },
+    "events": [
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-e4d2cacf171b3",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "approved",
+        "origin": "family-librarian",
+        "actionId": "when-free",
+        "allowsCost": false,
+        "acknowledged": false,
+        "cost": {
+          "state": "none",
+          "summary": "Starts only when a fresh check reports zero download cost. Final source accounting cannot be guaranteed."
+        },
+        "warnings": [],
+        "observedCost": null,
+        "message": null
+      },
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-e577be072283c",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "acknowledged",
+        "origin": "family-librarian",
+        "actionId": "ack-account-headroom",
+        "allowsCost": null,
+        "acknowledged": true,
+        "cost": null,
+        "warnings": [],
+        "observedCost": null,
+        "message": "Confirm that this account can accept one more download under the source's account limits."
+      },
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-eb8a4c04580d5",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "checked",
+        "origin": "provider",
+        "actionId": null,
+        "allowsCost": null,
+        "acknowledged": null,
+        "cost": null,
+        "warnings": [],
+        "observedCost": {
+          "state": "incurred",
+          "summary": "Counts at 1 of its size.",
+          "observedAt": "2026-12-02T12:00:00+00:00",
+          "countedFraction": 1.0,
+          "bytes": 5000000,
+          "provenance": "eligibility-read"
+        },
+        "message": "The source does not show this release as free yet."
+      },
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-e0db0f5f849c1",
+        "at": "2026-12-02T12:10:00+00:00",
+        "type": "checked",
+        "origin": "provider",
+        "actionId": null,
+        "allowsCost": null,
+        "acknowledged": null,
+        "cost": null,
+        "warnings": [],
+        "observedCost": null,
+        "message": "The source could not be read."
+      }
+    ]
+  },
+  "uncertain": {
+    "jobId": "job-1",
+    "state": "running",
+    "phase": "downloading",
+    "pollAfterSeconds": 2,
+    "authorization": {
+      "state": "uncertain",
+      "profile": "persistent-approval",
+      "actionId": "when-free",
+      "allowsCost": false,
+      "approvedAt": "2026-12-02T12:00:00+00:00",
+      "maxCostBytes": null,
+      "hold": {
+        "code": "submission-unconfirmed",
+        "message": "The downloader has not confirmed the submission.",
+        "automatic": true,
+        "since": "2026-12-02T12:20:00+00:00"
+      }
+    },
+    "events": [
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-e4d2cacf171b3",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "approved",
+        "origin": "family-librarian",
+        "actionId": "when-free",
+        "allowsCost": false,
+        "acknowledged": false,
+        "cost": {
+          "state": "none",
+          "summary": "Starts only when a fresh check reports zero download cost. Final source accounting cannot be guaranteed."
+        },
+        "warnings": [],
+        "observedCost": null,
+        "message": null
+      },
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-e577be072283c",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "acknowledged",
+        "origin": "family-librarian",
+        "actionId": "ack-account-headroom",
+        "allowsCost": null,
+        "acknowledged": true,
+        "cost": null,
+        "warnings": [],
+        "observedCost": null,
+        "message": "Confirm that this account can accept one more download under the source's account limits."
+      },
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-eb8a4c04580d5",
+        "at": "2026-12-02T12:00:00+00:00",
+        "type": "checked",
+        "origin": "provider",
+        "actionId": null,
+        "allowsCost": null,
+        "acknowledged": null,
+        "cost": null,
+        "warnings": [],
+        "observedCost": {
+          "state": "incurred",
+          "summary": "Counts at 1 of its size.",
+          "observedAt": "2026-12-02T12:00:00+00:00",
+          "countedFraction": 1.0,
+          "bytes": 5000000,
+          "provenance": "eligibility-read"
+        },
+        "message": "The source does not show this release as free yet."
+      },
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-e0db0f5f849c1",
+        "at": "2026-12-02T12:10:00+00:00",
+        "type": "checked",
+        "origin": "provider",
+        "actionId": null,
+        "allowsCost": null,
+        "acknowledged": null,
+        "cost": null,
+        "warnings": [],
+        "observedCost": null,
+        "message": "The source could not be read."
+      },
+      {
+        "id": "aBGVCDgsRlOnFoUGMlqtkg-e1dcdceb1df4f",
+        "at": "2026-12-02T12:20:00+00:00",
+        "type": "checked",
+        "origin": "provider",
+        "actionId": null,
+        "allowsCost": null,
+        "acknowledged": null,
+        "cost": null,
+        "warnings": [],
+        "observedCost": {
+          "state": "none",
+          "summary": "Reports zero download cost.",
+          "observedAt": "2026-12-02T12:20:00+00:00",
+          "countedFraction": 0.0,
+          "bytes": 0,
+          "provenance": "eligibility-read"
+        },
+        "message": "Eligible."
+      }
+    ]
+  },
+  "finiteOffered": {
+    "jobId": "job-1",
+    "state": "waiting",
+    "phase": "awaiting-approval",
+    "pollAfterSeconds": 60,
+    "interaction": {
+      "type": "approval",
+      "message": "Choose how this copy may be downloaded.",
+      "offerId": "EszqO0KqU8OVJx855rV1Vg-1",
+      "confirmation": "I have checked that my account can take this download now, and that my connection to the source is ready.",
+      "nextCheckAt": null,
+      "check": {
+        "available": false,
+        "availableAt": null,
+        "remaining": null
+      },
+      "actions": [
+        {
+          "id": "when-free",
+          "label": "Approve when free",
+          "allowsCost": false,
+          "cost": {
+            "state": "none",
+            "summary": "Starts only when a fresh check reports zero download cost. Final source accounting cannot be guaranteed."
+          },
+          "warnings": []
+        },
+        {
+          "id": "override-cost",
+          "label": "Override: download now, even if it counts",
+          "allowsCost": true,
+          "cost": {
+            "state": "unknown",
+            "summary": "Waives only the cost requirement, for this download only. May count up to 4.8 MB. Accounting cost or size is unknown; this permits the full release even if its cost cannot be read."
+          },
+          "warnings": [
+            "Account limits are not checked by this software.",
+            "A change made at the source by hand may not be reported yet."
+          ],
+          "acknowledgement": "I accept that up to 4.8 MB may count against my account."
+        }
+      ]
+    },
+    "authorization": {
+      "state": "none",
+      "profile": "finite"
+    },
+    "events": []
+  }
+}

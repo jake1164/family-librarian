@@ -9,6 +9,10 @@ namespace FamilyLibrarian.Web.Endpoints;
 /// protection: nothing else, no background service, assistant or message reply, reaches these actions. The source's
 /// own rules still apply to it; these checks govern this application's administrators.
 /// </summary>
+/// <remarks>
+/// A source's own page for a copy (the offer's link) is not sent to the browser: opening such a page has to be limited
+/// to trusted networks first, and until that exists no response carries the address.
+/// </remarks>
 internal static class ProviderApprovalEndpoints
 {
     internal static IEndpointRouteBuilder MapProviderApprovalEndpoints(this IEndpointRouteBuilder app)
@@ -55,34 +59,42 @@ internal static class ProviderApprovalEndpoints
         };
     }
 
-    /// <summary>
-    /// A page an administrator may open, from text the source supplied. The client library drops one that breaks these
-    /// rules; they are checked again here, and again in the browser.
-    /// </summary>
-    internal static bool IsSafe(Uri uri) =>
-        uri.IsAbsoluteUri && uri.Scheme is "http" or "https" && string.IsNullOrEmpty(uri.UserInfo) &&
-        string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment);
-
     private static ProviderApprovalsResponse ToResponse(ProviderApprovalSummary summary) => new(
         [.. summary.Approvals.Select(ToResponse)],
         [.. summary.History.Select(record => new ProviderApprovalEventResponse(
             record.ProviderAcquisitionJobId, record.OccurredAtUtc, record.Type, record.Origin, record.ActionId,
             record.AllowsCost, record.Acknowledged, record.ShownCostSummary, record.Warnings,
-            record.ObservedCostSummary, record.Message))]);
+            record.ObservedCostSummary, record.Message))],
+        [.. summary.Copies.Select(ToResponse)]);
+
+    private static ProviderCopyResponse ToResponse(ProviderCopyView copy) => new(
+        copy.JobId, copy.RequestFormatId, copy.MediaType.ToString(), copy.ProviderId, copy.ProviderName,
+        copy.CandidateReference,
+        copy.Release is { } release
+            ? new ProviderCopyReleaseResponse(
+                release.Title, release.Author, release.ReleaseName, release.Format, release.Language, release.SizeBytes,
+                release.SourceSummary, release.ReleaseConcern, release.Availability, release.PolicyReason,
+                release.CostState, release.CostSummary, release.CostBytes, release.ObservedAtUtc)
+            : null,
+        copy.Stage.Stage, copy.Stage.ChipStatus, copy.Stage.ProgressCode, copy.Stage.Label, copy.Stage.Explanation,
+        copy.Stage.Alternatives.ToString(), copy.Stage.CanCancel, copy.Stage.CanRetryWithdrawal,
+        copy.ProgressPercent, copy.BytesCompleted, copy.BytesTotal, copy.ApprovedAtUtc, copy.LastCheckedAtUtc,
+        copy.NextCheckAtUtc, copy.ObservedCost, copy.ObservedCostAtUtc, copy.Stage.DeliveryUri?.ToString(),
+        copy.HoldMessage, copy.HoldSinceUtc, copy.WithdrawalTriedAtUtc);
 
     private static ProviderApprovalResponse ToResponse(ProviderApprovalView view) => new(
         view.JobId, view.RequestFormatId, view.ProviderName, view.Phase, view.Message, view.Offer?.OfferId,
         view.Offer?.Confirmation,
         [.. (view.Offer?.Actions ?? []).Select(action => new ProviderApprovalActionResponse(
             action.Id, action.Label, action.AllowsCost, action.Cost?.State.ToString(), action.Cost?.Summary,
-            action.Warnings, action.Acknowledgement))],
-        view.Link is { } link && IsSafe(link.Uri) ? new ProviderApprovalLinkResponse(link.Uri.AbsoluteUri, link.Label) : null,
+            action.Warnings, action.Acknowledgement, action.MaxCostBytes, action.Acknowledges is not null))],
         view.NextCheckAtUtc,
         view.Check is { } check ? new ProviderApprovalCheckResponse(check.Available, check.AvailableAtUtc, check.Remaining) : null,
         view.Authorization is { } authorization
             ? new ProviderApprovalAuthorizationResponse(
                 authorization.State.ToString(), authorization.ActionId, authorization.AllowsCost,
-                authorization.ApprovedAtUtc, authorization.ExpiresAtUtc)
+                authorization.ApprovedAtUtc, authorization.ExpiresAtUtc, authorization.Profile.ToString(),
+                authorization.MaxCostBytes)
             : null,
-        view.CanApprove, view.CannotApproveReason, view.Unreachable);
+        view.CanApprove, view.CannotApproveReason, view.Unreachable, view.WithheldReason);
 }

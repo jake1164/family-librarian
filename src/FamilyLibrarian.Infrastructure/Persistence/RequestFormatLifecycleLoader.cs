@@ -95,7 +95,8 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
                         WithdrawalPending: job?.WithdrawalPending ?? false,
                         WithdrawalUnconfirmed: job?.WithdrawalUnconfirmed ?? false,
                         WithdrawalAttempts: job?.WithdrawalAttempts ?? 0,
-                        WithdrawalEvidence: job?.WithdrawalEvidence));
+                        WithdrawalEvidence: job?.WithdrawalEvidence,
+                        JobApprovalHold: job?.ApprovalHold ?? ProviderJobApprovalHold.None));
                 })
                 .ToArray();
             byRequest[request.Id] = RequestFormatLifecycle.ProjectRequest(inputs);
@@ -127,7 +128,8 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
 
     private static bool IsLifecycleCode(string code) => code is
         RequestFormatLifecycle.AwaitingApproval or RequestFormatLifecycle.PolicyBlocked or
-        RequestFormatLifecycle.ApprovedWaiting or RequestFormatLifecycle.PendingReconciliation or
+        RequestFormatLifecycle.ApprovedWaiting or RequestFormatLifecycle.ApprovedHeld or
+        RequestFormatLifecycle.PendingReconciliation or
         RequestFormatLifecycle.WithdrawalPending or RequestFormatLifecycle.AwaitingNextCheck;
 
     /// <summary>The newest live job of each format, or else its newest unfinished one (a failed job still tells a story).</summary>
@@ -142,7 +144,8 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
             {
                 job.RequestFormatId, job.LifecycleState, job.Phase, job.InteractionType, job.InteractionMessage,
                 job.FormatHold, job.CreatedAtUtc, job.WithdrawalState, job.WithdrawalAttempts,
-                job.ProviderJobId, job.WithdrawalReceiptRecovered, job.WithdrawalEvidence, job.WithdrawalReason
+                job.ProviderJobId, job.WithdrawalReceiptRecovered, job.WithdrawalEvidence, job.WithdrawalReason,
+                job.ApprovalHold
             })
             .ToArrayAsync(cancellationToken);
         return rows
@@ -170,7 +173,8 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
                         // The copy that holds the format explains the wait.
                         WithdrawalEvidence: (held.Length > 0 ? held : pending)
                             .OrderByDescending(row => row.CreatedAtUtc)
-                            .FirstOrDefault()?.WithdrawalEvidence);
+                            .FirstOrDefault()?.WithdrawalEvidence,
+                        ApprovalHold: chosen.ApprovalHold);
                 });
     }
 
@@ -332,7 +336,8 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
     private sealed record JobFacts(
         ProviderAcquisitionJobLifecycleState State, string? Phase, string? InteractionType, string? InteractionMessage,
         ProviderJobFormatHold Hold, bool WithdrawalPending = false, bool WithdrawalUnconfirmed = false,
-        int WithdrawalAttempts = 0, string? WithdrawalEvidence = null);
+        int WithdrawalAttempts = 0, string? WithdrawalEvidence = null,
+        ProviderJobApprovalHold ApprovalHold = ProviderJobApprovalHold.None);
 
     private sealed record SourceFacts(string DisplayName, bool Enabled, bool Searchable);
 

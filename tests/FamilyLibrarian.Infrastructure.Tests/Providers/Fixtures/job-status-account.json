@@ -1,0 +1,7 @@
+{
+  "jobId": "job-91",
+  "state": "waiting",
+  "phase": "awaiting-approval",
+  "accountId": "acct-3f9c",
+  "authorization": { "state": "none", "profile": "finite" }
+}

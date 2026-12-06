@@ -1,0 +1,132 @@
+@using System.Globalization
+@using FamilyLibrarian.Contracts.Providers
+@using FamilyLibrarian.Web.Client.Formatting
+
+@* One account as its source describes it. Every value is the source's own and is plain text. A fact that was not
+   reported reads "Unknown", never zero, and nothing here says that an account is ready. *@
+<MudStack Spacing="1" data-provider-account>
+    <MudText Typo="Typo.subtitle2" Style="overflow-wrap: anywhere;">@(Account.Label ?? "Account name unknown")</MudText>
+    @if (!Compact)
+    {
+        <MudText Typo="Typo.caption" Style="overflow-wrap: anywhere;">@Sources</MudText>
+    }
+
+    @if (Account.Capacity is { } capacity)
+    {
+        <MudText Typo="Typo.body2">
+            Approvals pending at the source: @Number(capacity.PendingApprovals) of @Number(capacity.PendingApprovalLimit).
+            Unconfirmed submissions: @Number(capacity.UncertainSubmissions).
+        </MudText>
+        <MudText Typo="Typo.caption">
+            @(capacity.ObservedAtUtc is { } counted ? $"Counted by the source {Local(counted)}." : "Time of this count unknown.")
+        </MudText>
+    }
+    else
+    {
+        <MudText Typo="Typo.body2">Approval capacity: Unknown.</MudText>
+    }
+
+    <MudText Typo="Typo.body2">@Observation</MudText>
+    @if (Account.Observation is { LastErrorCode: { } error } failed)
+    {
+        <MudText Typo="Typo.caption">
+            Last refresh failed@(failed.LastAttemptAtUtc is { } attempted ? $" {Local(attempted)}" : "") (@error).
+        </MudText>
+    }
+    @if (Account.Observation.NextRefreshAtUtc is { } next)
+    {
+        <MudText Typo="Typo.caption">The source refreshes again around @Local(next).</MudText>
+    }
+
+    @if (Account.Facts is { } facts)
+    {
+        <MudText Typo="Typo.body2">Free download allowances: @Number(facts.FreeDownloadAllowances)</MudText>
+        <MudText Typo="Typo.body2">Ratio: @(facts.RatioUnbounded ? "Unlimited" : facts.Ratio?.ToString("0.##", CultureInfo.InvariantCulture) ?? "Unknown")</MudText>
+        <MudText Typo="Typo.body2">Open obligations: @Number(facts.OpenObligations) of @Number(facts.ObligationLimit)</MudText>
+        <MudText Typo="Typo.body2">Session: @(facts.SessionValid switch { true => "Valid", false => "Not valid", _ => "Unknown" })</MudText>
+        <MudText Typo="Typo.body2">Connectable: @(facts.Connectable switch { true => "Yes", false => "No", _ => "Unknown" })</MudText>
+
+        @if (facts.Warnings is not { } warnings)
+        {
+            <MudText Typo="Typo.body2">Warnings: Unknown</MudText>
+        }
+        else if (warnings.Count == 0 && facts is { WarningsNotShown: 0, WarningsVerified: true })
+        {
+            <MudText Typo="Typo.body2">Warnings: none reported</MudText>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2">Warnings:</MudText>
+            <ul class="ml-4">
+                @foreach (var warning in warnings)
+                {
+                    <li><MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">@(warning.Message ?? warning.Code)</MudText></li>
+                }
+            </ul>
+            @if (facts.WarningsNotShown > 0)
+            {
+                <MudText Typo="Typo.body2">@facts.WarningsNotShown more not shown.</MudText>
+            }
+            @if (!facts.WarningsVerified)
+            {
+                <MudText Typo="Typo.caption">This list of warnings may be incomplete.</MudText>
+            }
+        }
+
+        <details>
+            <summary>More account facts</summary>
+            <MudText Typo="Typo.body2">Bonus points: @Number(facts.BonusPoints)</MudText>
+            <MudText Typo="Typo.body2">Uploaded: @(BinarySize.Describe(facts.UploadedBytes) ?? "Unknown")</MudText>
+            <MudText Typo="Typo.body2">Downloaded: @(BinarySize.Describe(facts.DownloadedBytes) ?? "Unknown")</MudText>
+            <MudText Typo="Typo.caption">Reported by: @(Account.Observation.Provenance ?? "Unknown")</MudText>
+        </details>
+    }
+</MudStack>
+
+@code {
+    [Parameter, EditorRequired] public ProviderAccountResponse Account { get; set; } = default!;
+
+    /// <summary>Beside a decision the account's other sources are left out.</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    private string Sources
+    {
+        get
+        {
+            var names = Account.Sources.Count == 0 ? "Unknown" : string.Join(", ", Account.Sources);
+            var more = Account.SourcesNotShown > 0 ? $" ({Account.SourcesNotShown} more not shown)" : "";
+            var unverified = Account.SourcesVerified ? "" : " (the list may be incomplete)";
+            return $"Sources: {names}{more}{unverified}";
+        }
+    }
+
+    // The source decides what is current or stale. No cut-off is applied here.
+    private string Observation => Account.Observation.State switch
+    {
+        "NotConfigured" => "Account facts: not set up at the source.",
+        "Current" => Account.Observation.ObservedAtUtc is { } at
+            ? $"Account facts read {Local(at)}{Policy(at)}."
+            : "Account facts: read time not given, freshness unverified.",
+        "Stale" => Account.Observation.ObservedAtUtc is { } at
+            ? $"Account facts last read {Local(at)} (stale)."
+            : "Account facts are stale; read time not given.",
+        _ => "Account information unavailable."
+    };
+
+    private string Policy(DateTimeOffset observedAt) => Account.Observation.StaleAfterSeconds is null
+        ? $" ({Age(observedAt)}; freshness policy not declared)"
+        : "";
+
+    private static string Age(DateTimeOffset at)
+    {
+        var age = DateTimeOffset.UtcNow - at;
+        return age.TotalMinutes < 1 ? "less than a minute ago"
+            : age.TotalHours < 1 ? $"{(int)age.TotalMinutes} min ago"
+            : age.TotalDays < 1 ? $"{(int)age.TotalHours} h ago"
+            : $"{(int)age.TotalDays} d ago";
+    }
+
+    private static string Number(long? value) => value?.ToString("N0", CultureInfo.InvariantCulture) ?? "Unknown";
+
+    private static string Local(DateTimeOffset at) => at.ToLocalTime().ToString("g");
+}

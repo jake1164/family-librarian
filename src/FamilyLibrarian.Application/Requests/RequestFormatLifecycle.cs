@@ -69,6 +69,7 @@ public sealed record FormatAttentionView(
         {
             RequestFormatLifecycle.PolicyBlocked => "Blocked by source policy",
             RequestFormatLifecycle.ApprovedWaiting => "Approved, waiting",
+            RequestFormatLifecycle.ApprovedHeld => "Approved, held",
             RequestFormatLifecycle.PendingReconciliation => "Confirming with source",
             RequestFormatLifecycle.WithdrawalPending => "Withdrawal pending",
             RequestFormatLifecycle.AwaitingNextCheck => "Awaiting next check",
@@ -111,7 +112,8 @@ public sealed record FormatLifecycleFacts(
     bool WithdrawalPending = false,
     bool WithdrawalUnconfirmed = false,
     int WithdrawalAttempts = 0,
-    string? WithdrawalEvidence = null);
+    string? WithdrawalEvidence = null,
+    ProviderJobApprovalHold JobApprovalHold = ProviderJobApprovalHold.None);
 
 /// <summary>
 /// The server-side format lifecycle. It extends <see cref="RequestFormatProgress"/> rather than replacing it: the base
@@ -123,6 +125,8 @@ public static class RequestFormatLifecycle
     public const string AwaitingApproval = "AwaitingApproval";
     public const string PolicyBlocked = "PolicyBlocked";
     public const string ApprovedWaiting = "ApprovedWaiting";
+    public const string ApprovedHeld = "ApprovedHeld";
+    public const string ApprovedHeldAction = "ApprovedHeldAction";
     public const string PendingReconciliation = "PendingReconciliation";
     public const string WithdrawalPending = "WithdrawalPending";
     public const string AwaitingNextCheck = "AwaitingNextCheck";
@@ -224,6 +228,19 @@ public static class RequestFormatLifecycle
                     var reason = string.IsNullOrWhiteSpace(facts.JobInteractionMessage)
                         ? string.Empty
                         : $" The source says: {Truncate(facts.JobInteractionMessage)}";
+                    if (facts.JobApprovalHold == ProviderJobApprovalHold.ActionNeeded)
+                    {
+                        return Needs(ApprovedHeldAction, RequestAttentionReason.ReadinessAction,
+                            "Approved, but the source cannot continue until you act. Open the request's Approval section." +
+                            reason);
+                    }
+
+                    if (facts.JobApprovalHold == ProviderJobApprovalHold.Automatic)
+                    {
+                        return Quiet(ApprovedHeld,
+                            "Approval recorded. The source is holding it and resumes by itself." + reason);
+                    }
+
                     return Quiet(ApprovedWaiting,
                         "Approval recorded. The download starts when the source allows it; no further approval is needed." + reason);
                 }
@@ -330,7 +347,7 @@ public static class RequestFormatLifecycle
         return attention.Code switch
         {
             AwaitingApproval => Requester(LibrarianReviewing, "A librarian is reviewing this."),
-            ApprovedWaiting or PendingReconciliation => Requester(BeingArranged, "This is being arranged."),
+            ApprovedWaiting or ApprovedHeld or ApprovedHeldAction or PendingReconciliation => Requester(BeingArranged, "This is being arranged."),
             _ => baseProgress
         };
 

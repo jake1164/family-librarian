@@ -113,8 +113,11 @@ choose or identify a copy), **Publishing** (a received file failed to publish; r
 provider step only a person can take, or a paused/failed acquisition). Each reason has one supported action, drawn by
 `Requests/FormatAttentionLine.razor`.
 
-What never counts: routine waiting, an approval already recorded (**Approved, waiting**), an automatic condition the source
-explains, an uncertain submission being reconciled (**Confirming with source**), copies all blocked by source policy
+An approval already given that the source reports as held until a person acts (**Approved, needs you**) is a **Source
+action**.
+
+What never counts: routine waiting, an approval already recorded (**Approved, waiting**), a hold the source clears by itself
+(**Approved, held**), an automatic condition the source explains, an uncertain submission being reconciled (**Confirming with source**), copies all blocked by source policy
 (**Blocked by source policy**, with reasons and no action), and a requester's open question. These stay blue or neutral.
 Chip colour keeps its single meaning: amber is an administrator action, blue is the system working. A requester only ever
 sees generic wording (**A librarian is reviewing this** or **This is being arranged**); approval, policy, hold and source
@@ -171,6 +174,37 @@ State follows the record, not the position: rows and groups are keyed (a group b
 an identical result joins it), the filters, page and which lines are open survive a live refresh (an open line reads again only
 when it grew), and moving to another request clears all of them and the data of the previous one. A slower earlier response,
 for the history or for one line's members, never replaces a newer one.
+
+## One approval card per chosen copy
+
+A copy that needs approval has one card in the request page's Approval section,
+and that card stays with the same provider job from review to delivery or
+withdrawal. The host decides the stage; the page does not re-derive it.
+
+- Reviewing a copy sends nothing. Asking the source for its choices is a separate,
+  explained button, because it makes the source hold a waiting job. Asking again
+  returns that job.
+- Closing the choices approves nothing and clears what was ticked. Ticks belong to
+  one offer and are never carried to a changed one.
+- The status chip is the shared `FormatStatusChip`, with the host's status,
+  progress code and wording.
+- A fact the source did not give is written as “Unknown” or left out. Progress,
+  last-check and next-check times appear only when reported. A delivery link
+  appears only once the library reports the item.
+- **Last checked** is the newest check attempt; **Cost last read** is when the
+  source says it read the cost. They are separate facts, and a check that read
+  nothing moves only the first.
+- A counted choice shows its exact ceiling before consent. An approval is said to
+  have no end only when the source reports it as persistent.
+- An automatic hold, a hold that needs an administrator and an unconfirmed
+  submission are all shown on the same card. A confirmation the source asks for
+  is its own block, apart from the approval choices, and says it approves
+  nothing new.
+- While a copy is active, the format's other copies are collapsed. They keep no
+  start button when nothing else may start; an approved copy still waiting leaves
+  the button, followed by the existing competing-copy acknowledgement. Blocked
+  copies stay inspectable by reason, with no action.
+- A source's own pages are not linked from the card.
 
 ## Availability badges are a separate vocabulary from status
 

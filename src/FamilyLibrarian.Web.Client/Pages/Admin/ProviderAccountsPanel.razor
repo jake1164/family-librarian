@@ -1,0 +1,67 @@
+@using FamilyLibrarian.Contracts.Providers
+@using FamilyLibrarian.Web.Client.Providers
+@inject ExternalProviderApiClient Api
+
+@* A source's account information on the Sources page. Shows nothing for a source that does not report any. *@
+@if (accounts is { State: "Unavailable" or "Available" })
+{
+    <MudDivider Class="my-2" />
+    <MudText Typo="Typo.subtitle2">Account information</MudText>
+    @if (accounts.State == "Unavailable")
+    {
+        <MudText Typo="Typo.body2">Account information could not be read from this source.</MudText>
+    }
+    else
+    {
+        <MudText Typo="Typo.caption">Reported by the source. It approves nothing and is not a readiness check.</MudText>
+        @if (accounts.Accounts.Count == 0 && accounts is { NotShown: 0, CountVerified: true })
+        {
+            <MudText Typo="Typo.body2">The source reports no supervised accounts.</MudText>
+        }
+        @foreach (var account in accounts.Accounts)
+        {
+            <MudPaper @key="account.AccountId" Outlined="true" Class="pa-2 mt-2">
+                <ProviderAccountFacts Account="account" />
+            </MudPaper>
+        }
+        @if (accounts.NotShown > 0)
+        {
+            <MudText Typo="Typo.body2" Class="mt-2">@accounts.NotShown more account(s) not shown.</MudText>
+        }
+        @if (!accounts.CountVerified)
+        {
+            <MudText Typo="Typo.caption">The source did not give a usable total; this list may be incomplete.</MudText>
+        }
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid ProviderId { get; set; }
+
+    /// <summary>Changes when the source's settings or last test change, so the information is read again.</summary>
+    [Parameter] public string? Revision { get; set; }
+
+    private ProviderAccountsResponse? accounts;
+    private (Guid, string?)? loaded;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var wanted = (ProviderId, Revision);
+        if (loaded == wanted)
+        {
+            return;
+        }
+
+        if (loaded?.Item1 != ProviderId)
+        {
+            accounts = null;
+        }
+
+        loaded = wanted;
+        var response = await Api.GetAccountsAsync(ProviderId);
+        if (loaded == wanted)
+        {
+            accounts = response;
+        }
+    }
+}

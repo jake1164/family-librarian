@@ -124,7 +124,8 @@ valid response for a provider with nothing to actually cancel). `features`
 in `capabilities` is for behavior a provider may or may not implement on
 top of that baseline: `pagination`, `checksums`, `waiting-interaction`,
 `waiting-interaction-control`, `interaction-view`, `fallback-search`, and
-`approval-control` today. `fallback-search` (§6) and `approval-control` (§8c)
+`approval-control` today. `account-readiness` (§8d) is optional too.
+`fallback-search` (§6) and `approval-control` (§8c)
 are independent of each other and of the interaction-control features.
 `waiting-interaction-control` is required before Family Librarian can offer
 an administrator a brokered remote interaction at all; its `start`/`fallback`
@@ -907,7 +908,10 @@ there was anything to actually do, and expect repeat calls.
 > It sends `fallback` for supervised searches and shows what they find to
 > administrators, who can request a copy. Its request page shows an offer to an
 > administrator, who can approve one of its actions or ask for a check; nothing
-> else in the application ever calls either route. The sample provider
+> else in the application ever calls either route. One card follows that copy
+> through approval, download, checks, publishing and delivery or withdrawal.
+> It also negotiates and reads persistent approvals (below).
+> `interaction.link` is accepted but not currently shown (see below). The sample provider
 > simulates the provider side. A provider must enforce approval itself, as it
 > must anyway.
 
@@ -983,10 +987,10 @@ then carry:
 | `interaction.actions[]` | At most 5. `id`, `label` (80 characters) and a boolean `allowsCost` are required. `allowsCost: true` means choosing it permits a download that costs something or whose cost cannot be read; say so in its text. An action never permits more than it shows. |
 | `acknowledgement`, `warnings`, `confirmation` | Text the administrator agrees to: at most 500 characters each, at most 5 warnings. **An action with consent text that is too long or unreadable is not offered at all**; an unreadable `confirmation` withdraws the whole offer. Nothing is shortened, because shortened text would hide part of what is being accepted. |
 | identifiers | `offerId`, action `id`, `actionId`, event `id`, `type` and `origin` use only letters, digits, `.`, `_`, `:` and `-` (offer and event IDs up to 128 characters, the others 64). Two actions with one `id` withdraw the whole offer. |
-| `interaction.link` | Optional page where an external action is carried out. `http` or `https`, with no embedded credentials, **query string or fragment**, and never a download address. For administrators only, and treated as untrusted. A link that breaks a rule is dropped. This is not `actionUrl`, which never reaches a browser, nor the candidate's `inspectionUrl`. |
+| `interaction.link` | Optional page where an external action is carried out. `http` or `https`, with no embedded credentials, **query string or fragment**, and never a download address. For administrators only, and treated as untrusted. A link that breaks a rule is dropped. This is not `actionUrl`, which never reaches a browser, nor the candidate's `inspectionUrl`. **Not currently sent to a browser:** a link to a source's own pages is withheld until its use can be limited to trusted networks, so say what the administrator must do in `message` as well. |
 | `interaction.check` | Whether to offer "check now": `available`, with optional `availableAt` and `remaining`. |
-| `authorization` | `state` is `none`, `active` (approved, not yet handed to a downloader), `submitted`, `uncertain` (you cannot yet say whether the download started) or `ended`. Also `actionId`, `allowsCost`, `approvedAt`, `expiresAt`. **While `active` or `uncertain`, Family Librarian holds other automatic downloads of the same requested format.** A present but unreadable state is read as `uncertain`, so report it carefully; omit the object if you do not use this section. |
-| `events[]` | Your append-only record, oldest first: `id`, `at`, `type` (for example `approved`, `invalidated`, `submitted`, `ended`) and optionally `origin`, `actionId`, `allowsCost`, `acknowledged`, `cost` (what was shown), `warnings`, `observedCost` (what your last check read) and `message`. Include approvals made in your own interface, so Family Librarian can record them. Keep IDs stable; only the newest 100 are read. No secrets. |
+| `authorization` | `state` is `none`, `active` (approved, not yet handed to a downloader), `submitted`, `uncertain` (you cannot yet say whether the download started) or `ended`. Also `actionId`, `allowsCost`, `approvedAt`, `expiresAt`, and for persistent approvals `profile`, `maxCostBytes` and `hold` (below). **While `active` or `uncertain`, Family Librarian holds other automatic downloads of the same requested format.** A present but unreadable state is read as `uncertain`, so report it carefully; omit the object if you do not use this section. |
+| `events[]` | Your append-only record, oldest first: `id`, `at`, `type` (for example `approved`, `invalidated`, `submitted`, `ended`) and optionally `origin`, `actionId`, `allowsCost`, `acknowledged`, `cost` (what was shown), `warnings`, `observedCost` (what that check read) and `message`. Record every check attempt as a `checked` event, including a failed or rate-limited one, and give `observedCost` only when the cost was actually read. Include approvals made in your own interface, so Family Librarian can record them. Keep IDs stable; only the newest 100 are read. No secrets. |
 
 Ending a job for expiry, a block or a refused download is an ordinary `failed`
 status with a code of your own. It says nothing against the copy.
@@ -999,6 +1003,42 @@ polling until you report a state that settles it. Report `ended` (or
 
 While a job awaits approval, suggest a `pollAfterSeconds` of about 60 so an
 approval made in your own interface is noticed promptly.
+
+### Persistent approvals (optional)
+
+An approval with no expiry, which stays until it is used or withdrawn. Declare
+both `persistent-approval` and `acquire-withdrawal` (§4). Family Librarian asks
+for it only when you declare both **and** the chosen candidate has a
+`candidateRevision`, by sending on `POST /acquire`:
+
+```
+Family-Librarian-Features: acquire-withdrawal, persistent-approval
+```
+
+The choice is made once, when the job is created, and every retry of that
+`Idempotency-Key` repeats it, even if your manifest has changed meanwhile.
+Decide the job's terms then and report them as `authorization.profile` on every
+status: `persistent-approval`, or `finite`. Family Librarian goes by what you
+report: a missing `expiresAt` is not persistence, an absent profile reads as
+`finite`, and an unrecognised one gets the persistent restrictions below without
+the account confirmation.
+
+For a persistent job:
+
+| Field | Notes |
+|---|---|
+| `actions[].maxCostBytes` | Required on every action with `allowsCost: true`: a positive integer, the most that may be counted. Without it that action is not offered. |
+| `authorization.maxCostBytes` | The ceiling of the approval given. |
+| `authorization.hold` | Why an `active` approval cannot proceed: `code`, a boolean `automatic`, and optionally `message` and `since`. `automatic: false`, and a hold that cannot be read, ask an administrator for attention. |
+| `actions[].acknowledges` | The `code` of the current non-automatic hold. Such an action confirms one fact for the approval already given: `allowsCost: false`, with an `acknowledgement`. Apply it without changing the approval's action, ceiling or time. |
+
+While an approval is `active`, `uncertain` or `submitted`, Family Librarian
+offers no action except such a confirmation, so nothing replaces the terms
+already agreed. Rejecting or withdrawing is still cancel (§8b).
+
+A cost reading (`observedCost`) is `state` plus optionally `summary`, `bytes`,
+`countedFraction` (0 to 1) and `observedAt`. A fraction outside that range, or
+evidence that contradicts itself, reads as `unknown`.
 
 ### Approve
 
@@ -1051,11 +1091,79 @@ download is handed over must download nothing.
 
 ---
 
+## 8d. Account information (optional)
+
+Declare the `account-readiness` feature to serve `GET /accounts` (Bearer
+authenticated, no body). Family Librarian calls it only on an enabled provider
+that declares the feature, only when an administrator looks, and holds the
+answer in memory for at most 60 seconds. Nothing is stored. Answer from your own
+cache or database: the request must not cause a read of any upstream service.
+
+It is information only. No approval, confirmation or hold depends on it; those
+come from the job status (§8c).
+
+```json
+{
+  "total": 1,
+  "accounts": [{
+    "accountId": "acct-3f9c",
+    "label": "Example source account",
+    "sources": ["Example indexer"],
+    "observation": { "state": "current", "observedAt": "2026-12-04T15:02:11Z",
+                     "staleAfterSeconds": 3600, "provenance": "example-account-service" },
+    "facts": { "freeDownloadAllowances": 9, "obligations": { "openCount": 2, "limit": 20 },
+               "session": "valid", "warnings": [] },
+    "capacity": { "pendingApprovals": 1, "pendingApprovalLimit": 5, "uncertainSubmissions": 0,
+                  "observedAt": "2026-12-04T15:05:00Z" }
+  }]
+}
+```
+
+| Field | Rule |
+|---|---|
+| `total` | Required: how many accounts you have. If it is more than you send, the rest are disclosed as not shown. |
+| `accountId` | Required, opaque and stable. An entry without one is not shown. |
+| `label`, `sources` | Plain names: label up to 80 characters, up to 5 sources. Send `sourceCount` when the list is shortened. |
+| `observation.state` | `current`, `stale`, `unavailable` or `not-configured`. Anything else reads as `unavailable`. `facts` are read only for `current` and `stale`. |
+| `observation.observedAt` | Your last **successful** read of the facts. A failed attempt never moves it. |
+| `observation` (optional) | `lastAttemptAt`, `nextRefreshAt`, `lastErrorCode`, `staleAfterSeconds`, `provenance`. Family Librarian applies no freshness cut-off of its own. |
+| `facts` (all optional) | `uploadedBytes`, `downloadedBytes`, `bonusPoints`, `freeDownloadAllowances`, `obligations.openCount`/`limit` (non-negative integers); `ratio` (number, or null with `ratioUnbounded: true`); `connectable` (`yes`/`no`/`unknown`); `session` (`valid`/`invalid`/`unknown`); `warnings` (up to 5 `{code, message}`, with `warningCount` when there are more). |
+| `capacity` | Your own local counts, with the time you counted them. Useful even when no account service is configured. |
+
+A missing or invalid value is shown as unknown, never zero. Other keys are
+ignored. Never send usernames, credentials or addresses; text containing `://`,
+`@` or `www.` is withheld.
+
+**Beside an approval: `accountId` on the job status.** A job status (§8, §8c,
+including the answers to approve and check) may carry an
+optional top-level `accountId` naming the `GET /accounts` row the job belongs
+to:
+
+```json
+{ "jobId": "job-91", "state": "waiting", "accountId": "acct-3f9c" }
+```
+
+It is opaque and **case-sensitive**: 1 to 128 ASCII letters, digits, `.`, `_`,
+`:` or `-`, the same rule as the row's own `accountId`. Anything else reads as
+absent. Send it on **every** status while it applies: Family Librarian keeps
+only what the latest accepted status said, so a status without it withdraws it.
+
+A waiting copy shows an account's facts only when exactly one row of the same
+provider registration's answer has that id. A shortened list is enough if it
+holds the row. A missing or repeated id shows nothing. The id belongs to the
+provider instance that created the job, so declare `instanceId` in your
+manifest (§4); without it, or after it changes, nothing is shown for the job.
+Source names and `sourceSummary` are display text and never select an account.
+A provider that sends no `accountId` works as before, with no account facts
+beside its approvals.
+
+---
+
 ## 9. Timeouts and size limits, at a glance
 
 | What | Limit |
 |---|---|
-| JSON control-plane calls (manifest, health, acquire-POST, job-status GET, `GET .../outputs` listing, approve, check, cancel, delete) | 20 seconds total, connect through full response body |
+| JSON control-plane calls (manifest, health, acquire-POST, job-status GET, `GET .../outputs` listing, accounts, approve, check, cancel, delete) | 20 seconds total, connect through full response body |
 | Interactive `POST /search` | No independent wall-clock timeout. It runs until the browser/API caller cancels or the provider responds, so a slow valid search is not presented as an empty result. Scheduled background searches have a separate two-minute worker budget and record expiry as a provider failure. |
 | Manifest/search/job-status/outputs-listing JSON response body | 10 MB |
 | `GET .../outputs/{outputId}` (the actual binary file/descriptor bytes) | **Not** subject to the 20-second total-call timeout above — a multi-gigabyte audiobook cannot complete in 20 seconds. Connect and response-header timeouts still apply (20 seconds to start responding); once streaming begins, only an inactivity timeout applies (no data for an extended period is treated as a stalled transfer), not a wall-clock cap on the whole transfer. No overall size cap in the HTTP client itself (downstream validation/quarantine steps apply their own limits). |

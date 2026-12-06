@@ -185,7 +185,8 @@ public sealed class AcquisitionJobPollingService(
             {
                 var submission = await client.SubmitAcquireAsync(provider.BaseUrl, apiKey,
                     new ExternalAcquireRequest(job.AcquireRequestId, job.CandidateReference, job.CandidateRevision,
-                        job.AcquireToken, format.MediaType, job.AcquireWithdrawalOptIn), job.IdempotencyKey, cancellationToken);
+                        job.AcquireToken, format.MediaType, job.AcquireWithdrawalOptIn,
+                        job.PersistentApprovalOptIn), job.IdempotencyKey, cancellationToken);
                 if (submission.Outcome == ProviderAcquireOutcome.CandidateChanged)
                 {
                     await RecordFailureAsync(job, "CANDIDATE_CHANGED", "The candidate changed before acquisition.",
@@ -269,6 +270,9 @@ public sealed class AcquisitionJobPollingService(
                 wasWaitingForInteraction, cancellationToken);
             return;
         }
+
+        // Whatever this report means for the job, it is now the latest word on which account the job belongs to.
+        job.RecordProviderAccount(status.AccountId, clock.UtcNow);
 
         // The provider's own record of approvals, kept once each even when the job has just ended.
         if (providerEvents is not null)

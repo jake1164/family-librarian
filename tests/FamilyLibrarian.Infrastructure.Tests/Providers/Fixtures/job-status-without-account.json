@@ -1,0 +1,6 @@
+{
+  "jobId": "job-91",
+  "state": "waiting",
+  "phase": "awaiting-approval",
+  "authorization": { "state": "none" }
+}

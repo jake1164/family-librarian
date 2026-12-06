@@ -1,0 +1,20 @@
+{
+  "total": 51,
+  "accounts": [{
+    "accountId": "acct-3f9c",
+    "label": "Example source account",
+    "sources": ["Example A", "Example B", "Example C", "Example D", "Example E"],
+    "sourceCount": 7,
+    "observation": { "state": "current", "observedAt": "2026-12-04T15:02:11Z" },
+    "facts": {
+      "warnings": [
+        { "code": "w-1", "message": "Example warning 1." },
+        { "code": "w-2", "message": "Example warning 2." },
+        { "code": "w-3", "message": "Example warning 3." },
+        { "code": "w-4", "message": "Example warning 4." },
+        { "code": "w-5", "message": "Example warning 5." }
+      ],
+      "warningCount": 8
+    }
+  }]
+}

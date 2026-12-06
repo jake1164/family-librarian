@@ -12,7 +12,9 @@ public enum ProviderCostState
     Incurred
 }
 
-public sealed record ProviderCost(ProviderCostState State, string? Summary = null, long? Bytes = null);
+/// <param name="ObservedAtUtc">When the provider says this cost was read; null when it did not say.</param>
+public sealed record ProviderCost(
+    ProviderCostState State, string? Summary = null, long? Bytes = null, DateTimeOffset? ObservedAtUtc = null);
 
 public enum ProviderCandidateAvailability
 {
@@ -36,13 +38,19 @@ public sealed record ProviderCandidateAcquisition(
 /// <summary>One thing an administrator may choose to approve.</summary>
 /// <param name="AllowsCost">Whether choosing this permits a download that costs something, or whose cost is unreadable.</param>
 /// <param name="Acknowledgement">When present, the administrator must accept this text separately.</param>
+/// <param name="MaxCostBytes">The most that may be counted if this is chosen; null when the provider stated no number.</param>
+/// <param name="Acknowledges">
+/// The code of the hold this answers. Such a choice confirms one fact for an approval already given and grants nothing.
+/// </param>
 public sealed record ProviderApprovalAction(
     string Id,
     string Label,
     bool AllowsCost,
     ProviderCost? Cost,
     IReadOnlyList<string> Warnings,
-    string? Acknowledgement);
+    string? Acknowledgement,
+    long? MaxCostBytes = null,
+    string? Acknowledges = null);
 
 /// <summary>The actions currently on offer for a waiting job. <see cref="OfferId"/> ties a choice to what was shown.</summary>
 public sealed record ProviderApprovalOffer(
@@ -71,12 +79,35 @@ public enum ProviderAuthorizationState
     Ended
 }
 
+/// <summary>The terms a job was created under, as its provider reports them.</summary>
+public enum ProviderApprovalProfile
+{
+    /// <summary>An approval with a limited life. Also every provider that reports no profile.</summary>
+    Finite,
+
+    /// <summary>An approval that stays until it is used or withdrawn.</summary>
+    Persistent,
+
+    /// <summary>Reported but not recognised: it grants nothing a persistent approval would.</summary>
+    Unreadable
+}
+
+/// <summary>
+/// Why an approval cannot proceed yet. A hold that could not be read has no <see cref="Code"/> or
+/// <see cref="Automatic"/>, and stays a hold.
+/// </summary>
+public sealed record ProviderAuthorizationHold(
+    string? Code = null, string? Message = null, bool? Automatic = null, DateTimeOffset? SinceUtc = null);
+
 public sealed record ProviderAuthorization(
     ProviderAuthorizationState State,
     string? ActionId = null,
     bool? AllowsCost = null,
     DateTimeOffset? ApprovedAtUtc = null,
-    DateTimeOffset? ExpiresAtUtc = null)
+    DateTimeOffset? ExpiresAtUtc = null,
+    ProviderApprovalProfile Profile = ProviderApprovalProfile.Finite,
+    long? MaxCostBytes = null,
+    ProviderAuthorizationHold? Hold = null)
 {
     /// <summary>Whether other automatic downloads of the same requested format must wait for this one.</summary>
     public bool HoldsFormat => State is ProviderAuthorizationState.Active or ProviderAuthorizationState.Uncertain;

@@ -499,6 +499,108 @@ public sealed class MigrationUpgradeTests
     }
 
     [TestMethod]
+    public async Task ReviewedReleaseUpgradeLeavesExistingProviderJobsWithNoneAndIsReversible()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await database.Database.MigrateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var userId = await database.Users.Select(user => user.Id).FirstAsync();
+        var work = new Work("Reviewed release upgrade", null, null, null, PublicationStatus.Published, now);
+        var request = new BookRequest(userId, work.Id, [RequestMediaType.Ebook], null, now);
+        var provider = new FamilyLibrarian.Domain.Providers.ExternalProvider(
+            "example-release-source", "Release Source", "http://example.test", now);
+        var job = new ProviderAcquisitionJob(request.Id, request.Formats.Single().Id, provider.Id, provider.ProviderId, null,
+            "release-upgrade", "chosen", null, null, now);
+        job.RecordReviewedRelease("{\"title\":\"Reviewed\"}");
+        database.Works.Add(work);
+        database.BookRequests.Add(request);
+        database.ExternalProviders.Add(provider);
+        database.ProviderAcquisitionJobs.Add(job);
+        await database.SaveChangesAsync();
+
+        await database.GetService<IMigrator>().MigrateAsync("20261206203259_ProviderWithdrawalReceiptRecovery");
+        await database.Database.MigrateAsync();
+        database.ChangeTracker.Clear();
+
+        var restored = await database.ProviderAcquisitionJobs.SingleAsync(row => row.Id == job.Id);
+        Assert.IsNull(restored.ReviewedReleaseJson, "A job from before this has no recorded release: unknown, not invented.");
+        Assert.IsFalse(database.Database.HasPendingModelChanges());
+    }
+
+    [TestMethod]
+    public async Task PersistentApprovalUpgradeLeavesExistingProviderJobsOnTheirOldTermsAndIsReversible()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await database.Database.MigrateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var userId = await database.Users.Select(user => user.Id).FirstAsync();
+        var work = new Work("Persistent approval upgrade", null, null, null, PublicationStatus.Published, now);
+        var request = new BookRequest(userId, work.Id, [RequestMediaType.Ebook], null, now);
+        var provider = new FamilyLibrarian.Domain.Providers.ExternalProvider(
+            "example-approval-source", "Approval Source", "http://example.test", now);
+        var job = new ProviderAcquisitionJob(request.Id, request.Formats.Single().Id, provider.Id, provider.ProviderId, null,
+            "approval-upgrade", "chosen", "revision-1", null, now, acquireWithdrawalOptIn: true, persistentApprovalOptIn: true);
+        job.RecordApprovalHold(ProviderJobApprovalHold.ActionNeeded, now);
+        database.Works.Add(work);
+        database.BookRequests.Add(request);
+        database.ExternalProviders.Add(provider);
+        database.ProviderAcquisitionJobs.Add(job);
+        await database.SaveChangesAsync();
+
+        var migrations = database.Database.GetMigrations().ToList();
+        var index = migrations.FindIndex(name => name.EndsWith("_ProviderPersistentApproval", StringComparison.Ordinal));
+        Assert.IsTrue(index > 0);
+        await database.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
+        await database.Database.MigrateAsync();
+        database.ChangeTracker.Clear();
+
+        var restored = await database.ProviderAcquisitionJobs.SingleAsync(row => row.Id == job.Id);
+        Assert.IsFalse(restored.PersistentApprovalOptIn, "A job from before this never asked, so its retry does not.");
+        Assert.AreEqual(ProviderJobApprovalHold.None, restored.ApprovalHold);
+        Assert.IsTrue(restored.AcquireWithdrawalOptIn);
+        Assert.IsFalse(database.Database.HasPendingModelChanges());
+    }
+
+    [TestMethod]
+    public async Task ProviderJobAccountUpgradeAndReversalKeepTheJobAndNameNoAccount()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await database.Database.MigrateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var userId = await database.Users.Select(user => user.Id).FirstAsync();
+        var work = new Work("Job account upgrade", null, null, null, PublicationStatus.Published, now);
+        var request = new BookRequest(userId, work.Id, [RequestMediaType.Ebook], null, now);
+        var provider = new FamilyLibrarian.Domain.Providers.ExternalProvider(
+            "example-account-source", "Account Source", "http://example.test", now);
+        var job = new ProviderAcquisitionJob(request.Id, request.Formats.Single().Id, provider.Id, provider.ProviderId, null,
+            "account-upgrade", "chosen", null, null, now);
+        job.RecordProviderAccount("acct-1", now);
+        database.Works.Add(work);
+        database.BookRequests.Add(request);
+        database.ExternalProviders.Add(provider);
+        database.ProviderAcquisitionJobs.Add(job);
+        await database.SaveChangesAsync();
+
+        var migrations = database.Database.GetMigrations().ToList();
+        var index = migrations.FindIndex(name => name.EndsWith("_ProviderJobAccount", StringComparison.Ordinal));
+        Assert.IsTrue(index > 0);
+        await database.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
+        await database.Database.MigrateAsync();
+        database.ChangeTracker.Clear();
+
+        var restored = await database.ProviderAcquisitionJobs.SingleAsync(row => row.Id == job.Id);
+        Assert.IsNull(restored.ProviderAccountId);
+        Assert.AreEqual("chosen", restored.CandidateReference);
+        Assert.IsFalse(database.Database.HasPendingModelChanges());
+    }
+
+    [TestMethod]
     public async Task SemanticFindingsUpgradeIsAdditiveAndStartsEmpty()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());

@@ -17,6 +17,20 @@ public sealed class ExternalProviderApiClient(HttpClient httpClient, Antiforgery
         return response ?? [];
     }
 
+    /// <summary>Null when it could not be read here; the rest of the page stands on its own.</summary>
+    public async Task<ProviderAccountsResponse?> GetAccountsAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await httpClient.GetFromJsonAsync<ProviderAccountsResponse>($"{ProvidersPath}/{id}/accounts", cancellationToken);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or NotSupportedException
+            or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
     public Task<ExternalProviderResult> CreateProviderAsync(
         string providerId, string displayName, string baseUrl, CancellationToken cancellationToken = default) =>
         SendProviderAsync(

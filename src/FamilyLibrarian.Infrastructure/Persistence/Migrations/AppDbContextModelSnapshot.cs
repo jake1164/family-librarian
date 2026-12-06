@@ -903,6 +903,14 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("acquire_withdrawal_opt_in");
 
+                    b.Property<string>("ApprovalHold")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("None")
+                        .HasColumnName("approval_hold");
+
                     b.Property<string>("CandidateFingerprint")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -1050,6 +1058,12 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("peer_median_size_bytes");
 
+                    b.Property<bool>("PersistentApprovalOptIn")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("persistent_approval_opt_in");
+
                     b.Property<string>("Phase")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -1071,6 +1085,11 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<double?>("ProgressPercent")
                         .HasColumnType("double precision")
                         .HasColumnName("progress_percent");
+
+                    b.Property<string>("ProviderAccountId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("provider_account_id");
 
                     b.Property<string>("ProviderId")
                         .IsRequired()
@@ -1099,6 +1118,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("RetentionExpiresAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("retention_expires_at_utc");
+
+                    b.Property<string>("ReviewedReleaseJson")
+                        .HasColumnType("text")
+                        .HasColumnName("reviewed_release_json");
 
                     b.Property<DateTimeOffset>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -1536,6 +1559,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("message");
+
+                    b.Property<DateTimeOffset?>("ObservedCostAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("observed_cost_at_utc");
 
                     b.Property<string>("ObservedCostState")
                         .HasMaxLength(64)

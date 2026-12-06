@@ -221,6 +221,7 @@ public sealed class ProviderInteractionService(
 
     private void ApplyStatus(ProviderAcquisitionJob job, ExternalProviderJobStatus status)
     {
+        job.RecordProviderAccount(status.AccountId, clock.UtcNow);
         job.ApplyStatus(
             status.State, status.Phase, status.Interaction?.Type, status.Interaction?.Message,
             status.Interaction?.ExpiresAtUtc, status.Interaction?.ResumeSupported, status.Interaction?.ActionUrl,

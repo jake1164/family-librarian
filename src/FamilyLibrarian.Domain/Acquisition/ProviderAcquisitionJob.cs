@@ -33,7 +33,8 @@ public sealed class ProviderAcquisitionJob
         bool isAutomaticAcquisition = false,
         string? candidateFingerprint = null,
         bool identityPreConfirmed = false,
-        bool acquireWithdrawalOptIn = false)
+        bool acquireWithdrawalOptIn = false,
+        bool persistentApprovalOptIn = false)
     {
         if (requestId == Guid.Empty)
         {
@@ -75,6 +76,13 @@ public sealed class ProviderAcquisitionJob
         CandidateFingerprint = string.IsNullOrWhiteSpace(candidateFingerprint) ? null : candidateFingerprint;
         IdentityPreConfirmed = identityPreConfirmed;
         AcquireWithdrawalOptIn = acquireWithdrawalOptIn;
+        if (persistentApprovalOptIn && (!acquireWithdrawalOptIn || CandidateRevision is null))
+        {
+            throw new ArgumentException(
+                "A persistent approval needs withdrawal support and an exact candidate revision.", nameof(persistentApprovalOptIn));
+        }
+
+        PersistentApprovalOptIn = persistentApprovalOptIn;
         LifecycleState = ProviderAcquisitionJobLifecycleTransitions.InitialState;
         // Poll immediately — the caller submits and the poller picks it up
         // on its very next pass rather than waiting a full interval.
@@ -106,6 +114,13 @@ public sealed class ProviderAcquisitionJob
     /// </summary>
     public bool AcquireWithdrawalOptIn { get; private set; }
 
+    /// <summary>
+    /// Whether the original <c>POST /acquire</c> also announced <c>persistent-approval</c>, saved with the intent and
+    /// repeated on every retry. It says what was asked for, never what was granted: the terms in force are the profile
+    /// the provider reports for the job.
+    /// </summary>
+    public bool PersistentApprovalOptIn { get; private set; }
+
     /// <summary>The provider's own job id, set once <c>POST /acquire</c> is accepted.</summary>
     public string? ProviderJobId { get; private set; }
 
@@ -136,6 +151,20 @@ public sealed class ProviderAcquisitionJob
     /// <see cref="MediaAsset.IdentityPreConfirmed"/> for why this matters.
     /// </summary>
     public bool IdentityPreConfirmed { get; private set; }
+
+    /// <summary>
+    /// What the administrator was shown about the release when they asked for a copy that needs approval, kept so the
+    /// same description follows the copy to delivery even after a later search no longer lists it. Null for every other
+    /// job and for jobs from before it was recorded. Never holds a link.
+    /// </summary>
+    public string? ReviewedReleaseJson { get; private set; }
+
+    /// <summary>Records the reviewed release once, before the job is first saved.</summary>
+    public void RecordReviewedRelease(string json)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        ReviewedReleaseJson ??= json;
+    }
 
     public long? PeerMedianSizeBytes { get; private set; }
 
@@ -354,6 +383,40 @@ public sealed class ProviderAcquisitionJob
         (HoldsFormatDuringWithdrawal || FormatHold == ProviderJobFormatHold.Unconfirmed ||
          FormatHold == ProviderJobFormatHold.Approved &&
          (FormatHoldExpiresAtUtc is null || FormatHoldExpiresAtUtc > atUtc));
+
+    /// <summary>
+    /// Whether the provider says an approval it holds cannot proceed yet. Kept so the request lists can tell an approval
+    /// that needs an administrator from one that is only waiting, without asking the provider.
+    /// </summary>
+    public ProviderJobApprovalHold ApprovalHold { get; private set; }
+
+    /// <summary>
+    /// The account the provider's latest accepted status put this job in (docs/04 §8d): opaque, and only for showing
+    /// that account's information beside the job. Null when the latest status named none.
+    /// </summary>
+    public string? ProviderAccountId { get; private set; }
+
+    public void RecordProviderAccount(string? accountId, DateTimeOffset atUtc)
+    {
+        if (IsTerminal(LifecycleState) || string.Equals(ProviderAccountId, accountId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ProviderAccountId = accountId;
+        UpdatedAtUtc = atUtc;
+    }
+
+    public void RecordApprovalHold(ProviderJobApprovalHold hold, DateTimeOffset atUtc)
+    {
+        if (IsTerminal(LifecycleState) || ApprovalHold == hold)
+        {
+            return;
+        }
+
+        ApprovalHold = hold;
+        UpdatedAtUtc = atUtc;
+    }
 
     /// <summary>Records what the provider's latest report means for the hold. An ended job takes none.</summary>
     public void RecordFormatHold(ProviderJobFormatHold hold, DateTimeOffset? expiresAtUtc, DateTimeOffset atUtc)
@@ -723,6 +786,7 @@ public sealed class ProviderAcquisitionJob
         {
             FormatHold = ProviderJobFormatHold.None;
             FormatHoldExpiresAtUtc = null;
+            ApprovalHold = ProviderJobApprovalHold.None;
             if (WithdrawalState == ProviderJobWithdrawalState.Pending)
             {
                 // A withdrawal is never left pending on a job that has ended: nothing would ever poll it again. The
@@ -771,6 +835,18 @@ public enum ProviderJobFormatHold
 
     /// <summary>The provider cannot yet say whether the download started.</summary>
     Unconfirmed
+}
+
+/// <summary>What a provider says is keeping an active approval from proceeding.</summary>
+public enum ProviderJobApprovalHold
+{
+    None,
+
+    /// <summary>The provider resumes by itself.</summary>
+    Automatic,
+
+    /// <summary>An administrator has to act, or the provider's explanation could not be read.</summary>
+    ActionNeeded
 }
 
 /// <summary>

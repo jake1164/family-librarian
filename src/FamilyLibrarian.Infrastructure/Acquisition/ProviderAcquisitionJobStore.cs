@@ -41,6 +41,37 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
             .ToArrayAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<ProviderAcquisitionJob>> ListForRequestAsync(
+        Guid requestId, CancellationToken cancellationToken) =>
+        await database.ProviderAcquisitionJobs
+            .AsNoTracking()
+            .Where(job => job.RequestId == requestId)
+            .OrderBy(job => job.CreatedAtUtc)
+            .ToArrayAsync(cancellationToken);
+
+    public async Task<IReadOnlyDictionary<Guid, Guid>> ListCurrentAcquisitionsAsync(
+        IReadOnlyCollection<Guid> requestFormatIds, CancellationToken cancellationToken)
+    {
+        var rows = await database.MediaAssets
+            .AsNoTracking()
+            .Where(asset => requestFormatIds.Contains(asset.AssociatedRequestFormatId))
+            .Select(asset => new
+            {
+                asset.AssociatedRequestFormatId,
+                asset.CreatedAtUtc,
+                AcquisitionJobId = database.Set<AcquisitionCandidate>()
+                    .Where(candidate => candidate.Id == asset.SourceAcquisitionCandidateId)
+                    .Select(candidate => (Guid?)candidate.AcquisitionJobId)
+                    .FirstOrDefault()
+            })
+            .ToArrayAsync(cancellationToken);
+        return rows
+            .GroupBy(row => row.AssociatedRequestFormatId)
+            .Select(group => new { FormatId = group.Key, group.OrderByDescending(row => row.CreatedAtUtc).First().AcquisitionJobId })
+            .Where(row => row.AcquisitionJobId is not null)
+            .ToDictionary(row => row.FormatId, row => row.AcquisitionJobId!.Value);
+    }
+
     public async Task<IReadOnlyList<ProviderAcquisitionJob>> ListWaitingForInteractionAsync(
         CancellationToken cancellationToken) =>
         await database.ProviderAcquisitionJobs

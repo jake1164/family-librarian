@@ -54,6 +54,18 @@ public interface IProviderAcquisitionJobStore
     Task<IReadOnlyList<SourceJobActivity>> ListSourceActivityAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<SourceJobActivity>>([]);
 
+    /// <summary>Every job of one request in any state, oldest first. Read-only: the result is not tracked for saving.</summary>
+    Task<IReadOnlyList<ProviderAcquisitionJob>> ListForRequestAsync(Guid requestId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ProviderAcquisitionJob>>([]);
+
+    /// <summary>
+    /// For each of these formats that has a received file, the local acquisition that produced the newest one: the file
+    /// the format's progress describes. Formats whose newest file came from no recorded acquisition are absent.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, Guid>> ListCurrentAcquisitionsAsync(
+        IReadOnlyCollection<Guid> requestFormatIds, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyDictionary<Guid, Guid>>(new Dictionary<Guid, Guid>());
+
     /// <summary>Jobs for this format that have not finished: queued, running or waiting on a person.</summary>
     Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatAsync(Guid requestFormatId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<ProviderAcquisitionJob>>([]);

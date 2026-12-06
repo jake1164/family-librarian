@@ -98,6 +98,25 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
 
     public int CheckCalls { get; private set; }
 
+    public int AccountCalls { get; private set; }
+
+    /// <summary>What the source reports about its accounts, or the failure reading them ends in.</summary>
+    public Func<ProviderAccountList> Accounts { get; set; } = () => new ProviderAccountList([], 0, true);
+
+    /// <summary>Every address asked for its accounts, in order.</summary>
+    public List<string> AccountReads { get; } = [];
+
+    public Task<ProviderAccountList> GetAccountsAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            AccountCalls++;
+            AccountReads.Add(baseUrl);
+        }
+
+        return Task.FromResult(Accounts());
+    }
+
     /// <summary>What the source answers an approval with. Unset, it applies it and changes nothing else.</summary>
     public Func<ProviderApprovalRequest, ProviderApprovalResult>? OnApprove { get; set; }
 
@@ -223,6 +242,7 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
             SubmittedCandidates.Add(request.CandidateReference);
             SubmittedKeys.Add(idempotencyKey);
             SubmittedWithWithdrawalOptIn[idempotencyKey] = request.AcquireWithdrawal;
+            Submissions.Add(request);
             if (ClosedKeys.Contains(idempotencyKey))
             {
                 // A key the source closed during recovery can never create a job, however late the request arrives.
@@ -253,6 +273,9 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
                 jobId, SubmitState, phase: null, pollAfterSeconds: 0));
         }
     }
+
+    /// <summary>Every submission as it was sent, in order, with the options it announced.</summary>
+    public List<ExternalAcquireRequest> Submissions { get; } = [];
 
     /// <summary>Whether the latest submission under each key announced <c>acquire-withdrawal</c>.</summary>
     public Dictionary<string, bool> SubmittedWithWithdrawalOptIn { get; } = [];

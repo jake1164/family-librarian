@@ -396,6 +396,9 @@ public static class DependencyInjection
         services.AddScoped<IProviderJobEventStore, ProviderJobEventStore>();
         services.AddScoped<ProviderJobEventRecorder>();
         services.AddScoped<ProviderApprovalService>();
+        // Singleton: the short-lived account answers are shared by every request, and nothing is stored.
+        services.AddSingleton<ProviderAccountCache>();
+        services.AddScoped<ProviderAccountService>();
         services.AddScoped<FamilyLibrarian.Application.Admission.IAcquisitionLimitStore, AcquisitionLimitStore>();
         services.AddSingleton<FamilyLibrarian.Application.Admission.AcquisitionWorkflowSlots>();
         services.AddScoped<FamilyLibrarian.Application.Admission.AcquisitionWorkflowGate>();

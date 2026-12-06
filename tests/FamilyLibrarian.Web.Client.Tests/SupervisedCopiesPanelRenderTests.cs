@@ -40,7 +40,7 @@ public sealed class SupervisedCopiesPanelRenderTests
         StringAssert.Contains(html, "Copies that need your approval");
         StringAssert.Contains(html, "Search again");
         StringAssert.Contains(html, "Example Source");
-        StringAssert.Contains(html, "Request for approval");
+        StringAssert.Contains(html, "Review for approval");
         StringAssert.Contains(html, "Counts against an allowance.");
         StringAssert.Contains(html, "4 KiB", "A small file is not shown as 0 MiB.");
         StringAssert.Contains(html, "rel=\"noopener noreferrer\"");
@@ -87,7 +87,7 @@ public sealed class SupervisedCopiesPanelRenderTests
         StringAssert.Contains(blocked, "Blocked: the source gave no reason.");
         StringAssert.Contains(blocked, "Reported ");
         StringAssert.Contains(blocked, "the source decides again whenever a request is made");
-        Assert.IsFalse(blocked.Contains("Request for approval", StringComparison.Ordinal));
+        Assert.IsFalse(blocked.Contains("Review for approval", StringComparison.Ordinal));
         Assert.IsFalse(blocked.Contains("Download this copy", StringComparison.Ordinal));
         Assert.IsFalse(blocked.Contains("<button", StringComparison.OrdinalIgnoreCase));
     }
@@ -179,7 +179,7 @@ public sealed class SupervisedCopiesPanelRenderTests
 
     /// <summary>Request/download buttons only; "Search again" is not an action on a copy.</summary>
     private static int ActionButtons(string html) =>
-        Regex.Count(html, "Request for approval|Download this copy");
+        Regex.Count(html, "Review for approval|Download this copy");
 
     /// <summary>The markup inside the blocked disclosure, or empty when there is none.</summary>
     private static string Blocked(string html) =>

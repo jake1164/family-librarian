@@ -1,0 +1,26 @@
+{
+  "total": 1,
+  "accounts": [{
+    "accountId": "acct-3f9c",
+    "label": "Example source account",
+    "sources": ["Example indexer"],
+    "observation": {
+      "state": "current",
+      "observedAt": "2026-12-04T15:02:11Z",
+      "lastAttemptAt": "2026-12-04T15:02:11Z",
+      "nextRefreshAt": "2026-12-04T16:02:11Z",
+      "staleAfterSeconds": 3600,
+      "provenance": "example-account-service"
+    },
+    "facts": {
+      "uploadedBytes": 5368709120, "downloadedBytes": 0,
+      "ratio": null, "ratioUnbounded": true,
+      "bonusPoints": 9469, "freeDownloadAllowances": 9,
+      "obligations": { "openCount": 2, "limit": 20 },
+      "connectable": "yes", "session": "valid",
+      "warnings": []
+    },
+    "capacity": { "pendingApprovals": 1, "pendingApprovalLimit": 5, "uncertainSubmissions": 0,
+                  "observedAt": "2026-12-04T15:05:00Z" }
+  }]
+}

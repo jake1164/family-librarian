@@ -35,12 +35,24 @@ public sealed class ProviderApprovalService(
 {
     private static readonly TimeSpan UnknownOutcomePollDelay = TimeSpan.FromSeconds(15);
 
-    /// <summary>What each of a request's waiting provider jobs offers right now, read from the provider.</summary>
+    private const string CheckedEvent = "checked";
+
+    /// <summary>
+    /// What each of a request's waiting provider jobs offers right now, read from the provider, and where each chosen
+    /// copy stands. Reading creates, approves and starts nothing.
+    /// </summary>
     public async Task<ProviderApprovalSummary> GetAsync(Guid requestId, CancellationToken cancellationToken)
     {
+        var all = await jobs.ListForRequestAsync(requestId, cancellationToken);
+        var history = await eventStore.ListForRequestAsync(requestId, cancellationToken);
         var approvals = new List<ProviderApprovalView>();
+        // A job just submitted for approval has no recorded interaction until its first poll, yet its offer can be read.
         foreach (var job in (await jobs.ListWaitingForInteractionAsync(cancellationToken))
-                     .Where(job => job.RequestId == requestId && job.ProviderJobId is not null && !job.IsWithdrawalPending))
+                     .Where(job => job.RequestId == requestId)
+                     .Concat(all.Where(job => job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting &&
+                         job.InteractionType is null && job.ReviewedReleaseJson is not null))
+                     .Where(job => job.ProviderJobId is not null && !job.IsWithdrawalPending)
+                     .DistinctBy(job => job.Id))
         {
             var provider = await providers.FindAsync(job.ExternalProviderId, cancellationToken);
             if (provider is null || !ProviderInteractionFeatures.SupportsApprovalControl(provider))
@@ -48,10 +60,105 @@ public sealed class ProviderApprovalService(
                 continue;
             }
 
-            approvals.Add(await ToViewAsync(job, provider, cancellationToken));
+            var status = await ReadStatusAsync(provider, Unprotect(provider), job, cancellationToken);
+            await KeepAccountAsync(job, provider, status, cancellationToken);
+            approvals.Add(await ToViewAsync(job, provider, status, cancellationToken));
         }
 
-        return new(approvals, await eventStore.ListForRequestAsync(requestId, cancellationToken));
+        return new(approvals, history, await ListCopiesAsync(requestId, all, approvals, history, cancellationToken));
+    }
+
+    /// <summary>
+    /// The account beside a card follows the status the card was just built from, without waiting for the next poll.
+    /// Only a change is written, from a fresh read taken under the job's command lock so that an older report never
+    /// replaces a newer one. Nothing else about the job is applied here.
+    /// </summary>
+    private async Task KeepAccountAsync(
+        ProviderAcquisitionJob job, ExternalProvider provider, ExternalProviderJobStatus? status,
+        CancellationToken cancellationToken)
+    {
+        if (status is null || string.Equals(status.AccountId, job.ProviderAccountId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        using var reservation = await ProviderJobCommandLock.AcquireAsync(job.Id, cancellationToken);
+        if (await jobs.FindAsync(job.Id, cancellationToken) is not { } tracked ||
+            !await jobs.ReloadAsync(tracked, cancellationToken))
+        {
+            return;
+        }
+
+        // A read that fails now leaves the account unnamed, which only withholds its information.
+        var latest = await ReadStatusAsync(provider, Unprotect(provider), tracked, cancellationToken);
+        tracked.RecordProviderAccount(latest?.AccountId, clock.UtcNow);
+        await jobs.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<ProviderCopyView>> ListCopiesAsync(
+        Guid requestId, IReadOnlyList<ProviderAcquisitionJob> all, IReadOnlyList<ProviderApprovalView> approvals,
+        IReadOnlyList<ProviderJobEventRecord> history, CancellationToken cancellationToken)
+    {
+        var withEvents = history.Select(record => record.ProviderAcquisitionJobId).ToHashSet();
+        var chosen = ProviderCopyCards.Select(
+            all.Where(job => ProviderCopyCards.IsApprovalCopy(job, withEvents.Contains(job.Id))));
+        if (chosen.Count == 0 || await requests.FindAdminViewAsync(requestId, cancellationToken) is not { } request)
+        {
+            return [];
+        }
+
+        var current = await jobs.ListCurrentAcquisitionsAsync(
+            chosen.Select(job => job.RequestFormatId).Distinct().ToArray(), cancellationToken);
+        var copies = new List<ProviderCopyView>();
+        foreach (var job in chosen)
+        {
+            if (request.Request.Formats.FirstOrDefault(format => format.Id == job.RequestFormatId) is not { } format)
+            {
+                continue;
+            }
+
+            var live = approvals.FirstOrDefault(approval => approval.JobId == job.Id);
+            var stage = ProviderCopyCards.Describe(
+                job, format,
+                job.LocalAcquisitionJobId is { } local && current.TryGetValue(format.Id, out var newest) && newest == local,
+                live);
+            var provider = await providers.FindAsync(job.ExternalProviderId, cancellationToken);
+            var events = history.Where(record => record.ProviderAcquisitionJobId == job.Id).ToArray();
+            // A check attempt and a cost reading are separate facts: a failed or refused check moves only the first. The
+            // status just read is included, since its newest events may not have been recorded by a poll yet.
+            var lastChecked = events.Where(record => record.Type == CheckedEvent).Select(record => record.OccurredAtUtc)
+                .Concat((live?.Events ?? []).Where(entry => entry.Type == CheckedEvent).Select(entry => entry.AtUtc))
+                .Select(at => (DateTimeOffset?)at)
+                .Max();
+            var readings = events
+                .Select(record => (Summary: record.ObservedCostSummary, ReadAt: record.ObservedCostAtUtc, record.OccurredAtUtc))
+                .Concat((live?.Events ?? []).Select(entry =>
+                    (Summary: entry.ObservedCost?.Summary, ReadAt: entry.ObservedCost?.ObservedAtUtc, OccurredAtUtc: entry.AtUtc)))
+                .Where(reading => !string.IsNullOrWhiteSpace(reading.Summary))
+                .ToArray();
+            // A reading the source timed is shown at that time. Only when it timed none is the newest report shown, with
+            // no time claimed for it.
+            var observed = readings.OrderByDescending(reading => reading.ReadAt.HasValue)
+                .ThenByDescending(reading => reading.ReadAt ?? reading.OccurredAtUtc)
+                .FirstOrDefault();
+            var held = live?.Authorization is { State: ProviderAuthorizationState.Active or ProviderAuthorizationState.Uncertain }
+                ? live.Authorization.Hold
+                : null;
+            copies.Add(new ProviderCopyView(
+                job.Id, job.RequestFormatId, format.MediaType, job.ProviderId, provider?.DisplayName ?? job.ProviderId,
+                job.CandidateReference, ProviderCopyRelease.Parse(job.ReviewedReleaseJson), stage,
+                job.ProgressPercent, job.ProgressBytesCompleted, job.ProgressBytesTotal,
+                live?.Authorization?.ApprovedAtUtc ??
+                    events.Where(record => record.Type == "approved").Max(record => (DateTimeOffset?)record.OccurredAtUtc),
+                lastChecked,
+                live?.NextCheckAtUtc,
+                observed.Summary, observed.ReadAt,
+                held is null ? null : held.Code is null ? "Held, reason not readable." : held.Message,
+                held?.SinceUtc,
+                stage.CanRetryWithdrawal ? job.WithdrawalLastAttemptAtUtc : null));
+        }
+
+        return copies;
     }
 
     public async Task<ProviderApprovalCommandOutcome> ApproveAsync(
@@ -91,7 +198,7 @@ public sealed class ProviderApprovalService(
         }
 
         if (current.State != ProviderAcquisitionJobLifecycleState.Waiting ||
-            current.Interaction?.Approval is not { } offer)
+            ProviderApprovalTerms.Usable(current.Interaction?.Approval, current.Authorization).Offer is not { } offer)
         {
             return ProviderApprovalCommandOutcome.Of(ProviderApprovalOutcome.NotWaiting, view: await ToViewAsync(job, provider, current, cancellationToken));
         }
@@ -160,8 +267,11 @@ public sealed class ProviderApprovalService(
                 cancellationToken);
             return ProviderApprovalCommandOutcome.Of(
                 ProviderApprovalOutcome.Unknown,
-                "The source did not answer. The approval may have been applied, so nothing else starts for this format " +
-                "until the source says. Refresh in a moment.");
+                action.Acknowledges is null
+                    ? "The source did not answer. The approval may have been applied, so nothing else starts for this format " +
+                      "until the source says. Refresh in a moment."
+                    : "The source did not answer. The confirmation may have been applied. Your approval and its terms are " +
+                      "unchanged, and nothing else starts for this format until the source says. Refresh in a moment.");
         }
 
         if (result.Kind == ProviderApprovalResultKind.Applied && result.Status is { } applied)
@@ -327,7 +437,7 @@ public sealed class ProviderApprovalService(
                 null, false, "The source cannot be reached right now.", true);
         }
 
-        var offer = status.Interaction?.Approval;
+        var (offer, ceilingMissing) = ProviderApprovalTerms.Usable(status.Interaction?.Approval, status.Authorization);
         var block = status.State == ProviderAcquisitionJobLifecycleState.Waiting && offer is { Actions.Count: > 0 }
             ? await FindBlockAsync(job, cancellationToken)
             : null;
@@ -335,7 +445,11 @@ public sealed class ProviderApprovalService(
         return new(
             job.Id, job.RequestId, job.RequestFormatId, provider.DisplayName, status.Phase, status.Interaction?.Message,
             offer, status.Interaction?.Link, status.Interaction?.NextCheckAtUtc, status.Interaction?.Check,
-            status.Authorization, canApprove, block is { } reason ? Describe(reason) : null, false);
+            status.Authorization, canApprove, block is { } reason ? Describe(reason) : null, false,
+            ceilingMissing
+                ? "A choice that allows a counted download is not offered: the source did not state the most it may count."
+                : null,
+            status.Events);
     }
 
     private async Task<ExternalProvider?> FindApprovalProviderAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)
@@ -375,7 +489,7 @@ public sealed class ProviderApprovalService(
         job.Id, job.RequestId, job.RequestFormatId, job.ProviderId, choice.OfferId, choice.ActionId,
         choice.Confirmed, choice.Acknowledged, action.AllowsCost,
         ShownCostState = action.Cost?.State.ToString(), ShownCost = action.Cost?.Summary, action.Warnings,
-        Acknowledgement = action.Acknowledgement
+        Acknowledgement = action.Acknowledgement, action.MaxCostBytes, action.Acknowledges
     };
 }
 
@@ -403,6 +517,7 @@ public static class ProviderJobStatusApplier
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(status);
+        job.RecordProviderAccount(status.AccountId, clock.UtcNow);
         if (status.State is ProviderAcquisitionJobLifecycleState.Completed or ProviderAcquisitionJobLifecycleState.Failed
             or ProviderAcquisitionJobLifecycleState.Cancelled)
         {
@@ -494,7 +609,10 @@ public sealed record ProviderApprovalView(
     ProviderAuthorization? Authorization,
     bool CanApprove,
     string? CannotApproveReason,
-    bool Unreachable);
+    bool Unreachable,
+    string? WithheldReason = null,
+    IReadOnlyList<ProviderJobEvent>? Events = null);
 
 public sealed record ProviderApprovalSummary(
-    IReadOnlyList<ProviderApprovalView> Approvals, IReadOnlyList<ProviderJobEventRecord> History);
+    IReadOnlyList<ProviderApprovalView> Approvals, IReadOnlyList<ProviderJobEventRecord> History,
+    IReadOnlyList<ProviderCopyView> Copies);
