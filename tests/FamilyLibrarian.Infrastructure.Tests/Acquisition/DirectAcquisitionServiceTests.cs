@@ -531,6 +531,7 @@ public sealed class DirectAcquisitionServiceTests
     public async Task AnAdministratorIsAskedBeforeStartingBesideAnApprovalAndMayThenProceed()
     {
         var (context, request, format) = await WaitingApprovalContextAsync();
+        context.ExternalProviderClient.Status = ReportedStatus(ProviderAuthorizationState.Active);
         context.ProviderAcquisitionJobs.Jobs.Single()
             .RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddHours(1), Now);
 
@@ -547,6 +548,25 @@ public sealed class DirectAcquisitionServiceTests
         Assert.AreEqual(ManualImportOutcome.Success, proceeded.Outcome);
         Assert.AreEqual(1, context.Audit.Entries.Count(entry =>
             entry.Action == AuditActions.ProviderApprovalHoldOverridden));
+    }
+
+    [TestMethod]
+    public async Task AWithdrawalRecordedDuringCandidateSearchBlocksAnAcknowledgedCompetingCopy()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync(supportsApproval: true);
+        var heldJob = context.ProviderAcquisitionJobs.Jobs.Single();
+        heldJob.RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddHours(1), Now);
+        context.ExternalProviderClient.Status = ReportedStatus(ProviderAuthorizationState.Active);
+        context.ExternalProviderClient.OnSearch = () =>
+            heldJob.RequestWithdrawal(ProviderJobWithdrawalReason.AdministratorCancelled, Now);
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-2", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true, acknowledgeCompetingDownload: true);
+
+        Assert.AreEqual(ManualImportOutcome.Deferred, result.Outcome);
+        Assert.AreEqual(1, context.ExternalProviderClient.SubmitCount);
+        Assert.IsFalse(context.Audit.Entries.Any(entry => entry.Action == AuditActions.ProviderApprovalHoldOverridden));
     }
 
     [TestMethod]

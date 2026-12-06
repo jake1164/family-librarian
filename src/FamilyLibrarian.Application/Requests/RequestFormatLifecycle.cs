@@ -90,6 +90,7 @@ public sealed record FormatAttentionView(
 /// <param name="WithdrawalPending">Family Librarian no longer needs a copy it asked a source for, and the source has not confirmed the cancellation.</param>
 /// <param name="WithdrawalUnconfirmed">A withdrawn copy whose add the source cannot yet rule out. It still holds the format.</param>
 /// <param name="WithdrawalAttempts">How many times the source has been asked to stop it.</param>
+/// <param name="WithdrawalEvidence">What the last attempt found, in Family Librarian's own words; never provider prose.</param>
 public sealed record FormatLifecycleFacts(
     Guid FormatId,
     RequestStatus RequestStatus,
@@ -109,7 +110,8 @@ public sealed record FormatLifecycleFacts(
     IReadOnlyCollection<string>? BlockedReasons = null,
     bool WithdrawalPending = false,
     bool WithdrawalUnconfirmed = false,
-    int WithdrawalAttempts = 0);
+    int WithdrawalAttempts = 0,
+    string? WithdrawalEvidence = null);
 
 /// <summary>
 /// The server-side format lifecycle. It extends <see cref="RequestFormatProgress"/> rather than replacing it: the base
@@ -148,21 +150,26 @@ public static class RequestFormatLifecycle
         if (facts.WithdrawalPending)
         {
             var requestOpen = facts.RequestStatus is RequestStatus.PendingAcquisition or RequestStatus.NeedsReview;
+            var lastCheck = string.IsNullOrWhiteSpace(facts.WithdrawalEvidence)
+                ? string.Empty
+                : $" Last check: {facts.WithdrawalEvidence}";
+            const string reconcile = " To reconcile, check the source under Settings > Sources, then retry.";
             if (facts.WithdrawalUnconfirmed)
             {
                 return new FormatAttentionView(
                     requestOpen ? PendingReconciliation : WithdrawalPending, RequestAttention.None, RequestAttentionReason.None,
-                    "Withdrawal pending: the source cannot yet say whether the download started. Nothing else is started " +
-                    "for this format, and cancelling cannot recall a request already sent.",
+                    "Withdrawal pending: the source has not confirmed whether the download started. This format is held, " +
+                    "so nothing else starts for it automatically, and cancelling cannot recall a request already sent. " +
+                    "It is retried automatically." + lastCheck + reconcile,
                     CanRetryWithdrawal: true);
             }
 
             return new FormatAttentionView(
                 WithdrawalPending, RequestAttention.None, RequestAttentionReason.None,
-                "A copy nobody needs any more is being withdrawn. The source has not confirmed the cancellation yet; " +
+                "A copy is being withdrawn. The source has not confirmed the cancellation yet; " +
                 (facts.WithdrawalAttempts > 0
                     ? $"it has been asked {Plural(facts.WithdrawalAttempts, "time", "times")} and is retried automatically."
-                    : "it is retried automatically."),
+                    : "it is retried automatically.") + lastCheck + reconcile,
                 CanRetryWithdrawal: true);
         }
 

@@ -265,8 +265,7 @@ internal static class AdminRequestEndpoints
             ProviderInteractionCommandResult.Success => Results.NoContent(),
             ProviderInteractionCommandResult.WithdrawalPending => Results.Json(new
             {
-                message = "The cancellation is saved. The source has not confirmed it yet, so this copy still holds its " +
-                    "format until it does. A request already sent cannot be recalled."
+                message = "Cancellation pending. Family Librarian will retry until the source confirms the outcome."
             }, statusCode: StatusCodes.Status202Accepted),
             ProviderInteractionCommandResult.NotFound => Results.NotFound(),
             ProviderInteractionCommandResult.NotWaiting => Results.Conflict(new

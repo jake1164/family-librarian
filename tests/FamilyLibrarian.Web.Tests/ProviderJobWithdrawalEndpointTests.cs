@@ -742,6 +742,8 @@ public sealed class ProviderJobWithdrawalEndpointTests
         Assert.AreEqual("WithdrawalPending", admin.Attention!.Code);
         Assert.IsTrue(admin.Attention.CanRetryWithdrawal);
         StringAssert.Contains(admin.Attention.AdminText, "cannot recall");
+        StringAssert.Contains(admin.Attention.AdminText, "format is held");
+        StringAssert.Contains(admin.Attention.AdminText, "Last check: The source reported the job as");
         Assert.AreEqual("None", admin.Attention.State);
 
         // The source settles: the add never happened, so now, and only now, the job ends and the hold is released.

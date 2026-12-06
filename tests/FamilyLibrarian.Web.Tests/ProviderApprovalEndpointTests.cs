@@ -433,17 +433,35 @@ public sealed class ProviderApprovalOutcomeEndpointTests
     }
 
     [TestMethod]
-    public async Task CancellingAnApprovedCopyReleasesTheFormatAndRulesNothingOut()
+    public async Task CancellingAnApprovedCopyWaitsForSourceEvidenceThenReleasesTheFormatAndRulesNothingOut()
     {
         await using var scenario = await ApprovalScenario.CreateAsync();
         await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
         await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
 
-        (await scenario.Harness.Admin.PostAsync(
-            $"/api/v1/admin/requests/provider-interactions/{scenario.Job.Id}/cancel", null)).EnsureSuccessStatusCode();
+        using var response = await scenario.Harness.Admin.PostAsync(
+            $"/api/v1/admin/requests/provider-interactions/{scenario.Job.Id}/cancel", null);
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, (await scenario.ReloadJobAsync()).WithdrawalState);
+        Assert.IsEmpty(scenario.Client.CancelRequests);
+
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Cancelled, null, null, null, null, null);
+        await scenario.PollAsync();
+        var pending = await scenario.ReloadJobAsync();
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, pending.WithdrawalState);
+        Assert.IsTrue(pending.HoldsFormat(DateTimeOffset.UtcNow));
+        CollectionAssert.Contains(scenario.Client.CancelRequests, pending.ProviderJobId);
+
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Cancelled, null, null, null, null, null,
+            new ProviderAuthorization(ProviderAuthorizationState.Ended));
+        await scenario.PollAsync();
 
         var job = await scenario.ReloadJobAsync();
         Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
+        Assert.AreEqual(RequestStatus.PendingAcquisition, (await scenario.Harness.ReadAsync(database =>
+            database.BookRequests.Where(request => request.Id == scenario.Request.Id).Select(request => request.Status).SingleAsync())));
         Assert.IsFalse(job.HoldsFormat(DateTimeOffset.UtcNow));
         Assert.AreEqual(0, await scenario.Harness.ReadAsync(database => database.DeclinedRequestCandidates.CountAsync()));
         scenario.Client.Script = search => [WaitingRecheckClient.Identifier("normal-copy", search)];
@@ -468,14 +486,24 @@ public sealed class ProviderApprovalOutcomeEndpointTests
         };
 
         var approved = await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
-        (await cancel!).EnsureSuccessStatusCode();
+        Assert.AreEqual(HttpStatusCode.Accepted, (await cancel!).StatusCode);
 
         Assert.AreEqual("Applied", approved.Body!.Outcome);
         Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Waiting, stateDuring, "The withdrawal waited its turn.");
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, (await scenario.ReloadJobAsync()).WithdrawalState);
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Running, null, null, null, null, null,
+            new ProviderAuthorization(ProviderAuthorizationState.Submitted));
+        await scenario.PollAsync();
         var job = await scenario.ReloadJobAsync();
-        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
-        Assert.IsFalse(job.HoldsFormat(DateTimeOffset.UtcNow));
+        Assert.AreEqual(ProviderJobWithdrawalState.NotRecalled, job.WithdrawalState);
+        Assert.AreNotEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
+        Assert.IsTrue(job.HoldsFormat(DateTimeOffset.UtcNow));
+        Assert.IsEmpty(scenario.Client.DeletedJobs);
         Assert.AreEqual(1, scenario.Client.Approvals.Count);
+
+        await scenario.PollAsync();
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Running, (await scenario.ReloadJobAsync()).LifecycleState);
     }
 
     [TestMethod]

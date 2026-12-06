@@ -31,10 +31,11 @@ public sealed class RequestFormatLifecycleTests
         string[]? reasons = null,
         bool withdrawing = false,
         bool unconfirmed = false,
-        int attempts = 0) =>
+        int attempts = 0,
+        string? evidence = null) =>
         new(id ?? Guid.NewGuid(), request, format, question, artifact, job, phase, interaction, message, hold,
             review, review > 0 ? sources : null, supervised, blocked, supervised > 0 ? sources : null, reasons,
-            withdrawing, unconfirmed, attempts);
+            withdrawing, unconfirmed, attempts, evidence);
 
     [TestMethod]
     public void OnlyBlockedCandidatesHaveReasonsButNothingToApprove()
@@ -230,6 +231,21 @@ public sealed class RequestFormatLifecycleTests
             StringAssert.Contains(result.AdminText, "cannot recall");
             Assert.IsTrue(result.CanRetryWithdrawal);
         }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void APendingWithdrawalTellsTheAdministratorWhyAndHowToReconcile(bool held)
+    {
+        var result = RequestFormatLifecycle.Project(
+            null, Facts(job: ProviderAcquisitionJobLifecycleState.Running, withdrawing: true, unconfirmed: held,
+                attempts: 2, evidence: "The source could not be reached to confirm the cancellation."));
+
+        StringAssert.Contains(result.AdminText, "The source could not be reached to confirm the cancellation.");
+        StringAssert.Contains(result.AdminText, "retried automatically");
+        StringAssert.Contains(result.AdminText, "Settings > Sources");
+        Assert.AreEqual(held, result.AdminText.Contains("format is held", StringComparison.Ordinal));
     }
 
     [TestMethod]

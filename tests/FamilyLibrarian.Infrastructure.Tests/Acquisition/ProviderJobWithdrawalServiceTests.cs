@@ -271,6 +271,35 @@ public sealed class ProviderJobWithdrawalServiceTests
     }
 
     [TestMethod]
+    public async Task AMissingJobDoesNotReleaseAnApprovedHold()
+    {
+        var context = new Context
+        {
+            OnStatus = _ => throw new HttpRequestException("gone", null, HttpStatusCode.NotFound)
+        };
+        var job = PendingJob(ProviderJobFormatHold.Approved);
+
+        await context.Service.ProcessAsync(job, context.Provider, null, CancellationToken.None);
+
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
+        Assert.IsTrue(job.HoldsFormat(Now), "An approved add may have been sent; a missing job does not say.");
+        Assert.IsNotNull(job.NextPollAtUtc);
+    }
+
+    [TestMethod]
+    public async Task ARemovedSourceDoesNotReleaseAnApprovedHold()
+    {
+        var context = new Context();
+        var job = PendingJob(ProviderJobFormatHold.Approved);
+
+        await context.Service.AbandonAsync(job, CancellationToken.None);
+
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
+        Assert.IsTrue(job.HoldsFormat(Now));
+        Assert.IsNotNull(job.NextPollAtUtc);
+    }
+
+    [TestMethod]
     public async Task AJobWithoutAPendingWithdrawalIsNeverAskedAboutAtTheProvider()
     {
         var context = new Context();

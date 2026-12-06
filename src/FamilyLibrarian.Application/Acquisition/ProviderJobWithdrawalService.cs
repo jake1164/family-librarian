@@ -109,7 +109,9 @@ public sealed class ProviderJobWithdrawalService(
 
         var now = clock.UtcNow;
         // Whether the add was already in doubt before this pass. An answer that does not resolve that doubt cannot settle it.
-        var wasUncertain = job.FormatHold == ProviderJobFormatHold.Unconfirmed;
+        var needsAuthorizationEvidence = job.FormatHold == ProviderJobFormatHold.Unconfirmed ||
+            job.FormatHold == ProviderJobFormatHold.Approved &&
+            job.WithdrawalReason == ProviderJobWithdrawalReason.AdministratorCancelled;
         var cancelReachedProvider = true;
         try
         {
@@ -128,7 +130,7 @@ public sealed class ProviderJobWithdrawalService(
         }
         catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
         {
-            if (wasUncertain || job.IsWithdrawalRecoveryPending)
+            if (job.HoldsFormatDuringWithdrawal)
             {
                 // A job that cannot be found says nothing about whether the add it may have made happened. The intent and
                 // the format hold are kept until the source can say.
@@ -138,7 +140,7 @@ public sealed class ProviderJobWithdrawalService(
                 return;
             }
 
-            // No add was in doubt and the provider has no such job: nothing is left to cancel.
+            // Nothing held the format and the provider has no such job: nothing is left to cancel.
             await SettleCancelledAsync(job, "The source answered that it no longer has this job (404).", release: false, cancellationToken);
             return;
         }
@@ -158,7 +160,7 @@ public sealed class ProviderJobWithdrawalService(
         // A report that does not resolve a known doubt leaves it exactly as it was. Only an `ended` authorization says the
         // add never happened, and only `submitted` (or a finished job) that it did. An ended job with no, `none` or `active`
         // authorization, and a live one with none or `none`, say neither: silence must not erase the doubt or the hold.
-        if (wasUncertain && IsInconclusive(status, authorization))
+        if (needsAuthorizationEvidence && IsInconclusive(status, authorization))
         {
             await RetryLaterAsync(
                 job, evidence + " The earlier doubt about the add is not resolved.", BackOff(job.WithdrawalAttempts + 1),
@@ -220,7 +222,7 @@ public sealed class ProviderJobWithdrawalService(
             return;
         }
 
-        if (job.FormatHold == ProviderJobFormatHold.Unconfirmed || job.IsWithdrawalRecoveryPending)
+        if (job.HoldsFormatDuringWithdrawal)
         {
             // The source is needed to resolve either a lost submission response or a potentially sent add.
             await RetryLaterAsync(
@@ -414,7 +416,15 @@ public sealed class ProviderJobWithdrawalService(
 
     private async Task SettleNotRecalledAsync(ProviderAcquisitionJob job, string evidence, CancellationToken cancellationToken)
     {
-        job.SettleWithdrawalNotRecalled(evidence, clock.UtcNow);
+        var now = clock.UtcNow;
+        if (job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting &&
+            job.FormatHold == ProviderJobFormatHold.None)
+        {
+            // Ordinary polling still has to advance the local job out of Waiting. Until then it must block competitors.
+            job.RecordFormatHold(ProviderJobFormatHold.Unconfirmed, null, now);
+        }
+
+        job.SettleWithdrawalNotRecalled(evidence, now);
         await FinishAsync(job, cancellationToken);
     }
 

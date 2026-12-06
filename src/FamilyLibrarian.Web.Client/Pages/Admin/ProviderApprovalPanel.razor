@@ -207,7 +207,9 @@
         var outcome = await Interactions.CancelAsync(approval.JobId);
         if (outcome.Succeeded)
         {
-            Snackbar.Add("Cancelled. Nothing was downloaded.", Severity.Info);
+            Snackbar.Add(outcome.WithdrawalPending
+                ? "Cancellation pending. Waiting for the source to confirm."
+                : "Provider acquisition cancelled.", Severity.Info);
             choices.Remove(approval.JobId);
         }
         else

@@ -101,13 +101,20 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
 
     public async Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatAsync(
         Guid requestFormatId, CancellationToken cancellationToken) =>
-        await database.ProviderAcquisitionJobs
+        await ActiveForFormat(requestFormatId)
             .Include(job => job.Outputs)
+            .ToArrayAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatSnapshotAsync(
+        Guid requestFormatId, CancellationToken cancellationToken) =>
+        await ActiveForFormat(requestFormatId).AsNoTracking().ToArrayAsync(cancellationToken);
+
+    private IQueryable<ProviderAcquisitionJob> ActiveForFormat(Guid requestFormatId) =>
+        database.ProviderAcquisitionJobs
             .Where(job => job.RequestFormatId == requestFormatId &&
                 (job.LifecycleState == ProviderAcquisitionJobLifecycleState.Queued ||
                  job.LifecycleState == ProviderAcquisitionJobLifecycleState.Running ||
-                 job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting))
-            .ToArrayAsync(cancellationToken);
+                 job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting));
 
     public async Task<IReadOnlyList<ProviderJobWithoutDemand>> ListWithoutDemandAsync(
         int maximumCount, CancellationToken cancellationToken)

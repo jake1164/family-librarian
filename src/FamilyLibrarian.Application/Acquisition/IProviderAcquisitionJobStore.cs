@@ -58,6 +58,10 @@ public interface IProviderAcquisitionJobStore
     Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatAsync(Guid requestFormatId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<ProviderAcquisitionJob>>([]);
 
+    /// <summary>Fresh state for an acquisition decision, independent of any jobs previously tracked by this command.</summary>
+    Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatSnapshotAsync(Guid requestFormatId, CancellationToken cancellationToken) =>
+        ListActiveForFormatAsync(requestFormatId, cancellationToken);
+
     /// <summary>Jobs that have a provider-side job id, in any state: what an administrator reset must ask providers to release.</summary>
     Task<IReadOnlyList<ProviderAcquisitionJob>> ListWithProviderJobAsync(int maximumCount, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<ProviderAcquisitionJob>>([]);

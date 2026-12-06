@@ -267,7 +267,7 @@ public sealed class ProviderApprovalTerminalResponseEndpointTests
         // Whether the cancel is accepted or finds the job already ended, the job ends cancelled, once, and the format is
         // released with nothing recorded against the copy or the book.
         Assert.AreEqual("Applied", answered.Body!.Outcome);
-        Assert.IsTrue(cancelled.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.OK or HttpStatusCode.Conflict,
+        Assert.IsTrue(cancelled.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.Accepted or HttpStatusCode.Conflict,
             cancelled.StatusCode.ToString());
         var job = await scenario.ReloadJobAsync();
         Assert.IsTrue(job.LifecycleState is ProviderAcquisitionJobLifecycleState.Cancelled

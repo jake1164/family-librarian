@@ -57,6 +57,61 @@ public sealed class ExternalProviderApprovalHoldEndpointTests
     }
 
     [TestMethod]
+    [DataRow("pending-withdrawal")]
+    [DataRow("recorded-uncertainty")]
+    [DataRow("live-uncertainty")]
+    [DataRow("already-submitted")]
+    [DataRow("source-unreachable")]
+    public async Task ACompetingAcknowledgementCannotStartAnotherCopyWithoutAVerifiedWaitingApproval(string condition)
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var harness = await WaitingHarness.CreateAsync(fixture);
+        harness.Client.Script = search => [WaitingRecheckClient.Identifier("ident-1", search)];
+        var request = await harness.RequestHobbitAsync();
+        var formatId = request.Formats.Single().FormatId;
+        await harness.RecheckAsync();
+        harness.Client.StatusOverride = id => Waiting(id, ProviderAuthorizationState.Active, null);
+        await harness.PollAsync();
+
+        var job = await JobAsync(harness, formatId);
+        switch (condition)
+        {
+            case "pending-withdrawal":
+                using (var cancel = await harness.Admin.PostAsync(
+                           $"/api/v1/admin/requests/provider-interactions/{job.Id}/cancel", null))
+                {
+                    Assert.AreEqual(HttpStatusCode.Accepted, cancel.StatusCode);
+                }
+                break;
+            case "recorded-uncertainty":
+                harness.Client.StatusOverride = id => Waiting(id, ProviderAuthorizationState.Uncertain, null);
+                await harness.PollAsync();
+                harness.Client.StatusOverride = id => Waiting(id, ProviderAuthorizationState.Active, null);
+                break;
+            case "live-uncertainty":
+                harness.Client.StatusOverride = id => Waiting(id, ProviderAuthorizationState.Uncertain, null);
+                break;
+            case "already-submitted":
+                harness.Client.StatusOverride = id => Waiting(id, ProviderAuthorizationState.Submitted, null);
+                break;
+            case "source-unreachable":
+                harness.Client.StatusFailure = new HttpRequestException("Source unavailable");
+                break;
+        }
+
+        harness.Client.Script = search => [WaitingRecheckClient.Identifier("ident-2", search)];
+        var direct = $"/api/v1/admin/requests/{request.Id}/formats/{formatId}/direct-acquisitions/waiting-source/ident-2";
+        using var rejected = await harness.Admin.PostAsync(
+            $"{direct}?confirmLowConfidenceMatch=true&acknowledgeCompetingDownload=true", null);
+        Assert.AreEqual(HttpStatusCode.Conflict, rejected.StatusCode);
+        var body = await rejected.Content.ReadFromJsonAsync<JsonNode>();
+        Assert.IsNull(body!["requiresCompetingAcknowledgement"], "The response must not offer a way around the block.");
+        CollectionAssert.AreEqual(new List<string> { "ident-1" }, harness.Client.SubmittedCandidates);
+        Assert.AreEqual(0, await harness.ReadAsync(database => database.AuditEvents.CountAsync(
+            entry => entry.Action == AuditActions.ProviderApprovalHoldOverridden)));
+    }
+
+    [TestMethod]
     public async Task AnEndedApprovalLetsNormalAcquisitionResume()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());

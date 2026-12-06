@@ -91,6 +91,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         // 2. The source ends it (a thirty-second window, as started). This is not a failed download: the copy stays on
         //    offer, the request stays in the queue, and the history says what the source said.
         await WaitForTextAsync(page, "The approval expired.", 150_000);
+        await page.Locator("summary").Filter(new() { HasText = "Provider history" }).ClickAsync();
         await Assertions.Expect(page.Locator(".mud-chip-content").GetByText("Approval ended", new() { Exact = true }).First).ToBeVisibleAsync();
         await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { Name = "Request for approval" })).ToBeEnabledAsync();
         Assert.IsFalse(await page.GetByText("Failed", new() { Exact = true }).IsVisibleAsync(),
@@ -103,10 +104,11 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         await WaitForTextAsync(page, "The approval is no longer permitted.", 90_000);
         await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Approve when eligible" })).ToBeVisibleAsync();
 
-        // 4. Cancelling is rejection: nothing is downloaded and nothing is ruled out.
+        // 4. Once the source confirms the cancellation, the same copy can be offered again.
         await page.GetByRole(AriaRole.Button, new() { Name = "Cancel this copy" }).ClickAsync();
-        await Assertions.Expect(page.GetByText("Cancelled. Nothing was downloaded.")).ToBeVisibleAsync();
-        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { Name = "Request for approval" })).ToBeEnabledAsync();
+        await Assertions.Expect(page.GetByText("Cancellation pending. Waiting for the source to confirm.")).ToBeVisibleAsync();
+        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { Name = "Request for approval" }))
+            .ToBeEnabledAsync(new() { Timeout = 30_000 });
 
         // 5. A family member can reach none of it, and the page says nothing about it.
         var memberEmail = $"approval-e2e-{Guid.NewGuid():N}@family-librarian.example";

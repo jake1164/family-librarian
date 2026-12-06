@@ -164,6 +164,23 @@ public sealed class ProviderJobWithdrawalTests
     }
 
     [TestMethod]
+    public void AFiniteApprovedHoldDoesNotLapseWhileItsWithdrawalIsUnconfirmed()
+    {
+        var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var job = new ProviderAcquisitionJob(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "example-source", null, "key", "candidate", null, null, now);
+        job.RecordSubmission("provider-job", ProviderAcquisitionJobLifecycleState.Waiting, now, now);
+        job.RecordFormatHold(ProviderJobFormatHold.Approved, now.AddHours(1), now);
+        Assert.IsFalse(job.HoldsFormat(now.AddHours(2)), "A wanted copy's finite approval still lapses.");
+
+        job.RequestWithdrawal(ProviderJobWithdrawalReason.RequestClosed, now);
+
+        Assert.IsTrue(job.HoldsFormat(now.AddHours(2)), "Time passing does not say whether the add happened.");
+        job.SettleWithdrawalCancelled("The source confirmed it.", now.AddHours(2));
+        Assert.IsFalse(job.HoldsFormat(now.AddHours(2)));
+    }
+
+    [TestMethod]
     public void ApprovalWithNoExpiryNeverLapsAndNoWithdrawalIsInferredFromTimePassing()
     {
         var job = SubmittedJob();

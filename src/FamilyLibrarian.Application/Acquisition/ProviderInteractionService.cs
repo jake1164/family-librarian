@@ -25,7 +25,7 @@ public sealed class ProviderInteractionService(
     IUserAccountStore accounts,
     IAuditWriter audit,
     IClock clock,
-    ProviderJobWithdrawalService? withdrawals = null)
+    ProviderJobWithdrawalService withdrawals)
 {
     /// <summary>
     /// <paramref name="forUserId"/> is the viewer, used only to set
@@ -96,11 +96,35 @@ public sealed class ProviderInteractionService(
         // Never at the same time as an approval or a status poll of the same job: each reads the job, calls the
         // provider and saves it, and a withdrawal must see the approval it is withdrawing.
         using var commandReservation = await ProviderJobCommandLock.AcquireAsync(job.Id, cancellationToken);
-        await jobs.ReloadAsync(job, cancellationToken);
+        if (!await jobs.ReloadAsync(job, cancellationToken))
+        {
+            return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.NotFound);
+        }
+
+        if (command == ProviderInteractionCommand.Cancel &&
+            (job.IsWithdrawalPending || job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting &&
+                (job.IsApprovalFlow || job.FormatHold != ProviderJobFormatHold.None)))
+        {
+            // Serialize the withdrawal intent with a competing format's last check before it starts.
+            using var formatReservation = await DirectAcquisitionService.ExternalSubmissionLock.AcquireAsync(
+                job.RequestFormatId, cancellationToken);
+            if (!await withdrawals.RequestAsync(job, ProviderJobWithdrawalReason.AdministratorCancelled, cancellationToken))
+            {
+                if (!job.RetryWithdrawalNow(clock.UtcNow))
+                {
+                    return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.NotWaiting);
+                }
+
+                await jobs.SaveChangesAsync(cancellationToken);
+            }
+
+            viewSessions.RequestClose(job.Id);
+            return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.WithdrawalPending);
+        }
 
         if (job.LifecycleState != ProviderAcquisitionJobLifecycleState.Waiting ||
             string.IsNullOrWhiteSpace(job.InteractionType) ||
-            string.IsNullOrWhiteSpace(job.ProviderJobId))
+            string.IsNullOrWhiteSpace(job.ProviderJobId) || job.IsWithdrawalPending)
         {
             return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.NotWaiting);
         }
@@ -144,23 +168,6 @@ public sealed class ProviderInteractionService(
 
         try
         {
-            if (command == ProviderInteractionCommand.Cancel &&
-                (job.IsWithdrawalPending || job.FormatHold == ProviderJobFormatHold.Unconfirmed) && withdrawals is not null)
-            {
-                // The source cannot yet say whether the download started, or a withdrawal is already waiting on it. A
-                // cancellation cannot recall a request already sent, and ending the job here would release its format and
-                // let a competing copy start. The request is saved and carried out; the source's report decides.
-                if (!await withdrawals.RequestAsync(job, ProviderJobWithdrawalReason.AdministratorCancelled, cancellationToken) &&
-                    job.RetryWithdrawalNow(clock.UtcNow))
-                {
-                    // Already saved earlier: this is an administrator asking for it to be tried again now. The job's
-                    // reservation is already held here, so it is rescheduled directly.
-                    await jobs.SaveChangesAsync(cancellationToken);
-                }
-
-                return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.WithdrawalPending);
-            }
-
             if (command == ProviderInteractionCommand.Cancel)
             {
                 await client.CancelAcquireAsync(provider.BaseUrl, apiKey, job.ProviderJobId, cancellationToken);

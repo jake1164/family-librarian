@@ -134,24 +134,12 @@ public sealed class DirectAcquisitionService(
         // Checked after the slot is taken and under the format's lock, so that whatever approves a download can see
         // this one starting, and this one cannot miss an approval already recorded. Nothing is searched or fetched
         // while another approval holds the format.
-        var overridingApproval = false;
-        if (await HasCompetingApprovalAsync(format.Id, providerId, providerResultId, cancellationToken))
+        var canOverrideApproval = administratorInitiated && acknowledgeCompetingDownload;
+        var competing = await FindCompetingCopyAsync(
+            format.Id, providerId, providerResultId, verifyApproval: administratorInitiated, cancellationToken);
+        if (CompetingCopyRefusal(competing, administratorInitiated, canOverrideApproval) is { } refusal)
         {
-            if (!administratorInitiated)
-            {
-                return ManualImportResult.Deferred(ProviderFormatHolds.HeldMessage);
-            }
-
-            if (!acknowledgeCompetingDownload)
-            {
-                return ManualImportResult.CompetingDownloadAcknowledgementRequired();
-            }
-
-            overridingApproval = true;
-            await audit.WriteAsync(
-                AuditActions.ProviderApprovalHoldOverridden, AuditSubjectTypes.ProviderInteraction,
-                format.Id.ToString(), new { RequestId = requestId, RequestFormatId = format.Id, ProviderId = providerId },
-                cancellationToken);
+            return refusal;
         }
 
         var provider = providers.FirstOrDefault(
@@ -171,9 +159,22 @@ public sealed class DirectAcquisitionService(
                 return ManualImportResult.Invalid("That option is no longer available.");
             }
 
-            if (!await admission.TryResumeAsync(format, cancellationToken))
+            using (await ExternalSubmissionLock.AcquireAsync(format.Id, cancellationToken))
             {
-                return ManualImportResult.Deferred(NoCapacityMessage);
+                var current = await EvaluateCompetingCopyAsync(
+                    await providerAcquisitionJobs.ListActiveForFormatSnapshotAsync(format.Id, cancellationToken),
+                    providerId, providerResultId, verifyApproval: canOverrideApproval, probeUnheld: canOverrideApproval, cancellationToken);
+                if (CompetingCopyRefusal(current, administratorInitiated, canOverrideApproval) is { } blocked)
+                {
+                    return blocked;
+                }
+
+                if (!await admission.TryResumeAsync(format, cancellationToken))
+                {
+                    return ManualImportResult.Deferred(NoCapacityMessage);
+                }
+
+                await AuditCompetingApprovalAsync(current, requestId, format.Id, providerId, cancellationToken);
             }
 
             IReadOnlyList<DirectAcquisitionFile> files;
@@ -480,7 +481,7 @@ public sealed class DirectAcquisitionService(
         // checks before either has saved a job. Reserve this format across
         // request scopes before creating a new idempotency key or submitting.
         using var reservation = await ExternalSubmissionLock.AcquireAsync(format.Id, cancellationToken);
-        var activeJobs = await providerAcquisitionJobs.ListActiveForFormatAsync(format.Id, cancellationToken);
+        var activeJobs = await providerAcquisitionJobs.ListActiveForFormatSnapshotAsync(format.Id, cancellationToken);
         var fingerprint = ExternalReleaseFingerprint.Compute(externalOption.ReleaseName, externalOption.SizeBytes);
         var existingJob = activeJobs.FirstOrDefault(active =>
             active.ExternalProviderId == externalProvider.Id &&
@@ -491,12 +492,13 @@ public sealed class DirectAcquisitionService(
         if (existingJob is not null)
             return ManualImportResult.AcquisitionInProgress(existingJob.Id);
 
-        // Again under the same lock as the submission: an approval may have been recorded during the search above.
-        if (!overridingApproval && activeJobs.Any(active => active.HoldsFormat(clock.UtcNow)))
+        // Check again just before submission. The acknowledgement never authorizes a later unresolved withdrawal.
+        var currentCompeting = await EvaluateCompetingCopyAsync(
+            activeJobs, providerId, providerResultId: null, verifyApproval: canOverrideApproval, probeUnheld: canOverrideApproval,
+            cancellationToken);
+        if (CompetingCopyRefusal(currentCompeting, administratorInitiated, canOverrideApproval) is { } blockedSubmission)
         {
-            return administratorInitiated
-                ? ManualImportResult.CompetingDownloadAcknowledgementRequired()
-                : ManualImportResult.Deferred(ProviderFormatHolds.HeldMessage);
+            return blockedSubmission;
         }
 
         // An upgrade deliberately fetches a second copy of a format that is already delivered; nothing else may.
@@ -515,6 +517,8 @@ public sealed class DirectAcquisitionService(
         {
             return ManualImportResult.Deferred(NoCapacityMessage);
         }
+
+        await AuditCompetingApprovalAsync(currentCompeting, requestId, format.Id, providerId, cancellationToken);
 
         var idempotencyKey = Guid.NewGuid().ToString("N");
         var acquireRequestId = Guid.NewGuid();
@@ -629,35 +633,55 @@ public sealed class DirectAcquisitionService(
             ExternalReleasePolicy.UnknownDrmConfirmationReason,
             StringComparison.Ordinal);
 
-    /// <summary>
-    /// Whether an approval other than this very candidate's holds the format. The recorded state is checked under the
-    /// format's lock. An approval can also be given in the provider's own interface and not yet have been polled, so
-    /// jobs still waiting at a provider that supports approval are then asked directly. Nothing is saved here: the
-    /// poller records what changed. A provider that cannot be reached does not stop normal acquisition.
-    /// </summary>
     internal async Task<bool> HasCompetingApprovalAsync(
-        Guid requestFormatId, string providerId, string providerResultId, CancellationToken cancellationToken)
+        Guid requestFormatId, string providerId, string providerResultId, CancellationToken cancellationToken) =>
+        await FindCompetingCopyAsync(requestFormatId, providerId, providerResultId, verifyApproval: false, cancellationToken)
+            != CompetingCopyState.None;
+
+    private async Task<CompetingCopyState> FindCompetingCopyAsync(
+        Guid formatId, string providerId, string providerResultId, bool verifyApproval, CancellationToken cancellationToken)
     {
-        ProviderAcquisitionJob[] others;
-        using (await ExternalSubmissionLock.AcquireAsync(requestFormatId, cancellationToken))
+        IReadOnlyList<ProviderAcquisitionJob> activeJobs;
+        using (await ExternalSubmissionLock.AcquireAsync(formatId, cancellationToken))
         {
-            others = (await providerAcquisitionJobs.ListActiveForFormatAsync(requestFormatId, cancellationToken))
-                .Where(job => !(string.Equals(job.ProviderId, providerId, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(job.CandidateReference, providerResultId, StringComparison.Ordinal)))
-                .ToArray();
+            activeJobs = await providerAcquisitionJobs.ListActiveForFormatSnapshotAsync(formatId, cancellationToken);
         }
 
-        if (others.Any(job => job.HoldsFormat(clock.UtcNow)))
+        return await EvaluateCompetingCopyAsync(
+            activeJobs, providerId, providerResultId, verifyApproval, probeUnheld: true, cancellationToken);
+    }
+
+    private async Task<CompetingCopyState> EvaluateCompetingCopyAsync(
+        IReadOnlyList<ProviderAcquisitionJob> activeJobs, string providerId, string? providerResultId,
+        bool verifyApproval, bool probeUnheld, CancellationToken cancellationToken)
+    {
+        if (activeJobs.Any(job => job.IsWithdrawalPending || job.FormatHold == ProviderJobFormatHold.Unconfirmed))
         {
-            return true;
+            return CompetingCopyState.Unresolved;
         }
 
-        foreach (var job in others.Where(job =>
-                     job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting && job.ProviderJobId is not null))
+        var result = CompetingCopyState.None;
+        foreach (var job in activeJobs.Where(job => !(string.Equals(job.ProviderId, providerId, StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(job.CandidateReference, providerResultId, StringComparison.Ordinal))))
         {
-            var provider = await externalProviders.FindAsync(job.ExternalProviderId, cancellationToken);
-            if (provider is null || !ProviderInteractionFeatures.SupportsApprovalControl(provider))
+            var held = job.HoldsFormat(clock.UtcNow);
+            if (job.LifecycleState != ProviderAcquisitionJobLifecycleState.Waiting || job.ProviderJobId is null)
             {
+                if (held) return CompetingCopyState.Unresolved;
+                continue;
+            }
+
+            if (held && !verifyApproval)
+            {
+                return CompetingCopyState.WaitingApproval;
+            }
+
+            if (!held && !probeUnheld) continue;
+
+            var provider = await externalProviders.FindAsync(job.ExternalProviderId, cancellationToken);
+            if (provider is null || !held && !ProviderInteractionFeatures.SupportsApprovalControl(provider))
+            {
+                if (held) return CompetingCopyState.Unresolved;
                 continue;
             }
 
@@ -669,23 +693,50 @@ public sealed class DirectAcquisitionService(
                     : null;
                 var status = await externalProviderClient.GetAcquireStatusAsync(
                     provider.BaseUrl, apiKey, job.ProviderJobId!, cancellationToken);
-                if (ProviderFormatHolds.WouldHold(status, clock.UtcNow))
+                if (status.State == ProviderAcquisitionJobLifecycleState.Waiting &&
+                    status.Authorization?.State == ProviderAuthorizationState.Active &&
+                    ProviderFormatHolds.WouldHold(status, clock.UtcNow))
                 {
-                    return true;
+                    result = CompetingCopyState.WaitingApproval;
+                }
+                else if (held || status.Authorization?.State is ProviderAuthorizationState.Uncertain or ProviderAuthorizationState.Submitted ||
+                         ProviderFormatHolds.WouldHold(status, clock.UtcNow))
+                {
+                    return CompetingCopyState.Unresolved;
                 }
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
                 exception is HttpRequestException or OperationCanceledException or ExternalProviderProtocolException
                     or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException
-                    or InvalidOperationException)
+                    or InvalidOperationException or NotSupportedException or TimeoutException)
             {
-                // Unknown is not a hold. If it was approved after all, the conflict is recorded when the poller
-                // learns of it.
+                // Without a saved hold this is an opportunistic read. An existing hold needs fresh evidence to override.
+                if (held) return CompetingCopyState.Unresolved;
             }
         }
 
-        return false;
+        return result;
     }
+
+    private static ManualImportResult? CompetingCopyRefusal(
+        CompetingCopyState state, bool administratorInitiated, bool canOverrideApproval) => state switch
+    {
+        CompetingCopyState.Unresolved => ManualImportResult.Deferred(
+            "The source must confirm the outcome of another copy before you can start a download for this format."),
+        CompetingCopyState.WaitingApproval when !administratorInitiated => ManualImportResult.Deferred(ProviderFormatHolds.HeldMessage),
+        CompetingCopyState.WaitingApproval when !canOverrideApproval => ManualImportResult.CompetingDownloadAcknowledgementRequired(),
+        _ => null
+    };
+
+    private Task AuditCompetingApprovalAsync(
+        CompetingCopyState state, Guid requestId, Guid requestFormatId, string providerId, CancellationToken cancellationToken) =>
+        state == CompetingCopyState.WaitingApproval
+            ? audit.WriteAsync(AuditActions.ProviderApprovalHoldOverridden, AuditSubjectTypes.ProviderInteraction,
+                requestFormatId.ToString(), new { RequestId = requestId, RequestFormatId = requestFormatId, ProviderId = providerId },
+                cancellationToken)
+            : Task.CompletedTask;
+
+    private enum CompetingCopyState { None, WaitingApproval, Unresolved }
 
     private static FulfillmentOption? FindOption(IReadOnlyList<FulfillmentOption> options, string providerResultId) =>
         options.FirstOrDefault(option => string.Equals(option.ProviderResultId, providerResultId, StringComparison.Ordinal));

@@ -117,9 +117,8 @@ public sealed class AcquisitionJobPollingService(
                 ExternalProviderSecretPurposes.ApiKey, provider.ProtectedApiKey!, provider.ApiKeyFormatVersion)
             : null;
 
-        // Nothing needs this job any more. The provider's own report decides how that ends; it is not polled, timed out
-        // or approved meanwhile, and a provider that cannot be reached leaves the withdrawal pending, not forgotten. This
-        // comes before every ordinary outcome so a withdrawal is never failed, timed out or replayed past.
+        // This copy was withdrawn, either because it is no longer needed or because an administrator cancelled it.
+        // Reconcile the withdrawal before ordinary polling, timeouts or submission retries.
         if (job.IsWithdrawalPending && withdrawals is not null)
         {
             if (job.ProviderJobId is not null)

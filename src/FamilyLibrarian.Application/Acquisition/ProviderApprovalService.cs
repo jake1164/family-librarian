@@ -293,7 +293,7 @@ public sealed class ProviderApprovalService(
             return ApprovalBlock.AnotherDownload;
         }
 
-        if (others.Any(other => other.HoldsFormat(clock.UtcNow)))
+        if (others.Any(other => other.IsWithdrawalPending || other.HoldsFormat(clock.UtcNow)))
         {
             return ApprovalBlock.AnotherApproval;
         }

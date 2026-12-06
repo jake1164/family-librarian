@@ -36,6 +36,7 @@ public sealed class FormatWithdrawalLineTests
 
         StringAssert.Contains(cut.Markup, "Nothing needs this copy any more.");
         StringAssert.Contains(cut.Markup, "data-media-type=\"Audiobook\"");
+        Assert.AreEqual("settings/sources", cut.Find("a").GetAttribute("href"));
         cut.FindAll("button").Single(button => button.TextContent.Trim() == "Retry withdrawal now").Click();
 
         cut.WaitForAssertion(() => Assert.HasCount(1, server.Posts));

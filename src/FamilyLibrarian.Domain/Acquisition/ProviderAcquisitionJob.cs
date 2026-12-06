@@ -336,17 +336,22 @@ public sealed class ProviderAcquisitionJob
 
     public bool IsWithdrawalRecoveryPending => IsWithdrawalPending && (ProviderJobId is null || WithdrawalReceiptRecovered);
 
+    public bool HoldsFormatDuringWithdrawal => IsWithdrawalPending &&
+        (IsWithdrawalRecoveryPending || FormatHold != ProviderJobFormatHold.None ||
+         WithdrawalReason == ProviderJobWithdrawalReason.AdministratorCancelled);
+
     public uint Version { get; private set; }
 
     public IReadOnlyCollection<ProviderAcquisitionJobOutput> Outputs => _outputs;
 
     /// <summary>
     /// An approved hold lapses at its expiry, so an unreachable provider cannot hold a format for ever. An unconfirmed
-    /// one does not: the download may have started.
+    /// one does not: the download may have started. Nor does an approved one once its withdrawal is pending, because
+    /// time passing does not say whether the add happened; only the source's answer releases it.
     /// </summary>
     public bool HoldsFormat(DateTimeOffset atUtc) =>
         !IsTerminal(LifecycleState) &&
-        (IsWithdrawalRecoveryPending || FormatHold == ProviderJobFormatHold.Unconfirmed ||
+        (HoldsFormatDuringWithdrawal || FormatHold == ProviderJobFormatHold.Unconfirmed ||
          FormatHold == ProviderJobFormatHold.Approved &&
          (FormatHoldExpiresAtUtc is null || FormatHoldExpiresAtUtc > atUtc));
 
