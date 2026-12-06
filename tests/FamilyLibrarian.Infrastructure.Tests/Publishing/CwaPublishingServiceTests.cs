@@ -611,6 +611,11 @@ public sealed class CwaPublishingServiceTests
 
         public Task<IReadOnlyList<LibraryImportView>> ListRecentAsync(CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+        public Task<IReadOnlyList<LibraryImportView>> ListUnresolvedAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<LibraryImportView>> ListByIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<IReadOnlyList<Guid>> ListAwaitingVerificationIdsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Guid>>(
@@ -810,6 +815,11 @@ public sealed class CwaPublishingServiceTests
 
         public Task<IReadOnlyList<DeliveryAttemptView>> ListRecentAsync(CancellationToken cancellationToken) =>
             throw new NotSupportedException("Not exercised by these tests.");
+        public Task<IReadOnlyList<DeliveryAttemptView>> ListUnresolvedAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<DeliveryAttemptView>> ListChainsForAsync(IReadOnlyCollection<Guid> attemptIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<IReadOnlyList<DeliveryAttempt>> ListRetryableFailedAsync(
             DateTimeOffset olderThanUtc, int maxAttemptNumber, CancellationToken cancellationToken) =>

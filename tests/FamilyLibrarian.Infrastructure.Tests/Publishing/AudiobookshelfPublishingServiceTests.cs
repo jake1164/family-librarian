@@ -1163,6 +1163,11 @@ public sealed class AudiobookshelfPublishingServiceTests
 
         public Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListRecentAsync(CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+        public Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListUnresolvedAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListByIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<IReadOnlyList<Guid>> ListAwaitingVerificationIdsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Guid>>(

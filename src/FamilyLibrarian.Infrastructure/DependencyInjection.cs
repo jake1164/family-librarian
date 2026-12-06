@@ -827,6 +827,8 @@ public static class DependencyInjection
         services.AddScoped<AudiobookshelfPublishingService>();
         services.AddScoped<MediaAssetPublishingCoordinator>();
         services.AddScoped<PublishingQueueService>();
+        services.AddScoped<IPublishingHistoryIndex, PublishingHistoryIndex>();
+        services.AddScoped<PublishingHistoryService>();
 
         // Owned-library detection (M11): reuses the same CWA/Audiobookshelf
         // read primitives the publishing services use to verify a handoff, now

@@ -74,6 +74,24 @@ offers **Retry publishing**; a delivery awaiting verification or needing review
 offers **Recheck**, and a needs-review item may also offer **Retry publishing…**,
 which states that the item could be uploaded twice before it can be confirmed.
 
+### Current work and publishing history
+
+The Publishing activity page (`Pages/Admin/LibraryPublishing.razor`) shows **Current work** first and
+**Publishing history** below it (`Publishing/PublishingHistoryPanel.razor`). The split is one rule, defined once in
+`Infrastructure/Delivery/KindleResolution.cs` and the repositories: a record is *current* until it is resolved (a CWA
+import is Available, an Audiobookshelf delivery is Delivered, a Kindle delivery's latest attempt is Received, Sent with the
+receipt unconfirmed, or Cancelled), and *history* afterwards. Every record is in exactly one of the two. Current work is
+never paged or filtered, so a failure, a held delivery or a send whose outcome is unknown cannot be pushed off the page by
+newer history.
+
+The history is a filterable, paged list, not a table of chips: newest first, 25 per page with 25/50/100 offered in a
+**Per page** select, **Destination**, **Status** and **Title** filters (the status choices follow the destination; a status the
+chosen destination never has is dropped), a count ("Showing 1–25 of 132 records") announced politely, and a
+`MudPagination` only when there is more than one page. Any filter or page-size change returns to the first page. Rows reuse
+the same status chips (`MediaTypeVisuals.LibraryImportColor`, `AudiobookshelfDeliveryColor`, `KindleStatusChip`) and a
+Kindle row is the same `Delivery/KindleAttemptCard.razor` as in current work, so **Resend to Kindle** asks for the same
+confirmation in both places. A history row never offers **Retry publishing** or **Recheck**: those belong to unresolved work.
+
 ## Availability badges are a separate vocabulary from status
 
 A search-result availability badge (`AvailabilityBadges` in

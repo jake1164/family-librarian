@@ -16,36 +16,46 @@ public sealed class AudiobookshelfDeliveryRepository(AppDbContext database) : IA
     public Task<AudiobookshelfDelivery?> FindByBundleIdAsync(Guid bundleId, CancellationToken cancellationToken) =>
         database.Deliveries.FirstOrDefaultAsync(delivery => delivery.BundleId == bundleId, cancellationToken);
 
-    public async Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListRecentAsync(CancellationToken cancellationToken)
-    {
-        // A bundle delivery (e.g. a chaptered audiobook) has no AssetId of
-        // its own; represent it here by its first track, the same
-        // convention ManualImportResult uses for a bundle's "primary" asset.
-        var query =
-            from delivery in database.Deliveries
-            let representativeAssetId = delivery.AssetId ?? database.MediaAssets
-                .Where(asset => asset.BundleId == delivery.BundleId && asset.BundleSequence == 1)
-                .Select(asset => asset.Id)
-                .FirstOrDefault()
-            join asset in database.MediaAssets on representativeAssetId equals asset.Id
-            join format in database.RequestFormats on asset.AssociatedRequestFormatId equals format.Id
-            join work in database.Works on asset.WorkId equals work.Id
-            orderby delivery.CreatedAtUtc descending
-            select new AudiobookshelfDeliveryView(
-                delivery.Id,
-                representativeAssetId,
-                format.RequestId,
-                asset.WorkId,
-                work.CanonicalTitle,
-                asset.OriginalFilename,
-                delivery.Status,
-                delivery.ExternalItemId,
-                delivery.FailureReason,
-                delivery.CreatedAtUtc,
-                delivery.CompletedAtUtc);
+    public async Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListRecentAsync(CancellationToken cancellationToken) =>
+        await Project(database.Deliveries).ToArrayAsync(cancellationToken);
 
-        return await query.ToArrayAsync(cancellationToken);
-    }
+    public async Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListUnresolvedAsync(CancellationToken cancellationToken) =>
+        await Project(database.Deliveries.Where(delivery => delivery.Status != AudiobookshelfDeliveryStatus.Delivered))
+            .ToArrayAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListByIdsAsync(
+        IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
+        ids.Count == 0
+            ? []
+            : await Project(database.Deliveries.Where(delivery => ids.Contains(delivery.Id))).ToArrayAsync(cancellationToken);
+
+    /// <summary>
+    /// The one projection of a delivery for display. A bundle delivery (e.g. a chaptered audiobook) has no AssetId of its own;
+    /// it is represented by its first track, the same convention ManualImportResult uses for a bundle's "primary" asset.
+    /// <see cref="PublishingHistoryIndex"/> joins the same tables the same way, so a record it counts is a record this shows.
+    /// </summary>
+    private IQueryable<AudiobookshelfDeliveryView> Project(IQueryable<AudiobookshelfDelivery> deliveries) =>
+        from delivery in deliveries
+        let representativeAssetId = delivery.AssetId ?? database.MediaAssets
+            .Where(asset => asset.BundleId == delivery.BundleId && asset.BundleSequence == 1)
+            .Select(asset => asset.Id)
+            .FirstOrDefault()
+        join asset in database.MediaAssets on representativeAssetId equals asset.Id
+        join format in database.RequestFormats on asset.AssociatedRequestFormatId equals format.Id
+        join work in database.Works on asset.WorkId equals work.Id
+        orderby delivery.CreatedAtUtc descending, delivery.Id descending
+        select new AudiobookshelfDeliveryView(
+            delivery.Id,
+            representativeAssetId,
+            format.RequestId,
+            asset.WorkId,
+            work.CanonicalTitle,
+            asset.OriginalFilename,
+            delivery.Status,
+            delivery.ExternalItemId,
+            delivery.FailureReason,
+            delivery.CreatedAtUtc,
+            delivery.CompletedAtUtc);
 
     public async Task<IReadOnlyList<Guid>> ListAwaitingVerificationIdsAsync(CancellationToken cancellationToken) =>
         await database.Deliveries

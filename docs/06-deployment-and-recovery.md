@@ -673,6 +673,21 @@ PostgreSQL session lock, so the application must connect to PostgreSQL directly 
 PgBouncer does not keep it). If the database connection is lost during an upload, the delivery can be held for review while the
 upload finishes; Recheck then finds it.
 
+**Publishing activity** has two parts. **Current work** lists everything not yet
+resolved, in full and never paged or filtered: a CWA import that is not yet
+available, an Audiobookshelf delivery that is waiting, failed or held for review,
+and a Kindle delivery whose latest attempt is waiting, failed, of unknown outcome
+or reported missing. **Publishing history** lists finished publishing below it,
+newest first, 25 records per page with 25, 50 and 100 as the choices, and can be
+filtered by destination, status (Available, Delivered, Received, Sent — receipt
+unconfirmed, Cancelled) and title. The host counts, filters and pages in the
+database, so a long history costs one page, not the whole table. Paging and
+filtering only change what is shown: nothing is deleted or hidden from current
+work, and the retention of publishing records is unchanged. A Kindle send CWA
+accepted whose arrival nobody has confirmed counts as finished, so it is found in
+the history (filter **Sent — receipt unconfirmed**, or search its title), where
+**Resend to Kindle** remains available.
+
 In **Publishing activity → Ebooks → Kindle**, administrators see the stored book
 title (or library reference for older untitled rows), recipient identity, attempt
 number, submission and receipt states, receipt time, supersession and automatic

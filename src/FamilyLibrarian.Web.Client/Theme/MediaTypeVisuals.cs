@@ -48,6 +48,15 @@ public static class MediaTypeVisuals
         _ => "Not checked"
     };
 
+    /// <summary>A CWA import: available is done (green), failed is red, waiting for the library is amber.</summary>
+    public static Color LibraryImportColor(string status) => status switch
+    {
+        "Available" => Color.Success,
+        "Failed" => Color.Error,
+        "AwaitingVerification" or "Publishing" => Color.Warning,
+        _ => Color.Default
+    };
+
     /// <summary>An Audiobookshelf delivery on the publishing activity page. NeedsReview means the upload may have arrived: amber, never red.</summary>
     public static Color AudiobookshelfDeliveryColor(string status) => status switch
     {

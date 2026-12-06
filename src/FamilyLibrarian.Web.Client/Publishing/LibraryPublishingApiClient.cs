@@ -14,6 +14,22 @@ public sealed class LibraryPublishingApiClient(HttpClient httpClient, Antiforger
         return response ?? new PublishingQueueResponse([], [], []);
     }
 
+    /// <summary>
+    /// One page of the finished publishing records. Blank filters mean "any"; the host counts, filters and pages in the
+    /// database and returns the last page when the requested one is past the end.
+    /// </summary>
+    public async Task<PublishingHistoryResponse> GetHistoryAsync(
+        string destination, string status, string title, int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { $"page={page}", $"pageSize={pageSize}" };
+        if (!string.IsNullOrWhiteSpace(destination)) query.Add($"destination={Uri.EscapeDataString(destination)}");
+        if (!string.IsNullOrWhiteSpace(status)) query.Add($"status={Uri.EscapeDataString(status)}");
+        if (!string.IsNullOrWhiteSpace(title)) query.Add($"title={Uri.EscapeDataString(title)}");
+        var response = await httpClient.GetFromJsonAsync<PublishingHistoryResponse>(
+            $"api/v1/admin/publishing/history?{string.Join('&', query)}", cancellationToken);
+        return response ?? new PublishingHistoryResponse([], 0, 1, pageSize);
+    }
+
     public Task<bool> RecheckLibraryImportAsync(Guid id, CancellationToken cancellationToken = default) =>
         PostAsync($"api/v1/admin/publishing/library-imports/{id}/recheck", cancellationToken);
 

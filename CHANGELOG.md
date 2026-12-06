@@ -4,6 +4,10 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ## [Unreleased]
 
+### Changes
+
+- **Publishing activity** now lists **current work** first and **Publishing history** below it. Current work is everything not yet resolved — a CWA import that is not yet available, an Audiobookshelf delivery that is waiting, failed or held for review, and a Kindle delivery that is waiting, failed, of unknown outcome or reported missing — and it is always shown in full, whatever the history shows. The history lists finished publishing newest first, 25 per page (25, 50 or 100), and can be filtered by destination, status or title. The host counts and pages in the database, so a long history no longer loads everything. Nothing is deleted and retention is unchanged. A Kindle send CWA accepted but nobody has confirmed is finished work and is found in the history, where **Resend to Kindle** still works.
+
 ### Fixes
 
 - Audiobookshelf's connection test now reports **Connection and sign-in**, **Library access** and **Upload permission** separately, with the latest publishing outcome beside them. Upload permission is read from the account's own *Can Upload* setting; when Audiobookshelf does not say, it shows **Unverified** rather than passing. Nothing is uploaded or created to find out. Saving, testing and the periodic health check never write to Audiobookshelf.

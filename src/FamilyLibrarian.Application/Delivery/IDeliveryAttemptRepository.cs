@@ -10,8 +10,20 @@ public interface IDeliveryAttemptRepository
 
     Task<IReadOnlyList<DeliveryAttempt>> ListForUserAsync(Guid userId, CancellationToken cancellationToken);
 
-    /// <summary>The admin Publishing Queue: recent Kindle delivery attempts.</summary>
+    /// <summary>Every Kindle delivery attempt, newest first (the Tasks dashboard).</summary>
     Task<IReadOnlyList<DeliveryAttemptView>> ListRecentAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every attempt of each Kindle delivery whose latest attempt is not resolved (resolved means received, sent with the
+    /// receipt unconfirmed, or cancelled): the current work, with the attempt history that explains it.
+    /// </summary>
+    Task<IReadOnlyList<DeliveryAttemptView>> ListUnresolvedAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every attempt of the deliveries that the named attempts belong to, for one page of the history. The caller supplies
+    /// at most one page of attempt ids.
+    /// </summary>
+    Task<IReadOnlyList<DeliveryAttemptView>> ListChainsForAsync(IReadOnlyCollection<Guid> attemptIds, CancellationToken cancellationToken);
 
     /// <summary>
     /// Select the latest row per delivery before filtering eligibility: <see cref="DeliveryAttemptStatus.Failed"/>,

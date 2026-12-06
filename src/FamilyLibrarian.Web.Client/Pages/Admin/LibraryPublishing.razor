@@ -13,7 +13,8 @@
 
 <MudText Typo="Typo.h4" GutterBottom="true">Publishing activity</MudText>
 <MudText Typo="Typo.body1" Class="mb-6">
-    Review what happened after an approved file was handed to CWA or Audiobookshelf.
+    Review what happened after an approved file was handed to CWA, Audiobookshelf or a Kindle. Anything still waiting, failed
+    or held for review is listed first, in full. Finished publishing is in the history below it.
 </MudText>
 
 @if (loadFailed)
@@ -26,10 +27,13 @@ else if (queue is null)
 }
 else
 {
+    <section aria-labelledby="publishing-current-heading">
+    <MudText Typo="Typo.h5" Class="mb-1" id="publishing-current-heading">Current work</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3" role="status" data-current-summary>@CurrentSummary</MudText>
     <MudText Typo="Typo.h6" Class="mb-2">Ebooks → CWA</MudText>
     @if (queue.LibraryImports.Count == 0)
     {
-        <MudAlert Severity="Severity.Info" Class="mb-6">No ebook publishing attempts yet.</MudAlert>
+        <MudAlert Severity="Severity.Info" Class="mb-6">Nothing is waiting, failed or held for review.</MudAlert>
     }
     else
     {
@@ -42,7 +46,7 @@ else
                             <MudText Typo="Typo.h6">@import.WorkTitle</MudText>
                         </MudLink>
                         <MudSpacer />
-                        <MudChip T="string" Size="Size.Small" Color="StatusColor(import.Status)">@import.Status</MudChip>
+                        <MudChip T="string" Size="Size.Small" Color="@MediaTypeVisuals.LibraryImportColor(import.Status)">@import.Status</MudChip>
                     </MudStack>
                     <MudText Typo="Typo.body2" Class="mt-1">
                         @import.OriginalFilename — staged @import.CreatedAtUtc.ToLocalTime().ToString("g")
@@ -70,11 +74,11 @@ else
     <MudText Typo="Typo.h6" Class="mb-2">Audiobooks → Audiobookshelf</MudText>
     @if (queue.Deliveries.Count == 0)
     {
-        <MudAlert Severity="Severity.Info">No audiobook publishing attempts yet.</MudAlert>
+        <MudAlert Severity="Severity.Info" Class="mb-6">Nothing is waiting, failed or held for review.</MudAlert>
     }
     else
     {
-        <MudStack Spacing="3">
+        <MudStack Spacing="3" Class="mb-6">
             @foreach (var delivery in queue.Deliveries)
             {
                 <MudPaper Class="pa-4" Elevation="1">
@@ -154,7 +158,7 @@ else
     </MudStack>
     @if (queue.DeliveryAttempts.Count == 0)
     {
-        <MudAlert Severity="Severity.Info">No Kindle delivery attempts yet.</MudAlert>
+        <MudAlert Severity="Severity.Info">Nothing is waiting, failed or held for review.</MudAlert>
     }
     else if (showOnlyAttention && AttentionCount == 0)
     {
@@ -165,99 +169,43 @@ else
         <MudStack Spacing="3">
             @foreach (var attempt in VisibleAttempts)
             {
-                <MudPaper Class="pa-4" Elevation="1" data-attempt-id="@attempt.Id"
-                          Style="@(attempt.NeedsAttention ? "border-left: 4px solid var(--mud-palette-error);" : null)">
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
-                        @if (attempt.RequestId is { } requestId)
-                        {
-                            <MudLink Href="@($"admin/requests/{requestId}")">
-                                <MudText Typo="Typo.h6">@(attempt.WorkTitle ?? "Untitled")</MudText>
-                            </MudLink>
-                        }
-                        else
-                        {
-                            <MudText Typo="Typo.h6">@(attempt.WorkTitle ?? "Existing library book")</MudText>
-                        }
-                        <MudSpacer />
-                        @if (attempt.NeedsAttention)
-                        {
-                            <MudChip T="string" Size="Size.Small" Color="Color.Error">Needs attention</MudChip>
-                        }
-                        <KindleStatusChip Status="@attempt.Status" ConfirmationStatus="@attempt.ConfirmationStatus" />
-                    </MudStack>
-                    <MudText Typo="Typo.body2" Class="mt-1">
-                        Requested by @attempt.RequesterDisplayName (@attempt.RequesterEmail) —
-                        attempt @attempt.AttemptNumber, @attempt.CreatedAtUtc.ToLocalTime().ToString("g")
-                        — CWA book id @attempt.ExternalBookId
-                    </MudText>
-                    @if (!string.IsNullOrWhiteSpace(attempt.FailureReason))
-                    {
-                        <MudText Typo="Typo.caption" Color="Color.Error">@attempt.FailureReason</MudText>
-                    }
-                    @if (attempt.ConfirmedAtUtc is { } answered)
-                    {
-                        <MudText Typo="Typo.caption">Receipt answer updated @answered.ToLocalTime().ToString("g")</MudText>
-                    }
-                    @if (attempt.NextAutomaticRetryAtUtc is { } retryAt)
-                    {
-                        <MudText Typo="Typo.caption">Automatic retry eligible after @retryAt.ToLocalTime().ToString("g"); next eligible worker sweep, subject to recipient checks.</MudText>
-                    }
-                    @if (attempt.AutomaticRetriesExhausted)
-                    {
-                        <MudText Typo="Typo.caption">Automatic retries exhausted.</MudText>
-                    }
-                    @if (attempt.CanRetry)
-                    {
-                        @if (resendConfirmationId == attempt.Id)
-                        {
-                            <MudAlert Severity="Severity.Warning" Class="mt-2">
-                                CWA may already have emailed this book. Check its email tasks/logs and the Kindle first.
-                                Resending uses the recipient's current saved Kindle address and may create a duplicate.
-                                <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">Current saved Kindle address: @(attempt.CurrentTargetAddress ?? "Unavailable")</MudText>
-                                <MudButton Color="Color.Primary" Disabled="@(busyId is not null)"
-                                           OnClick="@(() => RetryDeliveryAttemptAsync(attempt.Id, true))">Confirm resend</MudButton>
-                                <MudButton Disabled="@(busyId is not null)" OnClick="@(() => resendConfirmationId = null)">Cancel</MudButton>
-                            </MudAlert>
-                        }
-                        else
-                        {
-                            <MudButton Variant="Variant.Outlined" Class="mt-2" Disabled="@(busyId is not null)"
-                                       OnClick="@(() => RequestRetryAsync(attempt))">
-                                @(RequiresDuplicateConfirmation(attempt) ? "Resend to Kindle" : "Retry")
-                            </MudButton>
-                        }
-                    }
-                    <KindleAttemptHistory Attempts="@AttemptHistory(attempt.DeliveryId)" />
-                </MudPaper>
+                <KindleAttemptCard @key="attempt.Id" Attempt="attempt" History="AttemptHistory(attempt.DeliveryId)"
+                                   Busy="@(busyId is not null)" Retry="RetryDeliveryAttemptAsync" />
             }
         </MudStack>
     }
+    </section>
 }
+
+@* Finished publishing loads on its own: it is paged and filtered by the host, and nothing here hides the current work above. *@
+<MudDivider Class="my-6" />
+<PublishingHistoryPanel @ref="historyPanel" Busy="@(busyId is not null)" Retry="RetryDeliveryAttemptAsync" />
 
 @code {
     private PublishingQueueResponse? queue;
     private bool loadFailed;
     private Guid? busyId;
     private bool showOnlyAttention;
-    private Guid? resendConfirmationId;
     private Guid? duplicateConfirmationId;
+    private PublishingHistoryPanel? historyPanel;
 
     private IReadOnlyList<DeliveryAttemptResponse> AttemptHistory(Guid deliveryId) =>
         queue?.DeliveryAttempts.Where(a => a.DeliveryId == deliveryId).OrderByDescending(a => a.AttemptNumber).ToArray() ?? [];
 
-    private static bool RequiresDuplicateConfirmation(DeliveryAttemptResponse attempt) =>
-        attempt.Status == "SubmissionUnknown" ||
-        (attempt.Status == "Submitted" && attempt.ConfirmationStatus == "Unconfirmed");
-
-    private Task RequestRetryAsync(DeliveryAttemptResponse attempt)
-    {
-        if (busyId is not null) return Task.CompletedTask;
-        if (!RequiresDuplicateConfirmation(attempt)) return RetryDeliveryAttemptAsync(attempt.Id, false);
-        resendConfirmationId = attempt.Id;
-        return Task.CompletedTask;
-    }
-
     private int AttentionCount => queue?.DeliveryAttempts.Count(a => a.NeedsAttention) ?? 0;
+
+    /// <summary>Every unresolved item across the three destinations; an attempt counts once however many times it was retried.</summary>
+    private string CurrentSummary
+    {
+        get
+        {
+            var count = (queue?.LibraryImports.Count ?? 0) + (queue?.Deliveries.Count ?? 0) +
+                (queue?.DeliveryAttempts.Count(attempt => attempt.IsLatest) ?? 0);
+            return count == 0
+                ? "Nothing is waiting, failed or held for review."
+                : $"{count} {(count == 1 ? "item is" : "items are")} waiting, failed or held for review.";
+        }
+    }
 
     private IEnumerable<DeliveryAttemptResponse> VisibleAttempts =>
         (queue?.DeliveryAttempts ?? [])
@@ -284,6 +232,13 @@ else
         }
     }
 
+    /// <summary>An action can move an item from the current work into the history (or back), so both are read again.</summary>
+    private async Task ReloadAfterActionAsync()
+    {
+        await LoadAsync();
+        if (historyPanel is not null) await historyPanel.ReloadAsync();
+    }
+
     private async Task RecheckLibraryImportAsync(Guid id)
     {
         busyId = id;
@@ -306,7 +261,7 @@ else
             busyId = null;
         }
 
-        await LoadAsync();
+        await ReloadAfterActionAsync();
     }
 
     private async Task RecheckDeliveryAsync(Guid id, bool confirmPossibleDuplicate)
@@ -332,12 +287,12 @@ else
             busyId = null;
         }
 
-        await LoadAsync();
+        await ReloadAfterActionAsync();
     }
 
-    private async Task RetryDeliveryAttemptAsync(Guid id, bool confirmPossibleDuplicate)
+    private async Task<bool> RetryDeliveryAttemptAsync(Guid id, bool confirmPossibleDuplicate)
     {
-        if (busyId is not null) return;
+        if (busyId is not null) return false;
         busyId = id;
         try
         {
@@ -345,29 +300,21 @@ else
             if (!succeeded)
             {
                 Snackbar.Failed("That retry could not be sent.");
-                return;
+                return false;
             }
-            resendConfirmationId = null;
             Snackbar.Add("Delivery attempt processed. Check its updated status below.", Severity.Info);
         }
         catch (HttpRequestException)
         {
             Snackbar.Failed("That retry could not be sent. Please try again.");
-            return;
+            return false;
         }
         finally
         {
             busyId = null;
         }
 
-        await LoadAsync();
+        await ReloadAfterActionAsync();
+        return true;
     }
-
-    private static Color StatusColor(string status) => status switch
-    {
-        "Available" or "Delivered" or "Submitted" => Color.Success,
-        "Failed" => Color.Error,
-        "AwaitingVerification" or "Verifying" or "Pending" or "Submitting" => Color.Warning,
-        _ => Color.Default
-    };
 }

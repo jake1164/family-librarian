@@ -18,20 +18,89 @@ internal static class PublishingQueueEndpoints
             .AddEndpointFilter<AntiforgeryEndpointFilter>();
 
         publishingQueue.MapGet("/queue", GetPublishingQueueAsync);
+        publishingQueue.MapGet("/history", GetPublishingHistoryAsync);
         publishingQueue.MapPost("/library-imports/{id:guid}/recheck", RecheckLibraryImportAsync);
         publishingQueue.MapPost("/deliveries/{id:guid}/recheck", RecheckDeliveryAsync);
         publishingQueue.MapPost("/delivery-attempts/{id:guid}/retry", RetryDeliveryAttemptAsync);
     }
 
+    /// <summary>
+    /// The current work: everything not yet resolved, in full, whatever the history is showing. Finished records are in
+    /// <see cref="GetPublishingHistoryAsync"/>.
+    /// </summary>
     private static async Task<IResult> GetPublishingQueueAsync(
         PublishingQueueService service, IAudiobookshelfSettingsStore audiobookshelfSettings, CancellationToken cancellationToken)
     {
-        var snapshot = await service.ListAsync(cancellationToken);
+        var snapshot = await service.ListCurrentAsync(cancellationToken);
         var settings = await audiobookshelfSettings.FindAsync(cancellationToken);
         return Results.Ok(new PublishingQueueResponse(
             snapshot.LibraryImports.Select(ToLibraryImportResponse).ToArray(),
             snapshot.Deliveries.Select(view => ToDeliveryResponse(view, settings)).ToArray(),
             snapshot.DeliveryAttempts.Select(ToDeliveryAttemptResponse).ToArray()));
+    }
+
+    /// <summary>
+    /// One page of the finished publishing records, newest first, filtered by destination, status and title. The count, the
+    /// filtering and the page are all computed by the database; an out-of-range page returns the last one.
+    /// </summary>
+    private static async Task<IResult> GetPublishingHistoryAsync(
+        PublishingHistoryService service, IAudiobookshelfSettingsStore audiobookshelfSettings, CancellationToken cancellationToken,
+        string? destination = null, string? status = null, string? title = null,
+        int page = 1, int pageSize = PublishingHistoryPaging.DefaultPageSize)
+    {
+        var problems = new Dictionary<string, string[]>();
+        PublishingDestination? destinationFilter = null;
+        if (!string.IsNullOrWhiteSpace(destination))
+        {
+            if (Enum.TryParse<PublishingDestination>(destination, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+            {
+                destinationFilter = parsed;
+            }
+            else
+            {
+                problems["destination"] = ["Choose CWA, Audiobookshelf or Kindle."];
+            }
+        }
+
+        var statusFilter = string.IsNullOrWhiteSpace(status) ? null : status.Trim();
+        if (statusFilter is not null && !PublishingHistoryStatuses.IsKnown(statusFilter))
+        {
+            problems["status"] = ["That status is not one the history records."];
+        }
+
+        if (title is { Length: > PublishingHistoryPaging.MaximumTitleLength })
+        {
+            problems["title"] = [$"A title filter is at most {PublishingHistoryPaging.MaximumTitleLength} characters."];
+        }
+
+        if (page < 1)
+        {
+            problems["page"] = ["The page starts at 1."];
+        }
+
+        if (!PublishingHistoryPaging.PageSizes.Contains(pageSize))
+        {
+            problems["pageSize"] = [$"The page size is one of {string.Join(", ", PublishingHistoryPaging.PageSizes)}."];
+        }
+
+        if (problems.Count > 0)
+        {
+            return Results.ValidationProblem(problems);
+        }
+
+        var result = await service.ListAsync(
+            new PublishingHistoryFilter(destinationFilter, statusFilter, title), page, pageSize, cancellationToken);
+        var settings = await audiobookshelfSettings.FindAsync(cancellationToken);
+        return Results.Ok(new PublishingHistoryResponse(
+            result.Items.Select(item => new PublishingHistoryItemResponse(
+                item.Destination.ToString(),
+                item.LibraryImport is null ? null : ToLibraryImportResponse(item.LibraryImport),
+                item.Delivery is null ? null : ToDeliveryResponse(item.Delivery, settings),
+                item.DeliveryAttempt is null ? null : ToDeliveryAttemptResponse(item.DeliveryAttempt),
+                item.Attempts.Select(ToDeliveryAttemptResponse).ToArray())).ToArray(),
+            result.TotalCount,
+            result.Page,
+            result.PageSize));
     }
 
     private static async Task<IResult> RecheckLibraryImportAsync(

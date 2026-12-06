@@ -231,8 +231,10 @@ Administrators also get:
   proceed automatically;
 - **Publishing settings**, for configuring CWA and Audiobookshelf; and
 - **Publishing activity**, for reviewing each handoff after an approved file was
-  sent to either destination, with a **Recheck** action for anything not yet
-  confirmed.
+  sent to CWA, Audiobookshelf or a Kindle. Anything waiting, failed or held for
+  review is listed first, in full, with its **Retry publishing** or **Recheck**
+  action. Finished publishing is a **Publishing history** below it: newest first,
+  25 per page (25, 50 or 100), filtered by destination, status or title.
 
 The browser maintains one authenticated SignalR connection per tab. My requests,
 My Kindle deliveries, book request status, admin Queue/Tasks/request details, Security scans, Publishing

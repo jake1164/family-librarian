@@ -97,7 +97,8 @@ public sealed class AudiobookshelfDeliveryActionsTests
         Assert.AreEqual("https://media.example.test/audiobookshelf/item/li_abc", link.GetAttribute("href"));
         Assert.AreEqual("_blank", link.GetAttribute("target"));
         StringAssert.Contains(link.GetAttribute("rel"), "noopener");
-        Assert.IsFalse(cut.FindAll("button").Any(), "A delivered item has nothing to retry or recheck.");
+        Assert.IsFalse(cut.FindAll("button").Any(button => button.TextContent.Contains("Retry", StringComparison.Ordinal) ||
+            button.TextContent.Contains("Recheck", StringComparison.Ordinal)), "A delivered item has nothing to retry or recheck.");
     }
 
     [TestMethod]
@@ -146,9 +147,22 @@ public sealed class AudiobookshelfDeliveryActionsTests
             var delivery = new AudiobookshelfDeliveryResponse(
                 Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "The Hobbit", "hobbit.m4b", status, itemId, failure,
                 DateTimeOffset.UtcNow, null, itemUrl);
+            // A delivered item is finished, so it is in the history; everything else is current work.
+            var finished = status == "Delivered";
+            if (request.RequestUri!.AbsolutePath.EndsWith("/history", StringComparison.Ordinal))
+            {
+                IReadOnlyList<PublishingHistoryItemResponse> items = finished
+                    ? [new PublishingHistoryItemResponse("Audiobookshelf", null, delivery, null, [])]
+                    : [];
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new PublishingHistoryResponse(items, items.Count, 1, 25))
+                });
+            }
+
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = JsonContent.Create(new PublishingQueueResponse([], [delivery], []))
+                Content = JsonContent.Create(new PublishingQueueResponse([], finished ? [] : [delivery], []))
             });
         }
     }

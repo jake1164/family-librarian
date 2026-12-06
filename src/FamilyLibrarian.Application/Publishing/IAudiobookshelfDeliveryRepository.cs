@@ -10,7 +10,14 @@ public interface IAudiobookshelfDeliveryRepository
 
     Task<AudiobookshelfDelivery?> FindByBundleIdAsync(Guid bundleId, CancellationToken cancellationToken);
 
+    /// <summary>Every delivery, newest first (the Tasks dashboard).</summary>
     Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListRecentAsync(CancellationToken cancellationToken);
+
+    /// <summary>Every delivery not yet <c>Delivered</c> (uploading, waiting for the library, failed or held for review): the current work.</summary>
+    Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListUnresolvedAsync(CancellationToken cancellationToken);
+
+    /// <summary>The named deliveries, for one page of the history. The caller supplies at most one page of ids.</summary>
+    Task<IReadOnlyList<AudiobookshelfDeliveryView>> ListByIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
     /// Deliveries whose outcome still needs confirming: waiting for the library to list the item, held for review after an
