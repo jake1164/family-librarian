@@ -268,6 +268,8 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     /// <summary>When set, what withdrawal answers instead of the behavior below.</summary>
     public Func<string, ExternalProviderAcquireWithdrawal>? WithdrawalOverride { get; set; }
 
+    public Func<CancellationToken, Task>? BeforeWithdrawalResponse { get; set; }
+
     /// <summary>When set, withdrawal fails as an unreachable, timed-out or unreadable source does.</summary>
     public Exception? WithdrawalFailure { get; set; }
 
@@ -289,30 +291,35 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
         }
     }
 
-    public Task<ExternalProviderAcquireWithdrawal> WithdrawAcquireAsync(
+    public async Task<ExternalProviderAcquireWithdrawal> WithdrawAcquireAsync(
         string baseUrl, string? apiKey, string idempotencyKey, CancellationToken cancellationToken)
     {
+        if (BeforeWithdrawalResponse is { } beforeResponse)
+        {
+            await beforeResponse(cancellationToken);
+        }
+
         lock (_gate)
         {
             WithdrawalRequests.Add(idempotencyKey);
             if (WithdrawalFailure is { } failure)
             {
-                return Task.FromException<ExternalProviderAcquireWithdrawal>(failure);
+                throw failure;
             }
 
             if (WithdrawalOverride is { } answer)
             {
-                return Task.FromResult(answer(idempotencyKey));
+                return answer(idempotencyKey);
             }
 
             if (_jobsByKey.TryGetValue(idempotencyKey, out var jobId))
             {
-                return Task.FromResult(new ExternalProviderAcquireWithdrawal(jobId));
+                return new ExternalProviderAcquireWithdrawal(jobId);
             }
 
             // No job: close the key so a late original cannot create one, and say so.
             ClosedKeys.Add(idempotencyKey);
-            return Task.FromResult(new ExternalProviderAcquireWithdrawal(null));
+            return new ExternalProviderAcquireWithdrawal(null);
         }
     }
 

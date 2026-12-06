@@ -1380,6 +1380,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(job => job.WithdrawalLastAttemptAtUtc).HasColumnName("withdrawal_last_attempt_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(job => job.WithdrawalEvidence).HasColumnName("withdrawal_evidence")
                 .HasMaxLength(ProviderAcquisitionJob.MaximumWithdrawalEvidenceLength);
+            entity.Property(job => job.WithdrawalReceiptRecovered).HasColumnName("withdrawal_receipt_recovered").HasDefaultValue(false);
             entity.Property(job => job.Version).HasColumnName("xmin").IsRowVersion();
 
             // The background poller's due-work query; the restart-recovery

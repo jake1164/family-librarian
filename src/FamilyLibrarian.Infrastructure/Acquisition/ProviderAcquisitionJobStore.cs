@@ -174,5 +174,27 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
                 job.LifecycleState, job.Phase, job.InteractionType != null))
             .ToArrayAsync(cancellationToken);
 
+    public async Task<bool> TrySettleWithdrawalWithoutReceiptAsync(
+        ProviderAcquisitionJob job, uint providerVersion, string evidence, DateTimeOffset atUtc, CancellationToken cancellationToken)
+    {
+        // Hold the row through the job save. Re-reading without a lock leaves a window for a restore mark to commit.
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var versions = await database.Database.SqlQuery<long>($"""
+            SELECT xmin::text::bigint
+            FROM providers.external_providers
+            WHERE id = {job.ExternalProviderId} AND history_doubted_at_utc IS NULL
+            FOR SHARE
+            """).ToListAsync(cancellationToken);
+        if (versions is not [var version] || version != providerVersion)
+        {
+            return false;
+        }
+
+        job.SettleWithdrawalCancelled(evidence, atUtc);
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
     public Task SaveChangesAsync(CancellationToken cancellationToken) => database.SaveChangesAsync(cancellationToken);
 }

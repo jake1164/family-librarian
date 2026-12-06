@@ -325,6 +325,57 @@ public sealed class ProviderJobWithdrawalEndpointTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task ARecoveredReceiptWaitsForStatusAndCanSettleAnOrdinaryCancellationAfterRestart(
+        bool outageBeforeReceipt, bool legacyPrecaution)
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var harness = await WaitingHarness.CreateAsync(fixture);
+        await EnableRecoveryAsync(harness);
+        var seeded = await SeedRequestAsync(harness, Ebook);
+        await SeedJobAsync(harness, seeded.RequestId, seeded.EbookFormatId, "unused",
+            hold: legacyPrecaution ? FormatHoldUnconfirmed : FormatHoldNone,
+            unsubmitted: true, optIn: true, instanceId: SourceInstance);
+        var key = (await UnsubmittedJobAsync(harness)).IdempotencyKey;
+        var providerJobId = harness.Client.AcceptOriginal(key, "candidate-unused");
+        await CancelRequestAsync(harness.Admin, seeded.RequestId);
+
+        if (outageBeforeReceipt)
+        {
+            harness.Client.WithdrawalFailure = new HttpRequestException("temporarily unavailable");
+            await WorkAsync(harness);
+            Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
+            harness.Client.WithdrawalFailure = null;
+            await MakeDueAsync(harness);
+        }
+
+        harness.Client.StatusFailure = new HttpRequestException("Job unavailable", null, HttpStatusCode.NotFound);
+        await WorkAsync(harness);
+        var pending = await UnsubmittedJobAsync(harness);
+        Assert.AreEqual(providerJobId, pending.ProviderJobId);
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, pending.WithdrawalState);
+        Assert.AreEqual(ProviderJobFormatHold.None, pending.FormatHold);
+        Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
+        StringAssert.Contains(pending.WithdrawalEvidence, "404");
+
+        await using var restarted = Restart(harness);
+        await MakeDueAsync(harness);
+        await PollAsync(restarted);
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, (await UnsubmittedJobAsync(harness)).WithdrawalState);
+        Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
+
+        harness.Client.StatusFailure = null;
+        harness.Client.StatusOverride = jobId => Report(jobId, ProviderAcquisitionJobLifecycleState.Cancelled, null);
+        await MakeDueAsync(harness);
+        await PollAsync(restarted);
+        Assert.AreEqual(ProviderJobWithdrawalState.Cancelled, (await UnsubmittedJobAsync(harness)).WithdrawalState);
+        Assert.IsFalse(await IsHeldAsync(harness, seeded.EbookFormatId));
+        Assert.IsEmpty(harness.Client.SubmittedKeys);
+    }
+
+    [TestMethod]
     public async Task ARecoveredCancelledJobThatStillReportsUncertainKeepsItsHoldThroughARestartUntilTheSourceSettles()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
@@ -387,7 +438,7 @@ public sealed class ProviderJobWithdrawalEndpointTests
         var job = await UnsubmittedJobAsync(harness);
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
         Assert.IsNull(job.ProviderJobId);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         Assert.IsEmpty(harness.Client.SubmittedKeys, "No create-capable request is ever sent as a fallback.");
         Assert.IsEmpty(harness.Client.WithdrawalRequests);
         Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
@@ -930,7 +981,7 @@ public sealed class ProviderJobWithdrawalEndpointTests
         var job = await UnsubmittedJobAsync(harness);
         Assert.AreEqual(1, harness.Client.WithdrawalRequests.Count, "The source was asked, with the original key and no body.");
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         Assert.IsNull(job.ProviderJobId);
         Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
         StringAssert.Contains(job.WithdrawalEvidence, "legacy");
@@ -958,7 +1009,7 @@ public sealed class ProviderJobWithdrawalEndpointTests
 
         var job = await UnsubmittedJobAsync(harness);
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         StringAssert.Contains(job.WithdrawalEvidence, "different instance");
         Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
 
@@ -1012,6 +1063,50 @@ public sealed class ProviderJobWithdrawalEndpointTests
         Assert.AreEqual(ProviderJobWithdrawalState.Cancelled, (await UnsubmittedJobAsync(harness)).WithdrawalState);
         Assert.IsFalse(await IsHeldAsync(harness, seeded.EbookFormatId));
         Assert.IsEmpty(harness.Client.SubmittedKeys);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AHistoryChangeDuringWithdrawalRequiresAFreshNoJobAnswer(bool alsoReconciled)
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var harness = await WaitingHarness.CreateAsync(fixture);
+        await EnableRecoveryAsync(harness);
+        var seeded = await SeedRequestAsync(harness, Ebook);
+        await SeedJobAsync(harness, seeded.RequestId, seeded.EbookFormatId, "unused", unsubmitted: true, optIn: true, instanceId: SourceInstance);
+        var providerId = await harness.ReadAsync(database => database.ExternalProviders.Select(provider => provider.Id).SingleAsync());
+        var route = $"/api/v1/admin/external-providers/{providerId}/history-continuity";
+        await CancelRequestAsync(harness.Admin, seeded.RequestId);
+
+        harness.Client.BeforeWithdrawalResponse = async cancellationToken =>
+        {
+            (await harness.Admin.PutAsJsonAsync(route,
+                new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(false), cancellationToken))
+                .EnsureSuccessStatusCode();
+            if (alsoReconciled)
+            {
+                (await harness.Admin.PutAsJsonAsync(route,
+                    new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(true), cancellationToken))
+                    .EnsureSuccessStatusCode();
+            }
+        };
+        await WorkAsync(harness);
+
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, (await UnsubmittedJobAsync(harness)).WithdrawalState);
+        Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
+        Assert.AreEqual(0, await AuditCountAsync(harness, AuditActions.ProviderJobWithdrawalSettled));
+
+        harness.Client.BeforeWithdrawalResponse = null;
+        if (!alsoReconciled)
+        {
+            (await harness.Admin.PutAsJsonAsync(route,
+                new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(true))).EnsureSuccessStatusCode();
+        }
+        await MakeDueAsync(harness);
+        await harness.PollAsync();
+        Assert.AreEqual(ProviderJobWithdrawalState.Cancelled, (await UnsubmittedJobAsync(harness)).WithdrawalState);
+        Assert.AreEqual(1, await AuditCountAsync(harness, AuditActions.ProviderJobWithdrawalSettled));
     }
 
     [TestMethod]
@@ -1114,7 +1209,7 @@ public sealed class ProviderJobWithdrawalEndpointTests
 
         var job = await UnsubmittedJobAsync(harness);
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold, "The original request may have been accepted.");
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         Assert.IsNotNull(job.NextPollAtUtc, "The retry evidence is kept so a re-registered source can still reconcile it.");
         StringAssert.Contains(job.WithdrawalEvidence, "removed");
         Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId), "A competing acquisition stays blocked.");
@@ -1146,7 +1241,7 @@ public sealed class ProviderJobWithdrawalEndpointTests
 
         var job = await UnsubmittedJobAsync(harness);
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
         Assert.IsGreaterThan(0, job.WithdrawalAttempts);
         Assert.IsNotNull(job.NextPollAtUtc);
@@ -1184,7 +1279,7 @@ public sealed class ProviderJobWithdrawalEndpointTests
         // Reapplication: nothing is withdrawing, nothing has been attempted, and the job is exactly as it was.
         await database.Database.MigrateAsync();
         columns = await ColumnsAsync(database);
-        Assert.HasCount(7, columns.Where(name => name.StartsWith("withdrawal_", StringComparison.Ordinal)).ToList());
+        Assert.HasCount(8, columns.Where(name => name.StartsWith("withdrawal_", StringComparison.Ordinal)).ToList());
         var after = await database.ProviderAcquisitionJobs.AsNoTracking().SingleAsync(job => job.Id == jobId);
         Assert.AreEqual(ProviderJobWithdrawalState.None, after.WithdrawalState);
         Assert.AreEqual(0, after.WithdrawalAttempts);
@@ -1218,12 +1313,15 @@ public sealed class ProviderJobWithdrawalEndpointTests
 
         await database.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
         Assert.IsFalse((await ColumnsAsync(database)).Contains("acquire_withdrawal_opt_in"));
+        Assert.IsFalse((await ColumnsAsync(database)).Contains("withdrawal_receipt_recovered"));
         database.ChangeTracker.Clear();
 
         await database.Database.MigrateAsync();
         Assert.IsTrue((await ColumnsAsync(database)).Contains("acquire_withdrawal_opt_in"));
+        Assert.IsTrue((await ColumnsAsync(database)).Contains("withdrawal_receipt_recovered"));
         var after = await database.ProviderAcquisitionJobs.AsNoTracking().SingleAsync(job => job.Id == jobId);
         Assert.IsFalse(after.AcquireWithdrawalOptIn, "An existing submission is legacy: it left the source no receipt.");
+        Assert.IsFalse(after.WithdrawalReceiptRecovered, "An existing provider job ID does not establish receipt recovery.");
         Assert.AreEqual(before.ProviderJobId, after.ProviderJobId);
         Assert.AreEqual(before.FormatHold, after.FormatHold);
         var provider = await database.ExternalProviders.AsNoTracking().SingleAsync();

@@ -140,7 +140,8 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
             .Select(job => new
             {
                 job.RequestFormatId, job.LifecycleState, job.Phase, job.InteractionType, job.InteractionMessage,
-                job.FormatHold, job.CreatedAtUtc, job.WithdrawalState, job.WithdrawalAttempts
+                job.FormatHold, job.CreatedAtUtc, job.WithdrawalState, job.WithdrawalAttempts,
+                job.ProviderJobId, job.WithdrawalReceiptRecovered
             })
             .ToArrayAsync(cancellationToken);
         return rows
@@ -158,7 +159,8 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
                     return new JobFacts(
                         chosen.LifecycleState, chosen.Phase, chosen.InteractionType, chosen.InteractionMessage, chosen.FormatHold,
                         WithdrawalPending: pending.Length > 0,
-                        WithdrawalUnconfirmed: pending.Any(row => row.FormatHold == ProviderJobFormatHold.Unconfirmed),
+                        WithdrawalUnconfirmed: pending.Any(row => row.FormatHold == ProviderJobFormatHold.Unconfirmed ||
+                            row.ProviderJobId == null || row.WithdrawalReceiptRecovered),
                         WithdrawalAttempts: pending.Length == 0 ? 0 : pending.Max(row => row.WithdrawalAttempts));
                 });
     }

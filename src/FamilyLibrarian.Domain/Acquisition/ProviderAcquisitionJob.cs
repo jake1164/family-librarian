@@ -331,6 +331,11 @@ public sealed class ProviderAcquisitionJob
 
     public bool IsWithdrawalPending => WithdrawalState == ProviderJobWithdrawalState.Pending;
 
+    /// <summary>The provider named this job in response to withdrawal by idempotency key.</summary>
+    public bool WithdrawalReceiptRecovered { get; private set; }
+
+    public bool IsWithdrawalRecoveryPending => IsWithdrawalPending && (ProviderJobId is null || WithdrawalReceiptRecovered);
+
     public uint Version { get; private set; }
 
     public IReadOnlyCollection<ProviderAcquisitionJobOutput> Outputs => _outputs;
@@ -341,7 +346,7 @@ public sealed class ProviderAcquisitionJob
     /// </summary>
     public bool HoldsFormat(DateTimeOffset atUtc) =>
         !IsTerminal(LifecycleState) &&
-        (FormatHold == ProviderJobFormatHold.Unconfirmed ||
+        (IsWithdrawalRecoveryPending || FormatHold == ProviderJobFormatHold.Unconfirmed ||
          FormatHold == ProviderJobFormatHold.Approved &&
          (FormatHoldExpiresAtUtc is null || FormatHoldExpiresAtUtc > atUtc));
 
@@ -381,6 +386,24 @@ public sealed class ProviderAcquisitionJob
             : initialState, phase: null, atUtc);
         NextPollAtUtc = IsTerminal(initialState) ? atUtc : nextPollAtUtc ?? atUtc;
         UpdatedAtUtc = atUtc;
+    }
+
+    public void RecordRecoveredWithdrawalReceipt(string providerJobId, DateTimeOffset atUtc)
+    {
+        RequirePendingWithdrawal();
+        if (ProviderJobId is not null)
+        {
+            throw new InvalidOperationException("This withdrawal already has a provider job ID.");
+        }
+
+        RecordSubmission(providerJobId, ProviderAcquisitionJobLifecycleState.Running, atUtc, atUtc);
+        WithdrawalReceiptRecovered = true;
+        if (FormatHold == ProviderJobFormatHold.Unconfirmed)
+        {
+            // Older versions stored the precaution here before they had a job ID. Only a named job can have
+            // approval or status evidence. The recovery state now carries the precaution through the status read.
+            RecordFormatHold(ProviderJobFormatHold.None, null, atUtc);
+        }
     }
 
     public void Reschedule(DateTimeOffset nextPollAtUtc, DateTimeOffset atUtc)

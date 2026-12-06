@@ -128,7 +128,7 @@ public sealed class ProviderJobWithdrawalService(
         }
         catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
         {
-            if (wasUncertain)
+            if (wasUncertain || job.IsWithdrawalRecoveryPending)
             {
                 // A job that cannot be found says nothing about whether the add it may have made happened. The intent and
                 // the format hold are kept until the source can say.
@@ -210,8 +210,7 @@ public sealed class ProviderJobWithdrawalService(
     }
 
     /// <summary>
-    /// The provider no longer exists in Family Librarian, so nothing can confirm anything. The job ends here, and the
-    /// evidence says why.
+    /// Records the missing registration. A job that may still have an outstanding add keeps its withdrawal and hold.
     /// </summary>
     public async Task AbandonAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)
     {
@@ -221,13 +220,9 @@ public sealed class ProviderJobWithdrawalService(
             return;
         }
 
-        if (job.FormatHold == ProviderJobFormatHold.Unconfirmed || job.ProviderJobId is null)
+        if (job.FormatHold == ProviderJobFormatHold.Unconfirmed || job.IsWithdrawalRecoveryPending)
         {
-            // With the source gone, nothing can say whether the add it may have made happened. A job with no provider id
-            // may be a request whose response was lost, so it is as uncertain as one already known to be: the hold is
-            // established and saved now, even though no recovery pass ever ran, and ending the job here would release the
-            // format on a guess. The intent and the hold stay until the source is registered again.
-            job.RecordFormatHold(ProviderJobFormatHold.Unconfirmed, null, clock.UtcNow);
+            // The source is needed to resolve either a lost submission response or a potentially sent add.
             await RetryLaterAsync(
                 job, "The source was removed, so the earlier doubt about the add cannot be resolved; the withdrawal and " +
                 "the format hold are kept.", LongestRetryDelay, cancellationToken);
@@ -261,10 +256,6 @@ public sealed class ProviderJobWithdrawalService(
             await ProcessAsync(job, provider, apiKey, cancellationToken);
             return;
         }
-
-        // The original request may have been accepted, and possibly started: nothing else starts for this format yet.
-        var holdBeforeRecovery = job.FormatHold;
-        job.RecordFormatHold(ProviderJobFormatHold.Unconfirmed, null, clock.UtcNow);
 
         // What the source is, now: its live manifest says whether it can withdraw a key and which instance answers.
         ExternalProviderManifest manifest;
@@ -309,16 +300,7 @@ public sealed class ProviderJobWithdrawalService(
         {
             // The source did accept the original request. From here it is the same job as any other, reconciled by what
             // the source reports for it (cancel, then status and authorization), never by the answer that named it.
-            var now = clock.UtcNow;
-            job.RecordSubmission(acceptedJobId, ProviderAcquisitionJobLifecycleState.Running, now, now);
-            if (holdBeforeRecovery != ProviderJobFormatHold.Unconfirmed)
-            {
-                // The precaution above only covered the time the job was unknown. A job the source now names is judged by
-                // what it reports for itself: an authorization of `uncertain` or `submitted` keeps the doubt, but a job with
-                // none (a source with no restricted add to doubt) is not held forever on a guess.
-                job.RecordFormatHold(holdBeforeRecovery, null, now);
-            }
-
+            job.RecordRecoveredWithdrawalReceipt(acceptedJobId, clock.UtcNow);
             await jobs.SaveChangesAsync(cancellationToken);
             await ProcessAsync(job, provider, apiKey, cancellationToken);
             return;
@@ -336,9 +318,18 @@ public sealed class ProviderJobWithdrawalService(
             return;
         }
 
-        await SettleCancelledAsync(
-            job, "The source closed the key and holds no record of accepting it (an opted-in request to the same instance).",
-            release: false, cancellationToken);
+        if (!await jobs.TrySettleWithdrawalWithoutReceiptAsync(
+                job, provider.Version,
+                "The source closed the key and holds no record of accepting it (an opted-in request to the same instance).",
+                clock.UtcNow, cancellationToken))
+        {
+            await RetryLaterAsync(
+                job, "The source registration changed during withdrawal. A fresh answer is needed to confirm that no job " +
+                "was accepted; the format stays held.", BackOff(job.WithdrawalAttempts + 1), cancellationToken);
+            return;
+        }
+
+        await RecordSettlementAsync(job, cancellationToken);
     }
 
     private const string CannotWithdrawYet =
@@ -438,6 +429,11 @@ public sealed class ProviderJobWithdrawalService(
     private async Task FinishAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)
     {
         await jobs.SaveChangesAsync(cancellationToken);
+        await RecordSettlementAsync(job, cancellationToken);
+    }
+
+    private async Task RecordSettlementAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)
+    {
         if (claims is not null && job.LifecycleState == ProviderAcquisitionJobLifecycleState.Cancelled)
         {
             await claims.ReleaseForJobAsync(job.Id, cancellationToken);

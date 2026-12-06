@@ -1134,6 +1134,12 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("withdrawal_reason");
 
+                    b.Property<bool>("WithdrawalReceiptRecovered")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("withdrawal_receipt_recovered");
+
                     b.Property<DateTimeOffset?>("WithdrawalRequestedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("withdrawal_requested_at_utc");

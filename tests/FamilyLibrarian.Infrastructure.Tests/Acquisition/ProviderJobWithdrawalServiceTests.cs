@@ -399,7 +399,7 @@ public sealed class ProviderJobWithdrawalServiceTests
         await context.Service.RecoverAsync(job, context.Provider, null, CancellationToken.None);
 
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold, "The original request may have been accepted.");
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         Assert.IsTrue(job.HoldsFormat(Now));
         StringAssert.Contains(job.WithdrawalEvidence, "cannot yet withdraw");
         Assert.AreEqual(Now.AddMinutes(15), job.NextPollAtUtc);
@@ -446,7 +446,7 @@ public sealed class ProviderJobWithdrawalServiceTests
         await context.Service.RecoverAsync(job, context.Provider, null, CancellationToken.None);
 
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         Assert.AreEqual(Now.AddSeconds(15), job.NextPollAtUtc);
         Assert.IsEmpty(context.WithdrawRequests);
     }
@@ -471,7 +471,7 @@ public sealed class ProviderJobWithdrawalServiceTests
         await context.Service.RecoverAsync(job, context.Provider, null, CancellationToken.None);
 
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         Assert.IsTrue(job.HoldsFormat(Now));
         Assert.AreEqual(Now.AddSeconds(15), job.NextPollAtUtc);
         Assert.IsNotNull(job.WithdrawalEvidence);
@@ -637,19 +637,19 @@ public sealed class ProviderJobWithdrawalServiceTests
     }
 
     [TestMethod]
-    public async Task ARecoveredJobOnALaterPassKeepsTheDoubtTheEarlierPassAlreadyHad()
+    public async Task ARecoveredJobOnALaterPassKeepsUncertaintyReportedForThatJob()
     {
-        // A prior pass already established the add was in doubt (the hold is Unconfirmed before this recovery): silence from
-        // the source does not erase it, whatever the source names.
+        ProviderAuthorizationState? authorization = ProviderAuthorizationState.Uncertain;
         var context = new Context
         {
             OnWithdraw = _ => new ExternalProviderAcquireWithdrawal("provider-job"),
-            OnStatus = _ => Status(ProviderAcquisitionJobLifecycleState.Cancelled, null)
+            OnStatus = _ => Status(ProviderAcquisitionJobLifecycleState.Cancelled, authorization)
         };
         var job = UnsubmittedPendingJob(optIn: true, instanceId: "instance-a");
-        job.RecordFormatHold(ProviderJobFormatHold.Unconfirmed, null, Now.AddMinutes(-1));
 
         await context.Service.RecoverAsync(job, context.Provider, null, CancellationToken.None);
+        authorization = null;
+        await context.Service.ProcessAsync(job, context.Provider, null, CancellationToken.None);
 
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
         Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
@@ -707,7 +707,7 @@ public sealed class ProviderJobWithdrawalServiceTests
         await context.Service.AbandonAsync(job, CancellationToken.None);
 
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         Assert.IsTrue(job.HoldsFormat(Now.AddDays(30)));
         StringAssert.Contains(job.WithdrawalEvidence, "removed");
         Assert.AreEqual(Now.AddMinutes(15), job.NextPollAtUtc);
@@ -717,7 +717,7 @@ public sealed class ProviderJobWithdrawalServiceTests
     private static void AssertStillPendingAndHeld(ProviderAcquisitionJob job)
     {
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
-        Assert.AreEqual(ProviderJobFormatHold.Unconfirmed, job.FormatHold);
+        Assert.IsTrue(job.IsWithdrawalRecoveryPending);
         Assert.IsTrue(job.HoldsFormat(Now.AddDays(30)));
         Assert.IsNull(job.ProviderJobId);
         Assert.AreNotEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
@@ -828,6 +828,13 @@ public sealed class ProviderJobWithdrawalServiceTests
             {
                 Owner.Saves++;
                 return Task.CompletedTask;
+            }
+
+            if (targetMethod?.Name == nameof(IProviderAcquisitionJobStore.TrySettleWithdrawalWithoutReceiptAsync))
+            {
+                ((ProviderAcquisitionJob)args![0]!).SettleWithdrawalCancelled((string)args[2]!, (DateTimeOffset)args[3]!);
+                Owner.Saves++;
+                return Task.FromResult(true);
             }
 
             throw new AssertFailedException($"{targetMethod?.Name} is not expected.");

@@ -78,6 +78,10 @@ public interface IProviderAcquisitionJobStore
     Task<IReadOnlyList<ProviderJobWithoutDemand>> ListWithoutDemandAsync(int maximumCount, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<ProviderJobWithoutDemand>>([]);
 
+    /// <summary>Settles the withdrawal atomically with checking the source registration used for the no-receipt reply.</summary>
+    Task<bool> TrySettleWithdrawalWithoutReceiptAsync(
+        ProviderAcquisitionJob job, uint providerVersion, string evidence, DateTimeOffset atUtc, CancellationToken cancellationToken);
+
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }
 
