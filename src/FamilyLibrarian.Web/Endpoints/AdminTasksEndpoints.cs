@@ -109,6 +109,9 @@ internal static class AdminTasksEndpoints
         }
     }
 
+    internal static FamilyLibrarian.Contracts.Requests.AdminAttentionCountsResponse ToCounts(FormatAttentionCounts counts) =>
+        new(counts.Total, counts.Approval, counts.MatchReview, counts.PublishingFailure, counts.ReadinessAction);
+
     private static async Task<IResult> GetTasksAsync(
         BookRequestService requests,
         IProviderAttemptRepository providerAttempts,
@@ -153,7 +156,8 @@ internal static class AdminTasksEndpoints
                 Response = new FamilyLibrarian.Contracts.Requests.AdminBookRequestResponse(
                     RequestEndpoints.ToRequestResponse(
                         request.Request,
-                        BookRequestService.AdminTransitionsFrom(request.Request.Status)),
+                        BookRequestService.AdminTransitionsFrom(request.Request.Status),
+                        administrator: true),
                     request.RequesterDisplayName,
                     request.RequesterEmail,
                     request.StatusHistory.Select(history => new FamilyLibrarian.Contracts.Requests.BookRequestStatusHistoryResponse(
@@ -203,7 +207,7 @@ internal static class AdminTasksEndpoints
 
         var summary = new AdminTaskSummaryResponse(
             requestResponses.Count(item => item.Request.Request.IsActive),
-            requestResponses.Count(item => item.Request.Request.Status == FamilyLibrarian.Domain.Requests.RequestStatus.NeedsReview),
+            ToCounts(FormatAttentionCounts.From(requestList.Select(item => item.Request))),
             activeSecurityList.Count(entry => entry.Asset.StorageState is
                 FamilyLibrarian.Domain.Acquisition.MediaAssetStorageState.Quarantine or
                 FamilyLibrarian.Domain.Acquisition.MediaAssetStorageState.Processing or

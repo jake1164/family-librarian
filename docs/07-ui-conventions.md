@@ -100,6 +100,26 @@ the same status chips (`MediaTypeVisuals.LibraryImportColor`, `AudiobookshelfDel
 Kindle row is the same `Delivery/KindleAttemptCard.razor` as in current work, so **Resend to Kindle** asks for the same
 confirmation in both places. A history row never offers **Retry publishing** or **Recheck**: those belong to unresolved work.
 
+## Needs attention
+
+Tasks and the request queue share one definition of "this format needs an administrator". It is decided on the server,
+per requested format, by `RequestFormatLifecycle` (extending `RequestFormatProgress`) from facts already stored; nothing is
+persisted and no page derives it. A format is counted once however many candidates it has, and an ebook and an audiobook
+are always separate. The queue's **Needs attention** filter and the Tasks **Needs approval** / **Needs attention** counts
+read the same projection, so a count and its list agree.
+
+Reasons (the queue's reason filters): **Approval** (a copy or provider offer waits for approval), **Review** (a person must
+choose or identify a copy), **Publishing** (a received file failed to publish; retrying reuses it) and **Source action** (a
+provider step only a person can take, or a paused/failed acquisition). Each reason has one supported action, drawn by
+`Requests/FormatAttentionLine.razor`.
+
+What never counts: routine waiting, an approval already recorded (**Approved, waiting**), an automatic condition the source
+explains, an uncertain submission being reconciled (**Confirming with source**), copies all blocked by source policy
+(**Blocked by source policy**, with reasons and no action), and a requester's open question. These stay blue or neutral.
+Chip colour keeps its single meaning: amber is an administrator action, blue is the system working. A requester only ever
+sees generic wording (**A librarian is reviewing this** or **This is being arranged**); approval, policy, hold and source
+facts are administrator-only and travel only in the administrator's responses.
+
 ## Availability badges are a separate vocabulary from status
 
 A search-result availability badge (`AvailabilityBadges` in

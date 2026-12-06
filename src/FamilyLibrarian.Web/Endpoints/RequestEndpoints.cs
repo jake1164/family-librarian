@@ -216,7 +216,8 @@ internal static class RequestEndpoints
     /// </summary>
     internal static BookRequestResponse ToRequestResponse(
         BookRequestView request,
-        IReadOnlyList<RequestStatus>? availableTransitions = null) => new(
+        IReadOnlyList<RequestStatus>? availableTransitions = null,
+        bool administrator = false) => new(
         request.Id,
         request.WorkId,
         request.WorkTitle,
@@ -232,7 +233,9 @@ internal static class RequestEndpoints
                 format.Status.ToString(),
                 format.Progress?.Code,
                 format.Progress?.Description,
-                format.ExternalActionUri?.ToString()))
+                format.ExternalActionUri?.ToString(),
+                // The attention detail names sources and policy; it is the administrator's own view only.
+                administrator ? ToAttentionResponse(format.Attention) : null))
             .ToArray(),
         request.RequesterNote,
         request.AdminNote,
@@ -266,6 +269,20 @@ internal static class RequestEndpoints
                 needsReview.Reason, needsReview.QuestionKind?.ToString(), needsReview.QuestionFormatId,
                 needsReview.CanAnswer, needsReview.WaitingForRequesterCount, needsReview.CanSavePreference)
             : null);
+
+    internal static FormatAttentionResponse? ToAttentionResponse(FormatAttentionView? attention) =>
+        attention is null
+            ? null
+            : new(
+                attention.Code,
+                attention.Attention.ToString(),
+                attention.Reason == RequestAttentionReason.None ? null : attention.Reason.ToString(),
+                attention.AdminText,
+                attention.Label,
+                attention.ActionableCandidateCount,
+                attention.BlockedCandidateCount,
+                attention.SourceNames ?? [],
+                attention.BlockedReasons ?? []);
 
     // Plain language for a family, not the enum name. The status itself travels
     // separately so the client never has to parse this sentence.

@@ -192,11 +192,8 @@ public sealed class SupervisedSearchService(
     /// being cancelled or closed. Coming back from a review is not a new cycle.
     /// </summary>
     internal static DateTimeOffset CycleStartedAtUtc(BookRequest request) =>
-        request.StatusHistory
-            .Where(entry => entry.ToStatus == RequestStatus.PendingAcquisition &&
-                entry.FromStatus is not (RequestStatus.NeedsReview or RequestStatus.PendingAcquisition))
-            .Select(entry => (DateTimeOffset?)entry.OccurredAtUtc)
-            .Max() ?? request.RequestedAtUtc;
+        SupervisedSearchRules.CycleStartedAtUtc(
+            request.RequestedAtUtc, request.StatusHistory.Select(entry => (entry.FromStatus, entry.ToStatus, entry.OccurredAtUtc)));
 
     /// <summary>
     /// A person's open decision about this format holds an automatic search: an unanswered requester question, or a
@@ -342,8 +339,7 @@ public sealed class SupervisedSearchService(
 
     private async Task<ExternalProvider[]> ListSupervisedProvidersAsync(CancellationToken cancellationToken) =>
         (await providers.ListEnabledAsync(cancellationToken))
-            .Where(provider => provider.FallbackSearchEnabled &&
-                ProviderInteractionFeatures.SupportsFallbackSearch(provider))
+            .Where(SupervisedSearchRules.IsSearchable)
             .ToArray();
 
     private async Task<bool> SearchAsync(

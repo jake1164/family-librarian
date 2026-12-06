@@ -111,7 +111,33 @@ public sealed record BookRequestFormatResponse(
     string Status,
     string? ProgressCode = null,
     string? ProgressDescription = null,
-    string? ExternalActionUri = null);
+    string? ExternalActionUri = null,
+    FormatAttentionResponse? Attention = null);
+
+/// <summary>
+/// Administrator-only: who has to act on one requested format and why. Never present in a requester's response, where a
+/// format carries only generic progress.
+/// </summary>
+/// <param name="State"><c>None</c>, <c>Administrator</c> or <c>Requester</c>. Only <c>Administrator</c> is counted.</param>
+/// <param name="Reason">
+/// For an administrator: <c>Approval</c>, <c>MatchReview</c>, <c>PublishingFailure</c> or <c>ReadinessAction</c>.
+/// </param>
+/// <param name="ActionableCandidateCount">Copies that could be approved now. The format is counted once however many.</param>
+/// <param name="BlockedCandidateCount">Copies found that a source's policy blocks. They are never an approval.</param>
+public sealed record FormatAttentionResponse(
+    string Code,
+    string State,
+    string? Reason,
+    string AdminText,
+    string? Label,
+    int ActionableCandidateCount,
+    int BlockedCandidateCount,
+    IReadOnlyList<string> SourceNames,
+    IReadOnlyList<string> BlockedReasons);
+
+/// <summary>Formats needing an administrator, split by why. Each affected format is counted once.</summary>
+public sealed record AdminAttentionCountsResponse(
+    int Total, int Approval, int MatchReview, int PublishingFailure, int ReadinessAction);
 
 public sealed record BookRequestListResponse(
     IReadOnlyList<BookRequestResponse> Active,
@@ -139,7 +165,7 @@ public sealed record AdminActiveAcquisitionResponse(
 /// identity or provider credentials.
 /// </summary>
 public sealed record AdminRequestAttentionResponse(
-    int NeedsReviewCount,
+    AdminAttentionCountsResponse NeedsAttention,
     IReadOnlyList<AdminProviderIssueResponse> ProviderIssues,
     IReadOnlyList<AdminProviderInteractionAttentionResponse> WaitingProviderInteractions);
 

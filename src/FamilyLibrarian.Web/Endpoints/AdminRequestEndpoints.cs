@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Application.Catalog;
@@ -54,11 +55,42 @@ internal static class AdminRequestEndpoints
             AcquireDirectAsync);
     }
 
+    /// <summary>
+    /// The only reasons the queue can be filtered by, by name. <c>Enum.TryParse</c> is deliberately not used for this:
+    /// it also accepts numbers ("1") and comma-separated combinations ("Approval,MatchReview"), neither of which is part
+    /// of the filter's contract. Names are matched whole and without regard to case; padding is not forgiven.
+    /// </summary>
+    private static readonly FrozenDictionary<string, RequestAttentionReason> AttentionFilterReasons =
+        new Dictionary<string, RequestAttentionReason>(StringComparer.OrdinalIgnoreCase)
+        {
+            [nameof(RequestAttentionReason.Approval)] = RequestAttentionReason.Approval,
+            [nameof(RequestAttentionReason.MatchReview)] = RequestAttentionReason.MatchReview,
+            [nameof(RequestAttentionReason.PublishingFailure)] = RequestAttentionReason.PublishingFailure,
+            [nameof(RequestAttentionReason.ReadinessAction)] = RequestAttentionReason.ReadinessAction
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
     private static async Task<IResult> ListAdminRequestsAsync(
         string? status,
+        string? attention,
         BookRequestService requests,
         CancellationToken cancellationToken)
     {
+        // The Needs attention filter: "any", or one reason. Server-side, so the list always agrees with the counts.
+        RequestAttentionReason? reason = null;
+        var filterByAttention = !string.IsNullOrWhiteSpace(attention);
+        if (filterByAttention && !string.Equals(attention, "any", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!AttentionFilterReasons.TryGetValue(attention!, out var parsedReason))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["attention"] = ["Use any, Approval, MatchReview, PublishingFailure or ReadinessAction."]
+                });
+            }
+
+            reason = parsedReason;
+        }
+
         RequestStatus? requestedStatus = null;
         if (!string.IsNullOrWhiteSpace(status))
         {
@@ -74,7 +106,14 @@ internal static class AdminRequestEndpoints
             requestedStatus = parsed;
         }
 
-        var queue = await requests.ListForAdminAsync(requestedStatus, cancellationToken);
+        var queue = filterByAttention && requestedStatus is null
+            ? await requests.ListOpenForAdminAsync(cancellationToken)
+            : await requests.ListForAdminAsync(requestedStatus, cancellationToken);
+        if (filterByAttention)
+        {
+            queue = queue.Where(item => item.Request.Formats.Any(format => FormatAttentionCounts.Matches(format, reason))).ToArray();
+        }
+
         return Results.Ok(new AdminBookRequestListResponse(
             queue.Select(ToAdminRequestResponse).ToArray()));
     }
@@ -344,7 +383,7 @@ internal static class AdminRequestEndpoints
     private const int RecentAttemptWindow = 300;
 
     private static async Task<IResult> GetAttentionAsync(
-        IRequestRepository requests,
+        BookRequestService requests,
         IProviderAttemptRepository attempts,
         IProviderRegistry registry,
         IExternalProviderStore externalProviders,
@@ -356,7 +395,8 @@ internal static class AdminRequestEndpoints
         // All stores here are scoped over the same AppDbContext. EF Core does
         // not allow concurrent operations on that context, so keep these small
         // administrative projections sequential rather than fanning them out.
-        var needsReviewCount = await requests.CountForAdminAsync(RequestStatus.NeedsReview, cancellationToken);
+        // The same projection the queue filter and Tasks read: a format counts once, and routine waiting never does.
+        var needsAttention = FormatAttentionCounts.From((await requests.ListOpenForAdminAsync(cancellationToken)).Select(item => item.Request));
         var recentAttempts = await attempts.ListRecentForHealthAsync(RecentAttemptWindow, cancellationToken);
         var registeredExternalProviders = await externalProviders.ListAsync(cancellationToken);
         var waitingInteractions = await providerInteractions.ListAsync(currentUser.UserId, cancellationToken);
@@ -403,7 +443,8 @@ internal static class AdminRequestEndpoints
                 interaction.IsClaimedByCurrentUser))
             .ToArray();
 
-        return Results.Ok(new AdminRequestAttentionResponse(needsReviewCount, providerIssues, providerInteractionsWaiting));
+        return Results.Ok(new AdminRequestAttentionResponse(
+            AdminTasksEndpoints.ToCounts(needsAttention), providerIssues, providerInteractionsWaiting));
     }
 
     private static async Task<IResult> ListProviderAttemptsAsync(
@@ -831,7 +872,8 @@ internal static class AdminRequestEndpoints
         RequestEndpoints.ToRequestResponse(
             request.Request,
             BookRequestService.AdminTransitionsFrom(request.Request.Status)
-                .Where(status => !request.Request.RequiresManualFulfillment || status != RequestStatus.PendingAcquisition).ToArray()),
+                .Where(status => !request.Request.RequiresManualFulfillment || status != RequestStatus.PendingAcquisition).ToArray(),
+            administrator: true),
         request.RequesterDisplayName,
         request.RequesterEmail,
         request.StatusHistory

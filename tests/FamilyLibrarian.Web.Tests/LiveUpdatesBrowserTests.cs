@@ -142,7 +142,7 @@ public sealed class LiveUpdatesBrowserTests
         Assert.IsTrue(await page.EvaluateAsync<bool>("Boolean(document.querySelector('#tasks-requests').compareDocumentPosition(document.querySelector('#tasks-sources-now')) & Node.DOCUMENT_POSITION_FOLLOWING)"));
         (string Label, string Target)[] jumps =
         [
-            ("Active requests", "tasks-requests"), ("Needs review", "tasks-requests"),
+            ("Active requests", "tasks-requests"), ("Needs attention", "tasks-attention"),
             ("In security pipeline", "tasks-security"), ("Source attention", "tasks-source"),
             ("Publishing attention", "tasks-publishing"), ("Source status", "tasks-sources-now")
         ];

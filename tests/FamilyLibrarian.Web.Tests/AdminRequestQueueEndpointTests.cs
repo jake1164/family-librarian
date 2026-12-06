@@ -177,7 +177,8 @@ public sealed class AdminRequestQueueEndpointTests
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         var attention = await response.Content.ReadFromJsonAsync<AdminRequestAttentionResponse>();
         Assert.IsNotNull(attention);
-        Assert.IsTrue(attention.NeedsReviewCount >= 1);
+        Assert.IsTrue(attention.NeedsAttention.Total >= 1);
+        Assert.IsTrue(attention.NeedsAttention.MatchReview >= 1);
         var sourceIssue = attention.ProviderIssues.Single(issue => issue.ProviderId == "gutendex");
         Assert.AreEqual("Project Gutenberg", sourceIssue.DisplayName);
         Assert.AreEqual("Operational", sourceIssue.IssueKind);

@@ -61,7 +61,7 @@
                     @foreach (var format in request.Request.Formats)
                     {
                         <FormatStatusChip MediaType="@format.MediaType" Status="@format.Status"
-                                           ProgressCode="@FormatProgressCode(format)"
+                                           ProgressCode="@format.ProgressCode"
                                            ProgressDescription="@FormatDescription(format)"
                                            ExternalActionUri="@format.ExternalActionUri" />
                     }
@@ -72,6 +72,10 @@
                         @activity.Stage from @activity.ProviderDisplayName for @FormatName(activity.RequestFormatId)
                         since @activity.StartedAtUtc.ToLocalTime().ToString("t").
                     </MudText>
+                }
+                @foreach (var format in request.Request.Formats)
+                {
+                    <FormatAttentionLine RequestId="RequestId" Format="@format" ShowAction="false" />
                 }
                 @if (!ActiveForRequest.Any())
                 {
@@ -468,19 +472,9 @@
     private string? RequestLabel =>
         request is null ? null : RequestProgressLabels.For(request.Request, ActiveForRequest.Any());
 
-    private bool HasReviewCandidates(Guid formatId) =>
-        request?.Request.Status == "NeedsReview" &&
-        request.ReviewCandidates?.Any(candidate => candidate.RequestFormatId == formatId) == true;
-
-    private string? FormatProgressCode(BookRequestFormatResponse format) =>
-        HasReviewCandidates(format.FormatId) ? "AwaitingApproval" : format.ProgressCode;
-
     private string? FormatDescription(BookRequestFormatResponse format) =>
-        ActiveAcquisitions.FirstOrDefault(activity => activity.RequestFormatId == format.FormatId) is { } activity
-            ? AdminAcquisitionProgressText.Describe(activity)
-            : HasReviewCandidates(format.FormatId) ? "Source review needed"
-            : waitingInteraction?.RequestFormatId == format.FormatId ? "Provider action needed"
-            : format.ProgressDescription ?? (format.Status == "Requested" ? "Awaiting next check" : null);
+        AdminFormatPresentation.Description(
+            format, ActiveAcquisitions.FirstOrDefault(activity => activity.RequestFormatId == format.FormatId));
 
     private sealed record AttemptGroup(BookRequestFormatResponse? Format, IReadOnlyList<ProviderAttemptResponse> Attempts);
 

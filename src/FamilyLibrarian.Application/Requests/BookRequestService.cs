@@ -296,6 +296,16 @@ public sealed class BookRequestService(
         CancellationToken cancellationToken) =>
         repository.ListForAdminAsync(status, cancellationToken);
 
+    /// <summary>
+    /// Every request that is still open: the only ones a format can need an administrator for. Needs attention counts and
+    /// its reason filters read this one list.
+    /// </summary>
+    public async Task<IReadOnlyList<AdminBookRequestView>> ListOpenForAdminAsync(CancellationToken cancellationToken) =>
+    [
+        .. await repository.ListForAdminAsync(RequestStatus.PendingAcquisition, cancellationToken),
+        .. await repository.ListForAdminAsync(RequestStatus.NeedsReview, cancellationToken)
+    ];
+
     /// <summary>Loads a request and its status history for administrative review.</summary>
     public Task<AdminBookRequestView?> GetForAdminAsync(
         Guid requestId,

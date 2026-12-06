@@ -39,4 +39,22 @@ public sealed class RequestProgressLabelsTests
     [DataRow("Cancelled")]
     public void OnlyARequestStillBeingAcquiredHasALabel(string status) =>
         Assert.IsNull(RequestProgressLabels.For(Request(status, "AcquisitionInProgress"), hasActiveAcquisition: true));
+
+    [TestMethod]
+    [DataRow("Administrator", "Needs attention")]
+    [DataRow("None", "Awaiting next check")]
+    [DataRow("Requester", "Awaiting next check")]
+    public void AFormatThatNeedsAnAdministratorMakesTheRequestNeedAttentionNotAwaitingACheck(string state, string expected)
+    {
+        var request = Request("PendingAcquisition", "AwaitingApproval") with
+        {
+            Formats =
+            [
+                new BookRequestFormatResponse(Guid.NewGuid(), "Ebook", "Requested", "AwaitingApproval", "Needs approval", null,
+                    new FormatAttentionResponse("AwaitingApproval", state, state == "Administrator" ? "Approval" : null, "x", "Needs approval", 1, 0, [], []))
+            ]
+        };
+
+        Assert.AreEqual(expected, RequestProgressLabels.For(request, hasActiveAcquisition: false));
+    }
 }

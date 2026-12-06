@@ -20,13 +20,22 @@ public static class RequestProgressLabels
         "AwaitingLibraryVerification"
     };
 
-    /// <summary>"Working" or "Awaiting next check" for a request still being acquired; null for any other status.</summary>
+    /// <summary>
+    /// "Needs attention" when the server says a format needs an administrator, otherwise "Working" or "Awaiting next
+    /// check" for a request still being acquired; null for any other status. A request with an approvable copy must not
+    /// read "Awaiting next check" beside its own "Needs approval" format.
+    /// </summary>
     public static string? For(BookRequestResponse request, bool hasActiveAcquisition)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.Status != "PendingAcquisition")
         {
             return null;
+        }
+
+        if (request.Formats.Any(format => format.Attention is { State: "Administrator" }))
+        {
+            return "Needs attention";
         }
 
         return hasActiveAcquisition || request.Formats.Any(format => format.ProgressCode is { } code && WorkingCodes.Contains(code))

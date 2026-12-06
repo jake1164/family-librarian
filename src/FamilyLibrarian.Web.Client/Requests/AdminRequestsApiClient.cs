@@ -18,7 +18,7 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
         CancellationToken cancellationToken = default) =>
         await httpClient.GetFromJsonAsync<AdminRequestAttentionResponse>(
             "api/v1/admin/requests/attention", cancellationToken)
-        ?? new AdminRequestAttentionResponse(0, [], []);
+        ?? new AdminRequestAttentionResponse(new AdminAttentionCountsResponse(0, 0, 0, 0, 0), [], []);
 
     /// <summary>This request's own waiting provider interaction, or null if none is waiting.</summary>
     public Task<ProviderInteractionResponse?> GetProviderInteractionAsync(
@@ -27,13 +27,27 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
         httpClient.GetFromJsonAsync<ProviderInteractionResponse>(
             $"api/v1/admin/requests/{requestId}/provider-interaction", cancellationToken);
 
+    /// <param name="attention">
+    /// <c>any</c> or one Needs attention reason (<c>Approval</c>, <c>MatchReview</c>, <c>PublishingFailure</c>,
+    /// <c>ReadinessAction</c>); the server filters so the list always agrees with the counts.
+    /// </param>
     public async Task<IReadOnlyList<AdminBookRequestResponse>> GetQueueAsync(
         string? status,
+        string? attention = null,
         CancellationToken cancellationToken = default)
     {
-        var path = string.IsNullOrWhiteSpace(status)
-            ? "api/v1/admin/requests/"
-            : $"api/v1/admin/requests/?status={Uri.EscapeDataString(status)}";
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            query.Add($"status={Uri.EscapeDataString(status)}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(attention))
+        {
+            query.Add($"attention={Uri.EscapeDataString(attention)}");
+        }
+
+        var path = query.Count == 0 ? "api/v1/admin/requests/" : $"api/v1/admin/requests/?{string.Join('&', query)}";
         var response = await httpClient.GetFromJsonAsync<AdminBookRequestListResponse>(path, cancellationToken);
         return response?.Requests ?? [];
     }

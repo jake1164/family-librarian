@@ -34,7 +34,7 @@ public sealed record AdminTasksResponse(
 
 public sealed record AdminTaskSummaryResponse(
     int ActiveRequests,
-    int NeedsReview,
+    AdminAttentionCountsResponse NeedsAttention,
     int SecurityAttention,
     int SourceAttention,
     int PublishingAttention);

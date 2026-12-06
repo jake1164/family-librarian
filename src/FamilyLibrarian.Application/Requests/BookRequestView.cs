@@ -60,7 +60,8 @@ public sealed record RequestFormatView(
     RequestMediaType MediaType,
     RequestFormatStatus Status,
     RequestFormatProgressView? Progress = null,
-    Uri? ExternalActionUri = null);
+    Uri? ExternalActionUri = null,
+    FormatAttentionView? Attention = null);
 
 /// <summary>
 /// The viewer's own most recent Kindle delivery attempt for this request --

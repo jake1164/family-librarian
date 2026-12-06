@@ -1,5 +1,6 @@
 using FamilyLibrarian.Application.Publishing;
 using FamilyLibrarian.Application.Acquisition;
+using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Domain.Acquisition;
 using FamilyLibrarian.Domain.Delivery;
@@ -14,6 +15,7 @@ public sealed class RequestRepository(
     AppDbContext database,
     ICwaSettingsStore cwaSettingsStore,
     IAudiobookshelfSettingsStore audiobookshelfSettingsStore,
+    IProviderRegistry providerRegistry,
     AcquisitionPreferenceService? preferences = null) : IRequestRepository, IBookRequestFulfillmentStore
 {
     public Task<bool> WorkExistsAsync(Guid workId, CancellationToken cancellationToken) =>
@@ -275,12 +277,19 @@ public sealed class RequestRepository(
     /// </summary>
     private Task<IReadOnlyList<BookRequestView>> AddRequesterProgressAsync(
         IReadOnlyList<BookRequestView> requests,
-        CancellationToken cancellationToken) => AddRequesterProgressAsync(requests, null, cancellationToken);
+        CancellationToken cancellationToken) => AddRequesterProgressAsync(requests, null, cancellationToken, administrator: true);
 
+    /// <param name="administrator">
+    /// Whether the views are the administrator's. The same lifecycle is projected either way; an administrator's format
+    /// keeps its attention and administrator wording, a requester's gets generic wording and no attention.
+    /// </param>
     private async Task<IReadOnlyList<BookRequestView>> AddRequesterProgressAsync(
-        IReadOnlyList<BookRequestView> requests, Guid? viewerId, CancellationToken cancellationToken) =>
-        await ApplyAwaitingSourceAsync(
-            await AddWorkflowProgressAsync(requests, viewerId, cancellationToken), cancellationToken);
+        IReadOnlyList<BookRequestView> requests, Guid? viewerId, CancellationToken cancellationToken,
+        bool administrator = false) =>
+        await new RequestFormatLifecycleLoader(database, providerRegistry).ApplyAsync(
+            await ApplyAwaitingSourceAsync(
+                await AddWorkflowProgressAsync(requests, viewerId, cancellationToken), cancellationToken),
+            administrator, cancellationToken);
 
     /// <summary>A format no source has yet: say so, rather than leaving it looking untouched or still on its last copy.</summary>
     private async Task<IReadOnlyList<BookRequestView>> ApplyAwaitingSourceAsync(
