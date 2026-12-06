@@ -76,6 +76,7 @@
                 @foreach (var format in request.Request.Formats)
                 {
                     <FormatAttentionLine RequestId="RequestId" Format="@format" ShowAction="false" />
+                    <FormatWithdrawalLine RequestId="RequestId" Format="@format" Retried="@(() => LoadAsync(preserveDraft: true))" />
                 }
                 @if (!ActiveForRequest.Any())
                 {

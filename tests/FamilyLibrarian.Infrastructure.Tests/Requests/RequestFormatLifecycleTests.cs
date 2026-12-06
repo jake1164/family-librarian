@@ -28,9 +28,13 @@ public sealed class RequestFormatLifecycleTests
         int supervised = 0,
         int blocked = 0,
         string[]? sources = null,
-        string[]? reasons = null) =>
+        string[]? reasons = null,
+        bool withdrawing = false,
+        bool unconfirmed = false,
+        int attempts = 0) =>
         new(id ?? Guid.NewGuid(), request, format, question, artifact, job, phase, interaction, message, hold,
-            review, review > 0 ? sources : null, supervised, blocked, supervised > 0 ? sources : null, reasons);
+            review, review > 0 ? sources : null, supervised, blocked, supervised > 0 ? sources : null, reasons,
+            withdrawing, unconfirmed, attempts);
 
     [TestMethod]
     public void OnlyBlockedCandidatesHaveReasonsButNothingToApprove()
@@ -186,6 +190,68 @@ public sealed class RequestFormatLifecycleTests
         StringAssert.Contains(result.AdminText, "cancelling cannot recall");
         Assert.DoesNotContain("cancelled", result.AdminText.Replace("cancelling", string.Empty), StringComparison.OrdinalIgnoreCase,
             "A withdrawal must never read as a successful cancellation while the outcome is unknown.");
+    }
+
+    [TestMethod]
+    [DataRow(RequestStatus.Cancelled, RequestFormatStatus.Cancelled)]
+    [DataRow(RequestStatus.NotAvailable, RequestFormatStatus.NotAvailable)]
+    [DataRow(RequestStatus.Available, RequestFormatStatus.Available)]
+    public void AWithdrawalAwaitingTheSourceOutlivesTheClosedRequestAsAQuietRetryableFact(
+        RequestStatus request, RequestFormatStatus format)
+    {
+        var result = RequestFormatLifecycle.Project(
+            null, Facts(request: request, format: format, job: ProviderAcquisitionJobLifecycleState.Running,
+                withdrawing: true, attempts: 3));
+
+        Assert.AreEqual(RequestFormatLifecycle.WithdrawalPending, result.Code);
+        Assert.AreEqual(RequestAttention.None, result.Attention, "It retries by itself; it is never administrator work.");
+        Assert.IsTrue(result.CanRetryWithdrawal);
+        StringAssert.Contains(result.AdminText, "3 times");
+        Assert.AreEqual("Withdrawal pending", result.Label);
+    }
+
+    [TestMethod]
+    public void AWithdrawalWhoseAddIsInDoubtIsReconciledAndSaysItCannotBeRecalled()
+    {
+        var open = RequestFormatLifecycle.Project(
+            null, Facts(job: ProviderAcquisitionJobLifecycleState.Running, hold: ProviderJobFormatHold.Unconfirmed,
+                withdrawing: true, unconfirmed: true, supervised: 2));
+        var closed = RequestFormatLifecycle.Project(
+            null, Facts(request: RequestStatus.Cancelled, format: RequestFormatStatus.Cancelled,
+                job: ProviderAcquisitionJobLifecycleState.Running, hold: ProviderJobFormatHold.Unconfirmed,
+                withdrawing: true, unconfirmed: true));
+
+        Assert.AreEqual(RequestFormatLifecycle.PendingReconciliation, open.Code, "Still an open request: the agreed code.");
+        Assert.AreEqual(RequestFormatLifecycle.WithdrawalPending, closed.Code, "A closed request has no reconciliation story to tell a requester.");
+        foreach (var result in new[] { open, closed })
+        {
+            Assert.AreEqual(RequestAttention.None, result.Attention);
+            Assert.AreEqual(0, result.ActionableCandidateCount, "Nothing competing is offered while the add is in doubt.");
+            StringAssert.Contains(result.AdminText, "cannot recall");
+            Assert.IsTrue(result.CanRetryWithdrawal);
+        }
+    }
+
+    [TestMethod]
+    public void ARequesterNeverLearnsOfAWithdrawalOrItsReconciliation()
+    {
+        var closed = RequestFormatLifecycle.Project(
+            null, Facts(request: RequestStatus.Cancelled, format: RequestFormatStatus.Cancelled,
+                job: ProviderAcquisitionJobLifecycleState.Running, withdrawing: true));
+        var cancelledBase = new RequestFormatProgressView("Cancelled", "Cancelled.");
+
+        var forRequester = RequestFormatLifecycle.ForRequester(cancelledBase, closed);
+
+        Assert.AreSame(cancelledBase, forRequester, "The requester keeps what they were already shown.");
+    }
+
+    [TestMethod]
+    public void WithoutAWithdrawalNothingIsRetryable()
+    {
+        var result = RequestFormatLifecycle.Project(
+            null, Facts(job: ProviderAcquisitionJobLifecycleState.Running, hold: ProviderJobFormatHold.Unconfirmed));
+
+        Assert.IsFalse(result.CanRetryWithdrawal, "An ordinary uncertain add is reconciled by the source, not retried by us.");
     }
 
     [TestMethod]

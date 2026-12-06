@@ -940,8 +940,21 @@ public sealed class ExternalProviderFulfilledFormatCancellationEndpointTests
         {
             var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var job = await database.ProviderAcquisitionJobs.SingleAsync(entity => entity.RequestId == request.Id);
+            // Nothing is ended on the strength of the request: the withdrawal is recorded and the provider's own report decides.
+            Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
+            Assert.AreEqual(ProviderJobWithdrawalReason.FormatFulfilled, job.WithdrawalReason);
+            Assert.AreNotEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
+        }
+
+        await RetryLoopSupport.RunPollingAsync(factory);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var job = await database.ProviderAcquisitionJobs.SingleAsync(entity => entity.RequestId == request.Id);
+            Assert.AreEqual(ProviderJobWithdrawalState.Cancelled, job.WithdrawalState);
             Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
-            Assert.AreEqual(FulfilledFormatDownloadCancellation.ErrorCode, job.ErrorCode);
+            Assert.AreEqual(ProviderAcquisitionJob.WithdrawnErrorCode, job.ErrorCode);
             Assert.IsNull(job.NextPollAtUtc, "A cancelled job is never polled again.");
         }
 
@@ -1420,6 +1433,14 @@ file sealed class RetryLoopExternalProviderClient : IExternalProviderClient
         var isFailing = _jobCandidates.GetValueOrDefault(jobId) == FailingReference && !FailingJobDeliversWrongBook && !FailingJobDeliversSample;
         if (_jobCandidates.GetValueOrDefault(jobId) == FailingReference && FailingJobNeverFinishes)
         {
+            if (CancelledJobs.Contains(jobId))
+            {
+                // A provider that honours the cancel reports it, and that its add never happened.
+                return Task.FromResult(new ExternalProviderJobStatus(
+                    jobId, ProviderAcquisitionJobLifecycleState.Cancelled, Phase: null, Interaction: null, Progress: null,
+                    Error: null, PollAfterSeconds: null, new ProviderAuthorization(ProviderAuthorizationState.Ended)));
+            }
+
             return Task.FromResult(new ExternalProviderJobStatus(
                 jobId, ProviderAcquisitionJobLifecycleState.Queued, Phase: "resolving", Interaction: null, Progress: null,
                 Error: null, PollAfterSeconds: 0));

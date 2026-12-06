@@ -24,7 +24,8 @@ public sealed class ProviderInteractionService(
     IProviderInteractionClaimStore claimStore,
     IUserAccountStore accounts,
     IAuditWriter audit,
-    IClock clock)
+    IClock clock,
+    ProviderJobWithdrawalService? withdrawals = null)
 {
     /// <summary>
     /// <paramref name="forUserId"/> is the viewer, used only to set
@@ -143,6 +144,23 @@ public sealed class ProviderInteractionService(
 
         try
         {
+            if (command == ProviderInteractionCommand.Cancel &&
+                (job.IsWithdrawalPending || job.FormatHold == ProviderJobFormatHold.Unconfirmed) && withdrawals is not null)
+            {
+                // The source cannot yet say whether the download started, or a withdrawal is already waiting on it. A
+                // cancellation cannot recall a request already sent, and ending the job here would release its format and
+                // let a competing copy start. The request is saved and carried out; the source's report decides.
+                if (!await withdrawals.RequestAsync(job, ProviderJobWithdrawalReason.AdministratorCancelled, cancellationToken) &&
+                    job.RetryWithdrawalNow(clock.UtcNow))
+                {
+                    // Already saved earlier: this is an administrator asking for it to be tried again now. The job's
+                    // reservation is already held here, so it is rescheduled directly.
+                    await jobs.SaveChangesAsync(cancellationToken);
+                }
+
+                return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.WithdrawalPending);
+            }
+
             if (command == ProviderInteractionCommand.Cancel)
             {
                 await client.CancelAcquireAsync(provider.BaseUrl, apiKey, job.ProviderJobId, cancellationToken);
@@ -265,6 +283,10 @@ public enum ProviderInteractionCommandResult
     Expired,
     Unsupported,
     ProviderUnavailable,
+
+    /// <summary>The cancellation is saved and being carried out, but the source has not confirmed it yet.</summary>
+    WithdrawalPending,
+
     /// <summary>Another administrator holds a live claim (HUMAN-ACQ-1 D7). See <see cref="ProviderInteractionCommandOutcome.ClaimedByDisplayName"/>.</summary>
     ClaimedByAnother
 }

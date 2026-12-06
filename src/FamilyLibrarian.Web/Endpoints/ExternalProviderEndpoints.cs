@@ -25,6 +25,7 @@ internal static class ExternalProviderEndpoints
         adminExternalProviders.MapPut("/{id:guid}/enabled", SetExternalProviderEnabledAsync);
         adminExternalProviders.MapPut("/{id:guid}/recheck-schedule", SetExternalProviderRecheckScheduleAsync);
         adminExternalProviders.MapPut("/{id:guid}/automatic-attempt-limit", SetExternalProviderAutomaticAttemptLimitAsync);
+        adminExternalProviders.MapPut("/{id:guid}/history-continuity", SetExternalProviderHistoryContinuityAsync);
         adminExternalProviders.MapPut("/{id:guid}/confidence-level", SetExternalProviderConfidenceLevelAsync);
         adminExternalProviders.MapPut("/{id:guid}/fallback-search", SetExternalProviderFallbackSearchAsync);
         adminExternalProviders.MapPut("/{id:guid}/api-key", SetExternalProviderApiKeyAsync);
@@ -84,6 +85,11 @@ internal static class ExternalProviderEndpoints
         Guid id, SetExternalProviderAutomaticAttemptLimitRequest request, ExternalProviderAdminService service,
         CancellationToken cancellationToken) =>
         ToExternalProviderResult(await service.SetAutomaticAttemptLimitAsync(id, request.Limit, cancellationToken));
+
+    private static async Task<IResult> SetExternalProviderHistoryContinuityAsync(
+        Guid id, SetExternalProviderHistoryContinuityRequest request, ExternalProviderAdminService service,
+        CancellationToken cancellationToken) =>
+        ToExternalProviderResult(await service.SetHistoryContinuityAsync(id, request.Intact, cancellationToken));
 
     private static async Task<IResult> SetExternalProviderConfidenceLevelAsync(
         Guid id, SetExternalProviderConfidenceLevelRequest request, ExternalProviderAdminService service,
@@ -167,5 +173,6 @@ internal static class ExternalProviderEndpoints
             .Select(issue => new ExternalProviderHealthIssueResponse(issue.Operation, issue.Code, issue.Message))
             .ToList(),
         status.ConfidenceLevel, status.EbookConfidenceLevel, status.AudiobookConfidenceLevel, status.ConfidenceReviewed,
-        status.SupportsFallbackSearch, status.FallbackSearchEnabled, status.InconclusiveSourceGraceMinutes);
+        status.SupportsFallbackSearch, status.FallbackSearchEnabled, status.InconclusiveSourceGraceMinutes,
+        status.HistoryDoubtedAtUtc, status.HistoryDoubtNote);
 }

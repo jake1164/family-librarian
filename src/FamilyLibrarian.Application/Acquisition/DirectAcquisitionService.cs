@@ -518,9 +518,11 @@ public sealed class DirectAcquisitionService(
 
         var idempotencyKey = Guid.NewGuid().ToString("N");
         var acquireRequestId = Guid.NewGuid();
+        // Decided once, saved with the intent before anything is sent, and repeated on every retry of this request.
+        var withdrawalOptIn = ProviderInteractionFeatures.SupportsAcquireWithdrawal(externalProvider);
         var acquireRequest = new ExternalAcquireRequest(
             acquireRequestId, externalOption.ProviderResultId, externalOption.CandidateRevision, externalOption.AcquireToken,
-            format.MediaType);
+            format.MediaType, withdrawalOptIn);
         var now = clock.UtcNow;
         var job = new ProviderAcquisitionJob(
             request.Id,
@@ -545,7 +547,8 @@ public sealed class DirectAcquisitionService(
             // identity is never treated as already confirmed: the downloaded
             // file's own tags have to say it is the requested book.
             identityPreConfirmed: partSet is null && externalOption.MatchBasis
-                is BookMatchBasis.Identifier or BookMatchBasis.StrictTitleAuthor or BookMatchBasis.StrictTitle);
+                is BookMatchBasis.Identifier or BookMatchBasis.StrictTitleAuthor or BookMatchBasis.StrictTitle,
+            acquireWithdrawalOptIn: withdrawalOptIn);
         if (partSet is not null)
         {
             job.AssignToPartSet(partSet.SetId, partSet.Number, partSet.Total);

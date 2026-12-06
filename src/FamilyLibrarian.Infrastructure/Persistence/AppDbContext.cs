@@ -1160,6 +1160,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(provider => provider.CachedCapabilities).HasColumnName("cached_capabilities").HasMaxLength(512);
             entity.Property(provider => provider.CachedInstanceId).HasColumnName("cached_instance_id").HasMaxLength(256);
             entity.Property(provider => provider.InstanceReplacedSincePreviousTest).HasColumnName("instance_replaced_since_previous_test");
+            entity.Property(provider => provider.HistoryDoubtedAtUtc).HasColumnName("history_doubted_at_utc")
+                .HasColumnType("timestamp with time zone");
+            entity.Property(provider => provider.HistoryDoubtNote).HasColumnName("history_doubt_note")
+                .HasMaxLength(ExternalProvider.MaximumHistoryDoubtNoteLength);
             entity.Property(provider => provider.CachedHealthStatus).HasColumnName("cached_health_status").HasMaxLength(32);
             entity.Property(provider => provider.CachedSearchOperationStatus).HasColumnName("cached_search_operation_status").HasMaxLength(32);
             entity.Property(provider => provider.CachedAcquireOperationStatus).HasColumnName("cached_acquire_operation_status").HasMaxLength(32);
@@ -1321,6 +1325,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(job => job.ProviderId).HasColumnName("provider_id").HasMaxLength(128).IsRequired();
             entity.Property(job => job.ProviderInstanceId).HasColumnName("provider_instance_id").HasMaxLength(256);
             entity.Property(job => job.IdempotencyKey).HasColumnName("idempotency_key").HasMaxLength(256).IsRequired();
+            entity.Property(job => job.AcquireWithdrawalOptIn).HasColumnName("acquire_withdrawal_opt_in").HasDefaultValue(false);
             entity.Property(job => job.ProviderJobId).HasColumnName("provider_job_id").HasMaxLength(512);
             entity.Property(job => job.LocalAcquisitionJobId).HasColumnName("local_acquisition_job_id");
             entity.Property(job => job.CandidateReference).HasColumnName("candidate_reference").HasMaxLength(512).IsRequired();
@@ -1365,6 +1370,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(job => job.FormatHold).HasColumnName("format_hold").HasConversion<string>()
                 .HasMaxLength(32).HasDefaultValue(ProviderJobFormatHold.None).HasSentinel(ProviderJobFormatHold.None);
             entity.Property(job => job.FormatHoldExpiresAtUtc).HasColumnName("format_hold_expires_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.WithdrawalState).HasColumnName("withdrawal_state").HasConversion<string>()
+                .HasMaxLength(32).HasDefaultValue(ProviderJobWithdrawalState.None)
+                .HasSentinel(ProviderJobWithdrawalState.None);
+            entity.Property(job => job.WithdrawalReason).HasColumnName("withdrawal_reason").HasConversion<string>().HasMaxLength(32);
+            entity.Property(job => job.WithdrawalRequestedAtUtc).HasColumnName("withdrawal_requested_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.WithdrawalSettledAtUtc).HasColumnName("withdrawal_settled_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.WithdrawalAttempts).HasColumnName("withdrawal_attempts").HasDefaultValue(0);
+            entity.Property(job => job.WithdrawalLastAttemptAtUtc).HasColumnName("withdrawal_last_attempt_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.WithdrawalEvidence).HasColumnName("withdrawal_evidence")
+                .HasMaxLength(ProviderAcquisitionJob.MaximumWithdrawalEvidenceLength);
             entity.Property(job => job.Version).HasColumnName("xmin").IsRowVersion();
 
             // The background poller's due-work query; the restart-recovery

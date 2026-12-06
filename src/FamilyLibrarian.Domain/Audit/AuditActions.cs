@@ -68,6 +68,8 @@ public static class AuditActions
     public const string AssetPublishSkippedDuplicate = "asset.publish_skipped_duplicate";
     public const string ProviderJobCancelledFormatFulfilled = "provider_job.cancelled_format_fulfilled";
     public const string ProviderJobsReleasedByAdmin = "provider_jobs.released_by_admin";
+    public const string ProviderJobWithdrawalRecorded = "provider_job.withdrawal_recorded";
+    public const string ProviderJobWithdrawalSettled = "provider_job.withdrawal_settled";
     public const string AssetMatchAmbiguous = "asset.match_ambiguous";
     public const string AssetArchiveCleanupFailed = "asset.archive_cleanup_failed";
 
@@ -113,6 +115,7 @@ public static class AuditActions
     public const string ExternalProviderRemoved = "external_provider.removed";
     public const string ExternalProviderRecheckScheduleChanged = "external_provider.recheck_schedule_changed";
     public const string ExternalProviderAutomaticAttemptLimitChanged = "external_provider.automatic_attempt_limit_changed";
+    public const string ExternalProviderHistoryContinuityChanged = "external_provider.history_continuity_changed";
     public const string ExternalProviderFallbackSearchChanged = "external_provider.fallback_search_changed";
     /// <summary>An administrator asked for a supervised search of a request format.</summary>
     public const string SupervisedSearchRequested = "supervised_search.requested";

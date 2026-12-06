@@ -40,7 +40,7 @@ public sealed class ProviderApprovalService(
     {
         var approvals = new List<ProviderApprovalView>();
         foreach (var job in (await jobs.ListWaitingForInteractionAsync(cancellationToken))
-                     .Where(job => job.RequestId == requestId && job.ProviderJobId is not null))
+                     .Where(job => job.RequestId == requestId && job.ProviderJobId is not null && !job.IsWithdrawalPending))
         {
             var provider = await providers.FindAsync(job.ExternalProviderId, cancellationToken);
             if (provider is null || !ProviderInteractionFeatures.SupportsApprovalControl(provider))
@@ -68,6 +68,13 @@ public sealed class ProviderApprovalService(
         // cannot apply a status read before the approval over the hold set for it.
         using var reservation = await ProviderJobCommandLock.AcquireAsync(job.Id, cancellationToken);
         await jobs.ReloadAsync(job, cancellationToken);
+        // Nothing needs this copy any more and it is being withdrawn: an approval now would only race the cancellation.
+        if (job.IsWithdrawalPending)
+        {
+            return ProviderApprovalCommandOutcome.Of(
+                ProviderApprovalOutcome.NotWaiting, "This copy is being withdrawn because nothing needs it any more.");
+        }
+
         var provider = await FindApprovalProviderAsync(job, cancellationToken);
         if (provider is null)
         {
@@ -192,6 +199,13 @@ public sealed class ProviderApprovalService(
 
         using var reservation = await ProviderJobCommandLock.AcquireAsync(job.Id, cancellationToken);
         await jobs.ReloadAsync(job, cancellationToken);
+        // Nothing needs this copy any more and it is being withdrawn: an approval now would only race the cancellation.
+        if (job.IsWithdrawalPending)
+        {
+            return ProviderApprovalCommandOutcome.Of(
+                ProviderApprovalOutcome.NotWaiting, "This copy is being withdrawn because nothing needs it any more.");
+        }
+
         var provider = await FindApprovalProviderAsync(job, cancellationToken);
         if (provider is null)
         {

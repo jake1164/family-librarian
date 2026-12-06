@@ -107,6 +107,42 @@ public sealed class ExternalProviderPolicyRefusalEndpointTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task TheWithdrawalOptInIsSavedWithTheIntentAndRepeatedOnEveryReplayOnlyWhenNegotiated(bool sourceAnnouncesIt)
+    {
+        await using var scenario = await PolicyRefusalScenario.CreateAsync();
+        scenario.Offers("accepted-copy");
+        await scenario.Harness.ReadAsync(async database =>
+        {
+            var provider = await database.ExternalProviders.SingleAsync();
+            provider.RecordTestResult(
+                true, null, "2", sourceAnnouncesIt ? "features:acquire-withdrawal" : "features:other", null, DateTimeOffset.UtcNow,
+                instanceId: "instance-a", manifestReached: true);
+            await database.SaveChangesAsync();
+            return 0;
+        });
+        scenario.Harness.Client.SubmitFailure = new TimeoutException("The response was lost.");
+
+        await scenario.Harness.RecheckAsync();
+
+        // The decision is saved with the intent, before any answer, so a restart or a lost response cannot lose it.
+        var saved = await scenario.JobAsync();
+        Assert.IsNull(saved.ProviderJobId);
+        Assert.AreEqual(sourceAnnouncesIt, saved.AcquireWithdrawalOptIn);
+        Assert.AreEqual("instance-a", saved.ProviderInstanceId);
+        Assert.AreEqual(sourceAnnouncesIt, scenario.Harness.Client.SubmittedWithWithdrawalOptIn[saved.IdempotencyKey]);
+
+        // The normal replay repeats exactly what the original announced.
+        scenario.Harness.Client.SubmitFailure = null;
+        await scenario.MakeJobsDueAsync();
+        await scenario.Harness.PollAsync();
+        Assert.AreEqual(2, scenario.Harness.Client.SubmittedKeys.Count);
+        Assert.AreEqual(sourceAnnouncesIt, scenario.Harness.Client.SubmittedWithWithdrawalOptIn[saved.IdempotencyKey]);
+        Assert.AreEqual(sourceAnnouncesIt, (await scenario.JobAsync()).AcquireWithdrawalOptIn);
+    }
+
+    [TestMethod]
     public async Task AnAdministratorRequestingARefusedCopyIsToldWhyAndNothingIsFailed()
     {
         await using var scenario = await PolicyRefusalScenario.CreateAsync();

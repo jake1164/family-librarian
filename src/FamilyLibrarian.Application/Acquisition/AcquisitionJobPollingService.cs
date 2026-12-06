@@ -41,7 +41,8 @@ public sealed class AcquisitionJobPollingService(
     ISecurityEvaluationRepository? assets = null,
     IDecisionOutcomeRecorder? outcomes = null,
     ProviderJobEventRecorder? providerEvents = null,
-    Notifications.NotificationService? notifications = null)
+    Notifications.NotificationService? notifications = null,
+    ProviderJobWithdrawalService? withdrawals = null)
 {
     private const int BatchSize = 25;
     private static readonly TimeSpan DiskSpaceRecheckDelay = TimeSpan.FromMinutes(15);
@@ -63,6 +64,13 @@ public sealed class AcquisitionJobPollingService(
         if (finished)
         {
             fulfillmentSignal?.Request();
+        }
+
+        // After the due work, so a failure here can never hold ordinary processing back: jobs whose format nobody wants
+        // any more are withdrawn durably, and the pass after this one carries the withdrawal out.
+        if (withdrawals is not null)
+        {
+            await withdrawals.RecordForUndemandedAsync(cancellationToken);
         }
 
         return due.Count;
@@ -92,6 +100,12 @@ public sealed class AcquisitionJobPollingService(
         var provider = await externalProviders.FindAsync(job.ExternalProviderId, cancellationToken);
         if (provider is null)
         {
+            if (job.IsWithdrawalPending && withdrawals is not null)
+            {
+                await withdrawals.AbandonAsync(job, cancellationToken);
+                return;
+            }
+
             await RecordFailureAsync(
                 job, "PROVIDER_INTERNAL_ERROR", "The provider registration no longer exists.",
                 retryable: false, retryAfterSeconds: null, detailsJson: null, wasWaitingForInteraction, cancellationToken);
@@ -102,6 +116,29 @@ public sealed class AcquisitionJobPollingService(
             ? protector.Unprotect(
                 ExternalProviderSecretPurposes.ApiKey, provider.ProtectedApiKey!, provider.ApiKeyFormatVersion)
             : null;
+
+        // Nothing needs this job any more. The provider's own report decides how that ends; it is not polled, timed out
+        // or approved meanwhile, and a provider that cannot be reached leaves the withdrawal pending, not forgotten. This
+        // comes before every ordinary outcome so a withdrawal is never failed, timed out or replayed past.
+        if (job.IsWithdrawalPending && withdrawals is not null)
+        {
+            if (job.ProviderJobId is not null)
+            {
+                await withdrawals.ProcessAsync(job, provider, apiKey, cancellationToken);
+                return;
+            }
+
+            // No provider id: the response to the original request was lost. The ordinary request can create a job, so it
+            // is never replayed for a copy nobody needs; the provider's recovery operation is used instead.
+            using var recoveryReservation = await ProviderAcquisitionSubmissionLock.AcquireAsync(job.Id, cancellationToken);
+            if (await jobs.ReloadAsync(job, cancellationToken) && job.NextPollAtUtc is { } recoveryDue &&
+                recoveryDue <= clock.UtcNow)
+            {
+                await withdrawals.RecoverAsync(job, provider, apiKey, cancellationToken);
+            }
+
+            return;
+        }
 
         if (HasOutlivedItsTimeLimit(job) is { } limit)
         {
@@ -149,7 +186,7 @@ public sealed class AcquisitionJobPollingService(
             {
                 var submission = await client.SubmitAcquireAsync(provider.BaseUrl, apiKey,
                     new ExternalAcquireRequest(job.AcquireRequestId, job.CandidateReference, job.CandidateRevision,
-                        job.AcquireToken, format.MediaType), job.IdempotencyKey, cancellationToken);
+                        job.AcquireToken, format.MediaType, job.AcquireWithdrawalOptIn), job.IdempotencyKey, cancellationToken);
                 if (submission.Outcome == ProviderAcquireOutcome.CandidateChanged)
                 {
                     await RecordFailureAsync(job, "CANDIDATE_CHANGED", "The candidate changed before acquisition.",
@@ -171,6 +208,15 @@ public sealed class AcquisitionJobPollingService(
                 {
                     await RecordFailureAsync(job, "IDEMPOTENCY_CONFLICT", exception.Message, false, null, null,
                         wasWaitingForInteraction, cancellationToken);
+                    return;
+                }
+
+                // Nobody needs this copy any more (the withdrawal was recorded while the request was in flight). Whatever
+                // state the replay reported, the job's own status and authorization decide how that ends.
+                if (job.IsWithdrawalPending && withdrawals is not null)
+                {
+                    await jobs.SaveChangesAsync(cancellationToken);
+                    await withdrawals.ProcessAsync(job, provider, apiKey, cancellationToken);
                     return;
                 }
 

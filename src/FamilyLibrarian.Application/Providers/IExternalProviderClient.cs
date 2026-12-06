@@ -47,6 +47,19 @@ public interface IExternalProviderClient
         string baseUrl, string? apiKey, ExternalAcquireRequest request, string idempotencyKey,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Optional <c>acquire-withdrawal</c> operation: <c>POST /acquire/withdraw</c> with the saved request's own
+    /// <c>Idempotency-Key</c> and no body. It never creates a job. The provider returns the job that accepted the key, or
+    /// closes the key (a delayed <c>POST /acquire</c> with it is then refused) and answers that no job was accepted. The
+    /// caller must first verify the provider advertised the feature. Only a <c>204</c> or a <c>200</c> naming a job is an
+    /// answer; any other status, an unreadable or misshapen body, a timeout or an unreachable provider throws
+    /// <see cref="HttpRequestException"/>, <see cref="TimeoutException"/> or <see cref="ExternalProviderProtocolException"/>
+    /// and concludes nothing.
+    /// </summary>
+    Task<ExternalProviderAcquireWithdrawal> WithdrawAcquireAsync(
+        string baseUrl, string? apiKey, string idempotencyKey, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The provider does not support acquisition withdrawal.");
+
     /// <summary>One <c>GET /acquire/{jobId}</c> poll tick — the caller decides cadence from <see cref="ExternalProviderJobStatus.PollAfterSeconds"/>.</summary>
     Task<ExternalProviderJobStatus> GetAcquireStatusAsync(
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken);

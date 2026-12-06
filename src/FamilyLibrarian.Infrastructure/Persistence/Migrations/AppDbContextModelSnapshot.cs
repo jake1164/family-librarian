@@ -897,6 +897,12 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("acquire_token");
 
+                    b.Property<bool>("AcquireWithdrawalOptIn")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("acquire_withdrawal_opt_in");
+
                     b.Property<string>("CandidateFingerprint")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -1107,6 +1113,42 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("WaitingSinceUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("waiting_since_utc");
+
+                    b.Property<int>("WithdrawalAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("withdrawal_attempts");
+
+                    b.Property<string>("WithdrawalEvidence")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("withdrawal_evidence");
+
+                    b.Property<DateTimeOffset?>("WithdrawalLastAttemptAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("withdrawal_last_attempt_at_utc");
+
+                    b.Property<string>("WithdrawalReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("withdrawal_reason");
+
+                    b.Property<DateTimeOffset?>("WithdrawalRequestedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("withdrawal_requested_at_utc");
+
+                    b.Property<DateTimeOffset?>("WithdrawalSettledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("withdrawal_settled_at_utc");
+
+                    b.Property<string>("WithdrawalState")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("None")
+                        .HasColumnName("withdrawal_state");
 
                     b.HasKey("Id");
 
@@ -4324,6 +4366,15 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<bool>("FallbackSearchEnabled")
                         .HasColumnType("boolean")
                         .HasColumnName("fallback_search_enabled");
+
+                    b.Property<string>("HistoryDoubtNote")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("history_doubt_note");
+
+                    b.Property<DateTimeOffset?>("HistoryDoubtedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("history_doubted_at_utc");
 
                     b.Property<int>("InconclusiveSourceGraceMinutes")
                         .HasColumnType("integer")

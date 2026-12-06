@@ -1,0 +1,53 @@
+@* A copy nobody needs any more that its source has not yet confirmed cancelling. It is never an attention item (the
+   system retries by itself), but it is the one fact an administrator cannot otherwise see once the request is closed,
+   and the one place to ask for an immediate retry. The server decides everything; this only draws it. *@
+@inject AdminRequestsApiClient Requests
+@inject ISnackbar Snackbar
+
+@if (Format.Attention is { CanRetryWithdrawal: true } attention)
+{
+    <div class="format-withdrawal-line" data-withdrawal-code="@attention.Code" data-media-type="@Format.MediaType">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+            <MudText Typo="Typo.body2">@attention.AdminText</MudText>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@busy" OnClick="RetryAsync">
+                Retry withdrawal now
+            </MudButton>
+        </MudStack>
+    </div>
+}
+
+@code {
+    private bool busy;
+
+    [Parameter, EditorRequired]
+    public Guid RequestId { get; set; }
+
+    [Parameter, EditorRequired]
+    public BookRequestFormatResponse Format { get; set; } = null!;
+
+    /// <summary>Raised after a retry was accepted, so the page can reload what the background pass then decides.</summary>
+    [Parameter]
+    public EventCallback Retried { get; set; }
+
+    private async Task RetryAsync()
+    {
+        busy = true;
+        try
+        {
+            var outcome = await Requests.RetryWithdrawalAsync(RequestId, Format.FormatId);
+            if (outcome.Succeeded)
+            {
+                Snackbar.Add("The withdrawal will be tried again now.", Severity.Info);
+                await Retried.InvokeAsync();
+            }
+            else
+            {
+                Snackbar.Add(outcome.Error ?? "The withdrawal could not be retried.", Severity.Warning);
+            }
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

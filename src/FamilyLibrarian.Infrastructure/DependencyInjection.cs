@@ -452,6 +452,7 @@ public static class DependencyInjection
         services.AddScoped<ExternalProviderHealthPollService>();
         services.AddScoped<AcquisitionJobPollingService>();
         services.AddScoped<ProviderInteractionClaimService>();
+        services.AddScoped<ProviderJobWithdrawalService>();
         services.AddScoped<FulfilledFormatDownloadCancellation>();
         services.AddScoped<ProviderJobReleaseService>();
         services.AddScoped<ProviderInteractionService>();

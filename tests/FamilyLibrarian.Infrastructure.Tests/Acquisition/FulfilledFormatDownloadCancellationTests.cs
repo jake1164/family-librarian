@@ -25,14 +25,22 @@ public sealed class FulfilledFormatDownloadCancellationTests
         var rival = Job(formatId, "rival");
         var store = JobStore.Create([delivering, rival]);
         var service = new FulfilledFormatDownloadCancellation(
-            store, Unused<IExternalProviderStore>(), Unused<IExternalProviderClient>(), Unused<ICredentialProtector>(),
-            new NullAudit(), new FixedClock());
+            store,
+            new ProviderJobWithdrawalService(
+                store, Unused<IExternalProviderStore>(), Unused<IExternalProviderClient>(), Unused<ICredentialProtector>(),
+                new NullAudit(), new FixedClock()));
 
         await service.CancelRemainingAsync(formatId, [deliveredAssetId], CancellationToken.None);
 
+        Assert.AreEqual(ProviderJobWithdrawalState.None, delivering.WithdrawalState);
         Assert.AreNotEqual(ProviderAcquisitionJobLifecycleState.Cancelled, delivering.LifecycleState);
-        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, rival.LifecycleState);
-        Assert.AreEqual(FulfilledFormatDownloadCancellation.ErrorCode, rival.ErrorCode);
+
+        // The rival is withdrawn durably, not ended: only the provider's own report may end it, so a download whose add
+        // may already have been sent keeps holding its format until that is known.
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, rival.WithdrawalState);
+        Assert.AreEqual(ProviderJobWithdrawalReason.FormatFulfilled, rival.WithdrawalReason);
+        Assert.AreNotEqual(ProviderAcquisitionJobLifecycleState.Cancelled, rival.LifecycleState);
+        Assert.AreEqual(Now, rival.NextPollAtUtc, "Due at once, so the background pass carries it out.");
     }
 
     private static ProviderAcquisitionJob Job(Guid formatId, string key) => new(

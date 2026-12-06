@@ -669,6 +669,11 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
             Content = JsonContent.Create(payload)
         };
         httpRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+        if (request.AcquireWithdrawal)
+        {
+            // Announced on the original request and on every retry of it, so the provider records which job accepted the key.
+            httpRequest.Headers.Add(FeaturesHeader, AcquireWithdrawalFeature);
+        }
 
         using var response = await client.SendAsync(httpRequest, cancellationToken);
         if (response.StatusCode == HttpStatusCode.Conflict)
@@ -705,6 +710,48 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
             ParseLifecycleState(json["state"]?.GetValue<string>()),
             json["phase"]?.GetValue<string>(),
             ParsePollAfterSeconds(response, json));
+    }
+
+    /// <summary>The announced feature a submission opts in with, and the header that carries it.</summary>
+    internal const string FeaturesHeader = "Family-Librarian-Features";
+
+    internal const string AcquireWithdrawalFeature = "acquire-withdrawal";
+
+    public async Task<ExternalProviderAcquireWithdrawal> WithdrawAcquireAsync(
+        string baseUrl, string? apiKey, string idempotencyKey, CancellationToken cancellationToken)
+    {
+        using var client = CreateClient(baseUrl, apiKey);
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "acquire/withdraw");
+        httpRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+        using var response = await client.SendAsync(httpRequest, cancellationToken);
+
+        // 204 is the provider closing the key with no acceptance receipt; 200 names the job that accepted it. Every other
+        // status (404 from a provider without the operation, 409, 5xx, a stray 202) concludes nothing.
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            return new ExternalProviderAcquireWithdrawal(null);
+        }
+
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            throw new HttpRequestException(
+                $"The withdrawal answered {(int)response.StatusCode}, which says neither that a job exists nor that none does.",
+                null, response.StatusCode);
+        }
+
+        try
+        {
+            var json = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) as JsonObject;
+            var jobId = ReadText(json?["jobId"]);
+            return string.IsNullOrWhiteSpace(jobId)
+                ? throw new ExternalProviderProtocolException("The withdrawal answered 200 without naming a job.")
+                : new ExternalProviderAcquireWithdrawal(jobId);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
+        {
+            // A truncated or misshapen body is an unreadable answer, not a conclusion and not a crash.
+            throw new ExternalProviderProtocolException("The withdrawal answer could not be read.", exception);
+        }
     }
 
     /// <summary>The protocol's one definite synchronous policy refusal (protocol v2 §8).</summary>

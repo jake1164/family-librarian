@@ -28,7 +28,29 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
         var open = requests
             .Where(request => request.Status is RequestStatus.PendingAcquisition or RequestStatus.NeedsReview)
             .ToArray();
+
+        // A closed request has no lifecycle, except that a copy it asked a source for may still be waiting for that
+        // source to confirm the withdrawal. That one fact is carried so an administrator can see and retry it.
+        var closedFormatIds = requests
+            .Where(request => !open.Contains(request))
+            .SelectMany(request => request.Formats)
+            .Select(format => format.Id)
+            .ToArray();
+        var withdrawing = closedFormatIds.Length == 0
+            ? []
+            : (await database.ProviderAcquisitionJobs
+                .AsNoTracking()
+                .Where(job => closedFormatIds.Contains(job.RequestFormatId) &&
+                    job.WithdrawalState == ProviderJobWithdrawalState.Pending)
+                .Select(job => job.RequestFormatId)
+                .Distinct()
+                .ToArrayAsync(cancellationToken)).ToHashSet();
+        var withdrawn = requests
+            .Where(request => !open.Contains(request) && request.Formats.Any(format => withdrawing.Contains(format.Id)))
+            .ToArray();
+
         var formatIds = open
+            .Concat(withdrawn)
             .SelectMany(request => request.Formats)
             .Select(format => format.Id)
             .ToArray();
@@ -37,7 +59,6 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
             return requests;
         }
 
-        var requestIds = open.Select(request => request.Id).ToArray();
         var jobs = await LoadJobsAsync(formatIds, cancellationToken);
         var artifacts = await LoadArtifactFormatsAsync(formatIds, cancellationToken);
         var sources = await LoadSourcesAsync(cancellationToken);
@@ -46,7 +67,7 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
         var supervised = await LoadSupervisedAsync(open, sources, declined, cancellationToken);
 
         var byRequest = new Dictionary<Guid, IReadOnlyDictionary<Guid, FormatAttentionView>>();
-        foreach (var request in open)
+        foreach (var request in open.Concat(withdrawn))
         {
             var inputs = request.Formats
                 .Select(format =>
@@ -70,7 +91,10 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
                         ActionableSupervisedCandidates: searched?.Actionable ?? 0,
                         BlockedSupervisedCandidates: searched?.Blocked ?? 0,
                         SupervisedSources: searched?.Sources,
-                        BlockedReasons: searched?.BlockedReasons));
+                        BlockedReasons: searched?.BlockedReasons,
+                        WithdrawalPending: job?.WithdrawalPending ?? false,
+                        WithdrawalUnconfirmed: job?.WithdrawalUnconfirmed ?? false,
+                        WithdrawalAttempts: job?.WithdrawalAttempts ?? 0));
                 })
                 .ToArray();
             byRequest[request.Id] = RequestFormatLifecycle.ProjectRequest(inputs);
@@ -103,7 +127,7 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
     private static bool IsLifecycleCode(string code) => code is
         RequestFormatLifecycle.AwaitingApproval or RequestFormatLifecycle.PolicyBlocked or
         RequestFormatLifecycle.ApprovedWaiting or RequestFormatLifecycle.PendingReconciliation or
-        RequestFormatLifecycle.AwaitingNextCheck;
+        RequestFormatLifecycle.WithdrawalPending or RequestFormatLifecycle.AwaitingNextCheck;
 
     /// <summary>The newest live job of each format, or else its newest unfinished one (a failed job still tells a story).</summary>
     private async Task<Dictionary<Guid, JobFacts>> LoadJobsAsync(Guid[] formatIds, CancellationToken cancellationToken)
@@ -116,7 +140,7 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
             .Select(job => new
             {
                 job.RequestFormatId, job.LifecycleState, job.Phase, job.InteractionType, job.InteractionMessage,
-                job.FormatHold, job.CreatedAtUtc
+                job.FormatHold, job.CreatedAtUtc, job.WithdrawalState, job.WithdrawalAttempts
             })
             .ToArrayAsync(cancellationToken);
         return rows
@@ -130,8 +154,12 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
                             or ProviderAcquisitionJobLifecycleState.Running or ProviderAcquisitionJobLifecycleState.Waiting)
                         .ThenByDescending(row => row.CreatedAtUtc)
                         .First();
+                    var pending = group.Where(row => row.WithdrawalState == ProviderJobWithdrawalState.Pending).ToArray();
                     return new JobFacts(
-                        chosen.LifecycleState, chosen.Phase, chosen.InteractionType, chosen.InteractionMessage, chosen.FormatHold);
+                        chosen.LifecycleState, chosen.Phase, chosen.InteractionType, chosen.InteractionMessage, chosen.FormatHold,
+                        WithdrawalPending: pending.Length > 0,
+                        WithdrawalUnconfirmed: pending.Any(row => row.FormatHold == ProviderJobFormatHold.Unconfirmed),
+                        WithdrawalAttempts: pending.Length == 0 ? 0 : pending.Max(row => row.WithdrawalAttempts));
                 });
     }
 
@@ -292,7 +320,8 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
 
     private sealed record JobFacts(
         ProviderAcquisitionJobLifecycleState State, string? Phase, string? InteractionType, string? InteractionMessage,
-        ProviderJobFormatHold Hold);
+        ProviderJobFormatHold Hold, bool WithdrawalPending = false, bool WithdrawalUnconfirmed = false,
+        int WithdrawalAttempts = 0);
 
     private sealed record SourceFacts(string DisplayName, bool Enabled, bool Searchable);
 

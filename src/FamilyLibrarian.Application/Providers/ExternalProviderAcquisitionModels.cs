@@ -9,7 +9,8 @@ public sealed record ExternalAcquireRequest(
     string CandidateReference,
     string? CandidateRevision,
     string? AcquireToken,
-    RequestMediaType MediaType);
+    RequestMediaType MediaType,
+    bool AcquireWithdrawal = false);
 
 public enum ProviderAcquireOutcome
 {
@@ -35,7 +36,8 @@ public enum ProviderAcquireOutcome
 public sealed class ExternalProviderSubmissionConflictException(string message) : Exception(message);
 
 /// <summary>A provider response broke the protocol (for example an unrecognized lifecycle state), so retrying the same call would not help.</summary>
-public sealed class ExternalProviderProtocolException(string message) : Exception(message);
+public sealed class ExternalProviderProtocolException(string message, Exception? innerException = null)
+    : Exception(message, innerException);
 
 /// <param name="RefusalMessage">
 /// For <see cref="ProviderAcquireOutcome.PolicyBlocked"/> only: the provider's own explanation, already cleaned of
@@ -59,6 +61,15 @@ public sealed record ExternalProviderAcquireSubmission(
     /// <summary>A provider's definite refusal of this exact copy by its own policy. No job was created.</summary>
     public static ExternalProviderAcquireSubmission PolicyBlocked(string? message) =>
         new(ProviderAcquireOutcome.PolicyBlocked, null, null, null, null, message);
+}
+
+/// <summary>
+/// The conclusive answer of <c>POST /acquire/withdraw</c>. A <see cref="JobId"/> is the job that accepted the key; none means
+/// the provider closed the key without an acceptance receipt (<c>204</c>). Anything else is a thrown failure, never an answer.
+/// </summary>
+public sealed record ExternalProviderAcquireWithdrawal(string? JobId)
+{
+    public bool KeyClosed => JobId is null;
 }
 
 /// <summary>Protocol v2 §8's <c>waiting</c>/<c>user-interaction</c> object.</summary>

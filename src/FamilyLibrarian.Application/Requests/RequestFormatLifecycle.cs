@@ -49,7 +49,8 @@ public sealed record FormatAttentionView(
     int ActionableCandidateCount = 0,
     int BlockedCandidateCount = 0,
     IReadOnlyList<string>? SourceNames = null,
-    IReadOnlyList<string>? BlockedReasons = null)
+    IReadOnlyList<string>? BlockedReasons = null,
+    bool CanRetryWithdrawal = false)
 {
     /// <summary>
     /// The short words for a chip: what an administrator has to do, or the one quiet lifecycle state. Null where the
@@ -69,6 +70,7 @@ public sealed record FormatAttentionView(
             RequestFormatLifecycle.PolicyBlocked => "Blocked by source policy",
             RequestFormatLifecycle.ApprovedWaiting => "Approved, waiting",
             RequestFormatLifecycle.PendingReconciliation => "Confirming with source",
+            RequestFormatLifecycle.WithdrawalPending => "Withdrawal pending",
             RequestFormatLifecycle.AwaitingNextCheck => "Awaiting next check",
             _ => null
         };
@@ -85,6 +87,9 @@ public sealed record FormatAttentionView(
 /// <param name="ActionableReviewCandidates">Stored review copies whose source can still fetch them and that were not declined.</param>
 /// <param name="ActionableSupervisedCandidates">Copies a supervised search offered that an administrator may still request.</param>
 /// <param name="BlockedSupervisedCandidates">Copies a supervised search found that the source's policy blocks.</param>
+/// <param name="WithdrawalPending">Family Librarian no longer needs a copy it asked a source for, and the source has not confirmed the cancellation.</param>
+/// <param name="WithdrawalUnconfirmed">A withdrawn copy whose add the source cannot yet rule out. It still holds the format.</param>
+/// <param name="WithdrawalAttempts">How many times the source has been asked to stop it.</param>
 public sealed record FormatLifecycleFacts(
     Guid FormatId,
     RequestStatus RequestStatus,
@@ -101,7 +106,10 @@ public sealed record FormatLifecycleFacts(
     int ActionableSupervisedCandidates = 0,
     int BlockedSupervisedCandidates = 0,
     IReadOnlyCollection<string>? SupervisedSources = null,
-    IReadOnlyCollection<string>? BlockedReasons = null);
+    IReadOnlyCollection<string>? BlockedReasons = null,
+    bool WithdrawalPending = false,
+    bool WithdrawalUnconfirmed = false,
+    int WithdrawalAttempts = 0);
 
 /// <summary>
 /// The server-side format lifecycle. It extends <see cref="RequestFormatProgress"/> rather than replacing it: the base
@@ -114,6 +122,7 @@ public static class RequestFormatLifecycle
     public const string PolicyBlocked = "PolicyBlocked";
     public const string ApprovedWaiting = "ApprovedWaiting";
     public const string PendingReconciliation = "PendingReconciliation";
+    public const string WithdrawalPending = "WithdrawalPending";
     public const string AwaitingNextCheck = "AwaitingNextCheck";
 
     /// <summary>Requester-safe stand-ins: a requester never sees an approval, hold or policy fact.</summary>
@@ -132,6 +141,30 @@ public static class RequestFormatLifecycle
         FormatAttentionView Quiet(string? overrideCode = null, string? overrideText = null) =>
             new(overrideCode ?? code ?? facts.FormatStatus.ToString(), RequestAttention.None, RequestAttentionReason.None,
                 overrideText ?? text);
+
+        // A copy nobody needs any more that its source has not yet confirmed is still outstanding work, however finished the
+        // format or request is. It is the one fact that outlives a closed request, so an administrator can see it, and it
+        // takes precedence over every ordinary case: an add that cannot be ruled out is reconciled, never hidden.
+        if (facts.WithdrawalPending)
+        {
+            var requestOpen = facts.RequestStatus is RequestStatus.PendingAcquisition or RequestStatus.NeedsReview;
+            if (facts.WithdrawalUnconfirmed)
+            {
+                return new FormatAttentionView(
+                    requestOpen ? PendingReconciliation : WithdrawalPending, RequestAttention.None, RequestAttentionReason.None,
+                    "Withdrawal pending: the source cannot yet say whether the download started. Nothing else is started " +
+                    "for this format, and cancelling cannot recall a request already sent.",
+                    CanRetryWithdrawal: true);
+            }
+
+            return new FormatAttentionView(
+                WithdrawalPending, RequestAttention.None, RequestAttentionReason.None,
+                "A copy nobody needs any more is being withdrawn. The source has not confirmed the cancellation yet; " +
+                (facts.WithdrawalAttempts > 0
+                    ? $"it has been asked {Plural(facts.WithdrawalAttempts, "time", "times")} and is retried automatically."
+                    : "it is retried automatically."),
+                CanRetryWithdrawal: true);
+        }
 
         // A format that is finished, or whose request is no longer open, has nothing outstanding. This is also what
         // clears candidate attention once another source has fulfilled the format.

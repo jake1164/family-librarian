@@ -282,7 +282,8 @@ internal static class RequestEndpoints
                 attention.ActionableCandidateCount,
                 attention.BlockedCandidateCount,
                 attention.SourceNames ?? [],
-                attention.BlockedReasons ?? []);
+                attention.BlockedReasons ?? [],
+                attention.CanRetryWithdrawal);
 
     // Plain language for a family, not the enum name. The status itself travels
     // separately so the client never has to parse this sentence.

@@ -160,6 +160,26 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
             new ChangeBookRequestStatusRequest(status, reason, expectedVersion),
             cancellationToken);
 
+    /// <summary>Asks for a format's pending withdrawal to be tried again now.</summary>
+    public async Task<WithdrawalRetryOutcome> RetryWithdrawalAsync(
+        Guid requestId, Guid formatId, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, $"api/v1/admin/requests/{requestId}/formats/{formatId}/withdrawal/retry");
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        if (response.IsSuccessStatusCode)
+        {
+            return new WithdrawalRetryOutcome(true, null);
+        }
+
+        return new WithdrawalRetryOutcome(
+            false,
+            response.StatusCode == HttpStatusCode.Conflict
+                ? await ReadConflictAsync(response, cancellationToken)
+                : await ReadErrorAsync(response, cancellationToken));
+    }
+
     public async Task<RecheckOutcome> RecheckNeedsReviewAsync(
         string? providerId,
         CancellationToken cancellationToken = default)
@@ -296,6 +316,8 @@ public sealed record AdminRequestActionOutcome(
     bool Succeeded,
     AdminBookRequestResponse? Request,
     string? Error);
+
+public sealed record WithdrawalRetryOutcome(bool Succeeded, string? Error);
 
 public sealed record RecheckOutcome(
     bool Succeeded,

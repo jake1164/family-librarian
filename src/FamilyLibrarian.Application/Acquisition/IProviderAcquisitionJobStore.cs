@@ -70,8 +70,18 @@ public interface IProviderAcquisitionJobStore
         IReadOnlyCollection<Guid> jobIds, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<AttemptJobFacts>>([]);
 
+    /// <summary>
+    /// Unfinished jobs, not yet withdrawn, whose requested format no active participant wants any more, with why. Jobs
+    /// already receiving files are left out: their copy is being delivered, not wasted. Read from stored request and
+    /// participant facts, so it needs no event to have been seen and survives a restart.
+    /// </summary>
+    Task<IReadOnlyList<ProviderJobWithoutDemand>> ListWithoutDemandAsync(int maximumCount, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ProviderJobWithoutDemand>>([]);
+
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }
+
+public sealed record ProviderJobWithoutDemand(ProviderAcquisitionJob Job, ProviderJobWithdrawalReason Reason);
 
 public sealed record SourceJobActivity(string ProviderId, Guid RequestFormatId,
     ProviderAcquisitionJobLifecycleState State, string? Phase, bool NeedsInteraction);

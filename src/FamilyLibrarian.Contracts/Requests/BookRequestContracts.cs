@@ -133,7 +133,8 @@ public sealed record FormatAttentionResponse(
     int ActionableCandidateCount,
     int BlockedCandidateCount,
     IReadOnlyList<string> SourceNames,
-    IReadOnlyList<string> BlockedReasons);
+    IReadOnlyList<string> BlockedReasons,
+    bool CanRetryWithdrawal = false);
 
 /// <summary>Formats needing an administrator, split by why. Each affected format is counted once.</summary>
 public sealed record AdminAttentionCountsResponse(

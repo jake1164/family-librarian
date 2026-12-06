@@ -1,5 +1,6 @@
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Domain.Acquisition;
+using FamilyLibrarian.Domain.Requests;
 using FamilyLibrarian.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -44,7 +45,7 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
         CancellationToken cancellationToken) =>
         await database.ProviderAcquisitionJobs
             .Where(job => job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting &&
-                job.InteractionType != null)
+                job.InteractionType != null && job.WithdrawalState != ProviderJobWithdrawalState.Pending)
             .OrderBy(job => job.InteractionExpiresAtUtc)
             .ThenBy(job => job.CreatedAtUtc)
             .ToArrayAsync(cancellationToken);
@@ -107,6 +108,60 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
                  job.LifecycleState == ProviderAcquisitionJobLifecycleState.Running ||
                  job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting))
             .ToArrayAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<ProviderJobWithoutDemand>> ListWithoutDemandAsync(
+        int maximumCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumCount);
+
+        // Demand is "an active participant of the request wants this media type", read from the rows themselves. A job
+        // that has staged a file or created a local acquisition is past this: that copy is arriving, not wasted.
+        var candidates = await (
+                from job in database.ProviderAcquisitionJobs
+                join format in database.RequestFormats on job.RequestFormatId equals format.Id
+                join request in database.BookRequests on format.RequestId equals request.Id
+                where (job.LifecycleState == ProviderAcquisitionJobLifecycleState.Queued ||
+                       job.LifecycleState == ProviderAcquisitionJobLifecycleState.Running ||
+                       job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting) &&
+                      job.WithdrawalState == ProviderJobWithdrawalState.None &&
+                      job.LocalAcquisitionJobId == null &&
+                      !job.Outputs.Any(output => output.MediaAssetId != null)
+                let wanted = request.Participants.Any(participant => participant.WithdrawnAtUtc == null &&
+                    (format.MediaType == RequestMediaType.Ebook ? participant.WantsEbook : participant.WantsAudiobook))
+                where !(wanted && format.Status == RequestFormatStatus.Requested &&
+                        (request.Status == RequestStatus.PendingAcquisition || request.Status == RequestStatus.NeedsReview))
+                select new
+                {
+                    Job = job,
+                    RequestStatus = request.Status,
+                    FormatStatus = format.Status,
+                    Wanted = wanted
+                })
+            .OrderBy(candidate => candidate.Job.CreatedAtUtc)
+            .ToArrayAsync(cancellationToken);
+
+        var result = new List<ProviderJobWithoutDemand>();
+        foreach (var candidate in candidates)
+        {
+            ProviderJobWithdrawalReason? reason =
+                candidate.FormatStatus == RequestFormatStatus.Available ? ProviderJobWithdrawalReason.FormatFulfilled
+                : candidate.FormatStatus != RequestFormatStatus.Requested ||
+                  candidate.RequestStatus is not (RequestStatus.PendingAcquisition or RequestStatus.NeedsReview)
+                    ? ProviderJobWithdrawalReason.RequestClosed
+                : !candidate.Wanted ? ProviderJobWithdrawalReason.NoRemainingDemand
+                : null;
+            if (reason is { } found)
+            {
+                result.Add(new ProviderJobWithoutDemand(candidate.Job, found));
+                if (result.Count == maximumCount)
+                {
+                    break;
+                }
+            }
+        }
+
+        return result;
+    }
 
     public void Add(ProviderAcquisitionJob job) => database.ProviderAcquisitionJobs.Add(job);
 

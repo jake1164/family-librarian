@@ -34,6 +34,7 @@ internal static class AdminRequestEndpoints
         adminRequests.MapGet("/active-acquisitions", GetActiveAcquisitions);
         adminRequests.MapPost("/recheck", RecheckNeedsReviewAsync);
         adminRequests.MapGet("/provider-interactions", ListProviderInteractionsAsync);
+        adminRequests.MapPost("/{requestId:guid}/formats/{formatId:guid}/withdrawal/retry", RetryWithdrawalAsync);
         adminRequests.MapPost("/provider-interactions/{jobId:guid}/start", StartProviderInteractionAsync);
         adminRequests.MapPost("/provider-interactions/{jobId:guid}/fallback", UseProviderInteractionFallbackAsync);
         adminRequests.MapPost("/provider-interactions/{jobId:guid}/cancel", CancelProviderInteractionAsync);
@@ -246,12 +247,27 @@ internal static class AdminRequestEndpoints
         return await ToProviderInteractionResult(service.StartAsync(jobId, userId, cancellationToken));
     }
 
+    /// <summary>
+    /// An administrator asks for a format's pending withdrawal to be tried again now. It changes nothing about what the
+    /// source decides: the withdrawal is carried out and confirmed by the background pass as ever.
+    /// </summary>
+    private static async Task<IResult> RetryWithdrawalAsync(
+        Guid requestId, Guid formatId, ProviderJobWithdrawalService service, CancellationToken cancellationToken) =>
+        await service.RetryForFormatAsync(requestId, formatId, cancellationToken) > 0
+            ? Results.NoContent()
+            : Results.Conflict(new { message = "Nothing is waiting to be withdrawn for this format. Reload the request." });
+
     private static async Task<IResult> ToProviderInteractionResult(Task<ProviderInteractionCommandOutcome> operation)
     {
         var outcome = await operation;
         return outcome.Result switch
         {
             ProviderInteractionCommandResult.Success => Results.NoContent(),
+            ProviderInteractionCommandResult.WithdrawalPending => Results.Json(new
+            {
+                message = "The cancellation is saved. The source has not confirmed it yet, so this copy still holds its " +
+                    "format until it does. A request already sent cannot be recalled."
+            }, statusCode: StatusCodes.Status202Accepted),
             ProviderInteractionCommandResult.NotFound => Results.NotFound(),
             ProviderInteractionCommandResult.NotWaiting => Results.Conflict(new
             {

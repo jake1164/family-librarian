@@ -487,6 +487,26 @@
                                 against the old instance may no longer resolve.
                             </MudAlert>
                         }
+                        @if (provider.HistoryDoubtedAtUtc is not null)
+                        {
+                            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2" Dense="true"
+                                      data-history-doubt="true">
+                                This source's job history may not be continuous (@provider.HistoryDoubtNote). A request
+                                whose response was lost is kept, and its format stays held, until the source can say what
+                                became of it. After reconciling the work since the backup on the source, confirm it here.
+                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Class="ml-2" Disabled="@providersBusy"
+                                           OnClick="@(() => SetHistoryContinuityAsync(provider, true))">
+                                    History reconciled
+                                </MudButton>
+                            </MudAlert>
+                        }
+                        else
+                        {
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Class="mt-1" Disabled="@providersBusy"
+                                       OnClick="@(() => SetHistoryContinuityAsync(provider, false))">
+                                I restored this source from a backup
+                            </MudButton>
+                        }
                         @if (IsSafeExternalUrl(provider.CachedManagementUrl) || IsSafeExternalUrl(provider.CachedDocumentationUrl))
                         {
                             <MudStack Row="true" Spacing="3" Class="mt-1" Wrap="Wrap.Wrap">
@@ -1078,6 +1098,27 @@
             }
 
             // The result is recorded and shown on the card, beside the button.
+            await LoadProvidersAsync();
+        }
+        finally
+        {
+            providersBusy = false;
+        }
+    }
+
+    private async Task SetHistoryContinuityAsync(ExternalProviderResponse provider, bool intact)
+    {
+        providersBusy = true;
+        try
+        {
+            var result = await Api.SetProviderHistoryContinuityAsync(provider.Id, intact);
+            if (!result.Succeeded)
+            {
+                Snackbar.Failed(result.Error ?? "The change could not be saved.");
+                return;
+            }
+
+            Snackbar.Saved(intact ? "Marked the source's history as reconciled." : "Marked the source as restored from a backup.");
             await LoadProvidersAsync();
         }
         finally

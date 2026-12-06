@@ -123,6 +123,35 @@ public sealed class ExternalProviderAdminService(
     }
 
     /// <summary>
+    /// Records whether a source's job history can be relied on (a restore from a backup, or the work since the snapshot
+    /// having been reconciled). Nothing is released by this: it only decides whether a "no job exists" answer about a lost
+    /// request may settle a withdrawal.
+    /// </summary>
+    public async Task<ExternalProviderCommandResult> SetHistoryContinuityAsync(
+        Guid id, bool intact, CancellationToken cancellationToken)
+    {
+        var provider = await store.FindAsync(id, cancellationToken);
+        if (provider is null)
+        {
+            return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
+        }
+
+        var changed = intact
+            ? provider.ConfirmHistoryIntact(currentUser.UserId, clock.UtcNow)
+            : provider.DoubtHistory("An administrator restored this source from a backup.", currentUser.UserId, clock.UtcNow);
+        if (changed)
+        {
+            await store.SaveChangesAsync(cancellationToken);
+            await audit.WriteAsync(
+                AuditActions.ExternalProviderHistoryContinuityChanged,
+                AuditSubjectTypes.ExternalProvider, id.ToString(),
+                new { provider.ProviderId, Intact = intact }, cancellationToken);
+        }
+
+        return ExternalProviderCommandResult.Success(ToStatus(provider));
+    }
+
+    /// <summary>
     /// Allows, or stops, supervised searches of one source (docs/04 §6). Turning it on requires the source to declare
     /// <c>fallback-search</c>; another source would ignore the request's flag and run an ordinary search.
     /// </summary>
@@ -408,7 +437,8 @@ public sealed class ExternalProviderAdminService(
         provider.ConfidenceLevel.ToString(), provider.EbookConfidenceLevel?.ToString(),
         provider.AudiobookConfidenceLevel?.ToString(), provider.ConfidenceReviewedAtUtc is not null,
         Acquisition.ProviderInteractionFeatures.SupportsFallbackSearch(provider),
-        provider.FallbackSearchEnabled, provider.InconclusiveSourceGraceMinutes);
+        provider.FallbackSearchEnabled, provider.InconclusiveSourceGraceMinutes,
+        provider.HistoryDoubtedAtUtc, provider.HistoryDoubtNote);
 }
 
 public sealed record ExternalProviderStatus(
@@ -442,7 +472,9 @@ public sealed record ExternalProviderStatus(
     bool ConfidenceReviewed,
     bool SupportsFallbackSearch,
     bool FallbackSearchEnabled,
-    int InconclusiveSourceGraceMinutes);
+    int InconclusiveSourceGraceMinutes,
+    DateTimeOffset? HistoryDoubtedAtUtc = null,
+    string? HistoryDoubtNote = null);
 
 public sealed record ExternalProviderCommandResult(
     ExternalProviderCommandOutcome Outcome, ExternalProviderStatus? Status, string? Error)
