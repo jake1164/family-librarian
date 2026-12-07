@@ -318,6 +318,10 @@
             <strong>@candidate.Title</strong>@(string.IsNullOrWhiteSpace(candidate.Author) ? "" : $" — {candidate.Author}")
         </MudText>
         <MudText Typo="Typo.caption">@Describe(candidate)</MudText>
+        @if (candidate.CostObservedAtUtc is { } readAt)
+        {
+            <MudText Typo="Typo.caption">Cost read @readAt.ToLocalTime().ToString("g")</MudText>
+        }
         @if (!string.IsNullOrWhiteSpace(candidate.ReleaseName))
         {
             <MudText Typo="Typo.caption" Style="word-break: break-all;">Release: @candidate.ReleaseName</MudText>
@@ -325,6 +329,10 @@
         @if (!string.IsNullOrWhiteSpace(candidate.InspectionUri))
         {
             <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer">Open source record</a>
+        }
+        else if (candidate.InspectionRestricted)
+        {
+            <RestrictedSourceLinkNotice />
         }
     </text>;
 

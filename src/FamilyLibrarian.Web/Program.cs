@@ -40,6 +40,7 @@ builder.Services.ConfigureDbContext<AppDbContext>((services, options) =>
         new LiveUpdatesTransactionInterceptor(buffer, publisher));
 });
 builder.Services.AddScoped<SystemReadinessService>();
+builder.Services.AddScoped<ProviderBrowserLinks>();
 builder.Services.AddSingleton<AvailabilityRunCoordinator>();
 builder.Services.AddHostedService<AvailabilityRunHostedService>();
 builder.Services.AddSingleton<CatalogSearchRunCoordinator>();
@@ -250,6 +251,7 @@ await app.Services.InitializeOidcRuntimeCacheAsync();
 // First: everything below — HTTPS redirection, the auth cookie's Secure flag,
 // the rate limiter's per-caller partition key — depends on seeing the
 // original client address and scheme, not the reverse proxy's.
+app.CaptureProviderBrowserAddress(forwardedHeadersOptions);
 app.UseForwardedHeaders(forwardedHeadersOptions);
 
 // The parameterless overload writes a ProblemDetails response through
@@ -353,6 +355,7 @@ app.MapPolicyEndpoints();
 app.MapSystemReadinessEndpoints();
 app.MapOidcSettingsEndpoints();
 app.MapExternalProviderEndpoints();
+app.MapProviderBrowserLinkEndpoints();
 app.MapSettingsBackupEndpoints();
 app.MapInteractionLinkEndpoints();
 

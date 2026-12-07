@@ -47,8 +47,10 @@
     // queue; everything else is decided on the request itself.
     private string ActionHref => Format.Attention?.Reason switch
     {
+        "Approval" => $"admin/requests/{RequestId}#supervised-copies",
         "PublishingFailure" => "admin/publishing",
         "ReadinessAction" when Format.ProgressCode == "AwaitingProviderAction" => "admin/provider-interactions",
+        "ReadinessAction" when Format.ProgressCode == "ApprovedHeldAction" => $"admin/requests/{RequestId}#provider-approval",
         _ => $"admin/requests/{RequestId}"
     };
 }

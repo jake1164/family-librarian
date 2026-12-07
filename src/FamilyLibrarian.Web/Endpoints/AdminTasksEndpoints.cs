@@ -119,6 +119,7 @@ internal static class AdminTasksEndpoints
         MediaAssetQueueService mediaAssets,
         PublishingQueueService publishing,
         SystemReadinessService readiness,
+        ProviderBrowserLinks browserLinks,
         IClock clock,
         CancellationToken cancellationToken)
     {
@@ -172,6 +173,7 @@ internal static class AdminTasksEndpoints
             .SelectMany(item => item.Request.Request.Formats.Select(format => new { format.Id, format.MediaType }))
             .ToDictionary(item => item.Id, item => item.MediaType);
 
+        await browserLinks.LoadAsync(cancellationToken);
         var providerResponses = attemptList.Select(attempt =>
         {
             var request = requestsById.GetValueOrDefault(attempt.RequestId)?.Request;
@@ -186,7 +188,7 @@ internal static class AdminTasksEndpoints
                 mediaType,
                 attempt.ProviderId,
                 attempt.Outcome.ToString(),
-                attempt.Summary,
+                browserLinks.Text(attempt.ProviderId, attempt.Summary, ProviderBrowserLinks.WithheldText) ?? ProviderBrowserLinks.WithheldText,
                 attempt.AttemptedAtUtc,
                 attempt.NextEligibleCheckAtUtc,
                 displayOutcomes[attempt.Id]);

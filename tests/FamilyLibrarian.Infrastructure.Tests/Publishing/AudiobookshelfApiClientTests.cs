@@ -457,11 +457,60 @@ public sealed class AudiobookshelfApiClientTests
         Assert.AreEqual("A user with upload permissions is required", result.ServerMessage);
     }
 
-    private static AudiobookshelfApiClient ClientWith(HttpMessageHandler handler)
+    [TestMethod]
+    [DataRow("library-id", "folder-id", false, true, true)]
+    [DataRow("other-library", "folder-id", false, true, false)]
+    [DataRow("library-id", "other-folder", false, true, false)]
+    [DataRow("library-id", "folder-id", true, true, false)]
+    [DataRow("library-id", "folder-id", false, false, false)]
+    public async Task RecoveryReadsAnExactPlayableItemFromTheExpectedFolder(
+        string library, string folder, bool missing, bool hasAudio, bool accepted)
+    {
+        var body = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            id = "li_existing",
+            libraryId = library,
+            folderId = folder,
+            mediaType = "book",
+            isMissing = missing,
+            isInvalid = false,
+            media = new
+            {
+                audioFiles = hasAudio ? new[] { new { index = 1 } } : [],
+                tracks = hasAudio ? new[] { new { index = 1 } } : [],
+                metadata = new { title = "Cinder Gate", authors = new[] { new { name = "Mara Quillon" } }, language = "English" }
+            }
+        });
+        var handler = new RecoveryHandler(body);
+        var client = ClientWith(handler, enabled: true);
+        var item = await client.FindRecoveryItemAsync(
+            new("http://abs.example", "library-id", "folder-id"), "li_existing", CancellationToken.None);
+
+        Assert.AreEqual(accepted, item is not null);
+        Assert.AreEqual("http://abs.example/api/items/li_existing?expanded=1", handler.RequestUri);
+        Assert.AreEqual(HttpMethod.Get, handler.Method);
+        if (accepted) Assert.AreEqual("Mara Quillon", item!.Author);
+    }
+
+    private sealed class RecoveryHandler(string body) : HttpMessageHandler
+    {
+        public string? RequestUri { get; private set; }
+        public HttpMethod? Method { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestUri = request.RequestUri?.AbsoluteUri;
+            Method = request.Method;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent(body) });
+        }
+    }
+
+    private static AudiobookshelfApiClient ClientWith(HttpMessageHandler handler, bool enabled = false)
     {
         var settings = new AudiobookshelfSettings(DateTimeOffset.UtcNow);
         settings.SetSettings("http://abs.example", null, "library-id", "folder-id", null, DateTimeOffset.UtcNow);
         settings.SetApiToken("protected-token", 1, null, null, DateTimeOffset.UtcNow);
+        if (enabled) settings.SetEnabled(true, null, DateTimeOffset.UtcNow);
         return new AudiobookshelfApiClient(
             new TestHttpClientFactory(handler), new SettingsStore(settings), new PassThroughProtector(), NewMatchService());
     }

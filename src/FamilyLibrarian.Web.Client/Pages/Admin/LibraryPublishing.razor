@@ -81,7 +81,7 @@ else
         <MudStack Spacing="3" Class="mb-6">
             @foreach (var delivery in queue.Deliveries)
             {
-                <MudPaper Class="pa-4" Elevation="1">
+                <MudPaper @key="delivery.Id" Class="pa-4" Elevation="1">
                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
                         <MudLink Href="@($"admin/requests/{delivery.RequestId}")">
                             <MudText Typo="Typo.h6">@delivery.WorkTitle</MudText>
@@ -111,14 +111,21 @@ else
                             Retry publishing
                         </MudButton>
                     }
-                    else if (delivery.Status is "Verifying" or "NeedsReview")
+                    else if (delivery.Status is "Verifying" or "NeedsReview" or "Uploading")
                     {
                         <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" Class="mt-2">
                             <MudButton Variant="Variant.Outlined" Disabled="@(busyId is not null)"
                                        OnClick="@(() => RecheckDeliveryAsync(delivery.Id, false))">
-                                Recheck
+                                @(delivery.Status == "Uploading" ? "Check upload status" : "Recheck")
                             </MudButton>
-                            @if (delivery.Status == "NeedsReview" && duplicateConfirmationId != delivery.Id)
+                            @if (delivery.Status == "NeedsReview" && existingItemDeliveryId != delivery.Id && duplicateConfirmationId != delivery.Id)
+                            {
+                                <MudButton Variant="Variant.Text" Disabled="@(busyId is not null)"
+                                           OnClick="@(() => OpenExistingItem(delivery.Id))">
+                                    Link existing audiobook
+                                </MudButton>
+                            }
+                            @if (delivery.Status == "NeedsReview" && existingItemDeliveryId != delivery.Id && duplicateConfirmationId != delivery.Id)
                             {
                                 <MudButton Variant="Variant.Text" Disabled="@(busyId is not null)"
                                            OnClick="@(() => duplicateConfirmationId = delivery.Id)">
@@ -126,6 +133,27 @@ else
                                 </MudButton>
                             }
                         </MudStack>
+                        @if (delivery.Status == "NeedsReview" && existingItemDeliveryId == delivery.Id)
+                        {
+                            <MudStack Class="mt-2" Spacing="1">
+                                <MudText Typo="Typo.body2">
+                                    Open the audiobook in Audiobookshelf and copy the item ID from its address. FL checks the library,
+                                    folder and book details before recording delivery.
+                                </MudText>
+                                <MudTextField T="string" Label="Audiobookshelf item ID" Value="@existingItemId" ValueChanged="SetExistingItemId"
+                                              MaxLength="128" Immediate="true" Disabled="@(busyId is not null)" />
+                                <MudCheckBox T="bool" @bind-Value="existingItemConfirmed" Disabled="@(busyId is not null)"
+                                             Label="I checked that this is the correct audiobook and edition." />
+                                <MudStack Row="true" Wrap="Wrap.Wrap">
+                                    <MudButton Color="Color.Primary"
+                                               Disabled="@(busyId is not null || !existingItemConfirmed || string.IsNullOrWhiteSpace(existingItemId))"
+                                               OnClick="@(() => LinkExistingDeliveryAsync(delivery.Id))">
+                                        Verify and link
+                                    </MudButton>
+                                    <MudButton Disabled="@(busyId is not null)" OnClick="CloseExistingItem">Cancel</MudButton>
+                                </MudStack>
+                            </MudStack>
+                        }
                         @if (delivery.Status == "NeedsReview" && duplicateConfirmationId == delivery.Id)
                         {
                             <MudAlert Severity="Severity.Warning" Class="mt-2">
@@ -187,6 +215,9 @@ else
     private Guid? busyId;
     private bool showOnlyAttention;
     private Guid? duplicateConfirmationId;
+    private Guid? existingItemDeliveryId;
+    private string existingItemId = string.Empty;
+    private bool existingItemConfirmed;
     private PublishingHistoryPanel? historyPanel;
 
     private IReadOnlyList<DeliveryAttemptResponse> AttemptHistory(Guid deliveryId) =>
@@ -224,6 +255,8 @@ else
         try
         {
             queue = await PublishingApi.GetQueueAsync();
+            if (existingItemDeliveryId is { } id && !queue.Deliveries.Any(delivery => delivery.Id == id && delivery.Status == "NeedsReview"))
+                CloseExistingItem();
             loadFailed = false;
         }
         catch (HttpRequestException)
@@ -262,6 +295,54 @@ else
         }
 
         await ReloadAfterActionAsync();
+    }
+
+    private void OpenExistingItem(Guid id)
+    {
+        CloseExistingItem();
+        duplicateConfirmationId = null;
+        existingItemDeliveryId = id;
+    }
+
+    private void SetExistingItemId(string itemId)
+    {
+        if (existingItemId == itemId) return;
+        existingItemId = itemId;
+        existingItemConfirmed = false;
+    }
+
+    private void CloseExistingItem()
+    {
+        existingItemDeliveryId = null;
+        existingItemId = string.Empty;
+        existingItemConfirmed = false;
+    }
+
+    private async Task LinkExistingDeliveryAsync(Guid id)
+    {
+        if (busyId is not null || existingItemDeliveryId != id || !existingItemConfirmed) return;
+        busyId = id;
+        try
+        {
+            var error = await PublishingApi.LinkExistingDeliveryAsync(id, existingItemId, existingItemConfirmed);
+            if (error is not null)
+            {
+                Snackbar.Failed(error);
+                return;
+            }
+
+            CloseExistingItem();
+            Snackbar.Saved("Linked the Audiobookshelf item.");
+            await ReloadAfterActionAsync();
+        }
+        catch (HttpRequestException)
+        {
+            Snackbar.Failed("The Audiobookshelf item could not be linked. Please try again.");
+        }
+        finally
+        {
+            busyId = null;
+        }
     }
 
     private async Task RecheckDeliveryAsync(Guid id, bool confirmPossibleDuplicate)

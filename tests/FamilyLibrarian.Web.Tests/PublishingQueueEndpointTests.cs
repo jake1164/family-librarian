@@ -10,6 +10,7 @@ using FamilyLibrarian.Contracts.Delivery;
 using FamilyLibrarian.Contracts.Publishing;
 using FamilyLibrarian.Contracts.Requests;
 using FamilyLibrarian.Domain.Delivery;
+using FamilyLibrarian.Domain.Publishing;
 using FamilyLibrarian.Infrastructure.Persistence;
 using FamilyLibrarian.Web.Tests.Harness;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -340,6 +341,78 @@ public sealed class PublishingQueueEndpointTests
         Assert.IsTrue(responses.All(response => response.StatusCode == HttpStatusCode.NoContent));
         Assert.AreEqual(2, abs.UploadCount, "One failed attempt plus exactly one confirmed retry.");
         Assert.AreEqual("Delivered", (await FindDeliveryAsync(client, held.Id)).Status);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AnAdminCanLinkAVerifiedExistingAudiobookWithoutUploadingAgain(bool legacy)
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var abs = new ScriptedAudiobookshelfApiClient
+        {
+            UploadResult = new AudiobookshelfUploadResult(false, null, "Upload answer lost.", 502)
+        };
+        await using var factory = ScriptedFactory(fixture, abs);
+        using var admin = await SignedInAdminAsync(factory);
+        await ConfigureAudiobookshelfAsync(admin, null);
+        var (requestId, formatId) = await CreateAudiobookRequestAsync(admin);
+        await ManualImportAudiobookAndApproveAsync(admin, requestId, formatId);
+        var held = (await GetQueueAsync(admin)).Deliveries.Single(entry => entry.RequestId == requestId);
+        Assert.AreEqual("NeedsReview", held.Status);
+        var attempted = abs.UploadIdentities.Single();
+
+        if (legacy)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var entry = database.Entry(await database.Set<AudiobookshelfDelivery>().SingleAsync(row => row.Id == held.Id));
+            entry.Property(delivery => delivery.UploadDestination).CurrentValue = null;
+            entry.Property(delivery => delivery.UploadLibraryId).CurrentValue = null;
+            entry.Property(delivery => delivery.UploadFolderId).CurrentValue = null;
+            entry.Property(delivery => delivery.UploadTitle).CurrentValue = null;
+            entry.Property(delivery => delivery.UploadAuthor).CurrentValue = null;
+            await database.SaveChangesAsync();
+        }
+
+        var route = $"/api/v1/admin/publishing/deliveries/{held.Id:D}/link-existing";
+        var selection = new LinkAudiobookshelfItemRequest("li_existing", true);
+        using var member = await fixture.CreateUserClientAsync();
+        using var forbidden = await member.PostAsJsonAsync(route, selection);
+        Assert.AreEqual(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var forged = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsAdminAsync(forged);
+        using var noToken = await forged.PostAsJsonAsync(route, selection);
+        Assert.AreEqual(HttpStatusCode.BadRequest, noToken.StatusCode);
+        using var noConfirmation = await admin.PostAsJsonAsync(route, selection with { Confirmed = false });
+        Assert.AreEqual(HttpStatusCode.BadRequest, noConfirmation.StatusCode);
+        Assert.IsEmpty(abs.RecoveryTargets);
+
+        if (!legacy)
+        {
+            abs.Target = attempted.Target with { Destination = "https://other.example.test" };
+            using var changedTarget = await admin.PostAsJsonAsync(route, selection);
+            Assert.AreEqual(HttpStatusCode.Conflict, changedTarget.StatusCode);
+            Assert.IsEmpty(abs.RecoveryTargets);
+            abs.Target = attempted.Target with { FolderId = "other-current-folder" };
+        }
+
+        abs.RecoveryItem = new("li_existing", "A different book", attempted.Author);
+        using var wrongBook = await admin.PostAsJsonAsync(route, selection);
+        Assert.AreEqual(HttpStatusCode.Conflict, wrongBook.StatusCode);
+        Assert.AreEqual("NeedsReview", (await FindDeliveryAsync(admin, held.Id)).Status);
+
+        abs.RecoveryItem = new("li_existing", attempted.Title, attempted.Author);
+        using var linked = await admin.PostAsJsonAsync(route, selection);
+        using var replayed = await admin.PostAsJsonAsync(route, selection);
+        Assert.AreEqual(HttpStatusCode.NoContent, linked.StatusCode);
+        Assert.AreEqual(HttpStatusCode.NoContent, replayed.StatusCode);
+        Assert.AreEqual(1, abs.UploadCount);
+        Assert.IsTrue(abs.RecoveryTargets.All(target => target == attempted.Target));
+        Assert.HasCount(2, abs.RecoveryTargets, "The replay does not contact Audiobookshelf.");
+        var delivered = await FindDeliveryAsync(admin, held.Id);
+        Assert.AreEqual("Delivered", delivered.Status);
+        Assert.AreEqual("li_existing", delivered.ExternalItemId);
     }
 
     [TestMethod]

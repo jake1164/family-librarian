@@ -106,7 +106,8 @@ public sealed record AdminRequestReviewCandidateView(
     string? InspectionUri,
     string? ReleaseName = null,
     bool TitleIsRequestFallback = false,
-    string? SourceSummary = null);
+    string? SourceSummary = null,
+    DateTimeOffset? CreatedAtUtc = null);
 
 public sealed record RequestParticipantView(string DisplayName, string Email, string? Note, bool Withdrawn);
 

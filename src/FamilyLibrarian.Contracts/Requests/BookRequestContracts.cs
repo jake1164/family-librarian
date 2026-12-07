@@ -226,7 +226,8 @@ public sealed record AdminRequestReviewCandidateResponse(
     string? ReleaseName = null,
     bool TitleIsRequestFallback = false,
     bool NamesRequestedWork = false,
-    string? SourceSummary = null);
+    string? SourceSummary = null,
+    bool InspectionRestricted = false);
 
 /// <summary>
 /// One raw result from an on-demand live search against a single
@@ -251,7 +252,8 @@ public sealed record AdminProviderDebugCandidateResponse(
     string? ReleaseConcern,
     string? InspectionUri,
     AdminCandidateIdentityEvidenceResponse? IdentityEvidence = null,
-    AdminSemanticFindingResponse? SemanticFinding = null);
+    AdminSemanticFindingResponse? SemanticFinding = null,
+    bool InspectionRestricted = false);
 
 public sealed record AdminSemanticClaimResponse(string Kind, string Stance, IReadOnlyList<string> EvidenceIds, string Note);
 

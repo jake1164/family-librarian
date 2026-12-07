@@ -73,6 +73,7 @@ public static class AuditActions
     public const string AssetMatchAmbiguous = "asset.match_ambiguous";
     public const string AssetArchiveCleanupFailed = "asset.archive_cleanup_failed";
 
+    public const string AudiobookshelfDeliveryLinked = "audiobookshelf_delivery.linked";
     public const string PublishingDestinationEnabled = "publishing_destination.enabled";
     public const string PublishingDestinationDisabled = "publishing_destination.disabled";
     public const string PublishingDestinationSettingsChanged = "publishing_destination.settings_changed";
@@ -113,6 +114,8 @@ public static class AuditActions
     public const string ExternalProviderApiKeyCleared = "external_provider.api_key_cleared";
     public const string ExternalProviderTested = "external_provider.tested";
     public const string ExternalProviderRemoved = "external_provider.removed";
+    public const string ProviderBrowserNetworksChanged = "provider.browser_networks_changed";
+    public const string ProviderBrowserLinkRuleChanged = "provider.browser_link_rule_changed";
     public const string ExternalProviderRecheckScheduleChanged = "external_provider.recheck_schedule_changed";
     public const string ExternalProviderAutomaticAttemptLimitChanged = "external_provider.automatic_attempt_limit_changed";
     public const string ExternalProviderHistoryContinuityChanged = "external_provider.history_continuity_changed";
@@ -176,6 +179,7 @@ public static class AuditSubjectTypes
     public const string Account = "account";
     public const string BookRequest = "book_request";
     public const string MediaAsset = "media_asset";
+    public const string AudiobookshelfDelivery = "audiobookshelf_delivery";
     public const string PublishingDestination = "publishing_destination";
     public const string CommunicationProvider = "communication_provider";
     public const string MatrixIdentityLink = "matrix_identity_link";

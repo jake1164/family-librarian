@@ -65,6 +65,7 @@ public sealed class SupervisedSearchWaitEndpointTests
         Assert.AreEqual("approval-1", candidate.ProviderResultId);
         Assert.IsTrue(candidate.RequiresApproval);
         Assert.AreEqual("Incurred", candidate.CostState);
+        Assert.AreEqual(new DateTimeOffset(2026, 11, 30, 14, 5, 0, TimeSpan.Zero), candidate.CostObservedAtUtc);
 
         // Completed: not repeated, however many passes follow.
         Assert.AreEqual(0, await SupervisedSetup.PassAsync(harness));
@@ -309,7 +310,8 @@ internal static class SupervisedSetup
                 {
                     Acquisition = new ProviderCandidateAcquisition(
                         true, ProviderCandidateAvailability.Conditional, "Needs approval.",
-                        new ProviderCost(ProviderCostState.Incurred, "Counts against an allowance.", 4096))
+                        new ProviderCost(ProviderCostState.Incurred, "Counts against an allowance.", 4096,
+                            new DateTimeOffset(2026, 11, 30, 14, 5, 0, TimeSpan.Zero)))
                 }
             ]
             : [];

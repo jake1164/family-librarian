@@ -35,7 +35,7 @@ public sealed class FormatAttentionLineRenderTests
         StringAssert.Contains(html, "data-attention-reason=\"Approval\"");
         StringAssert.Contains(html, "data-media-type=\"Ebook\"");
         StringAssert.Contains(html, "Review candidates");
-        StringAssert.Contains(html, $"href=\"admin/requests/{RequestId}\"");
+        StringAssert.Contains(html, $"href=\"admin/requests/{RequestId}#supervised-copies\"");
         StringAssert.Contains(html, "2 copies found by Example Source");
         StringAssert.Contains(html, "1 blocked by policy: Excluded by this source&#x27;s policy.");
         StringAssert.Contains(html, "Needs approval");
@@ -85,6 +85,9 @@ public sealed class FormatAttentionLineRenderTests
         var paused = await RenderAsync(Format("Ebook", "Administrator", "ReadinessAction", "AcquisitionPaused"));
         StringAssert.Contains(paused, "Open request");
         StringAssert.Contains(paused, $"href=\"admin/requests/{RequestId}\"");
+
+        var held = await RenderAsync(Format("Ebook", "Administrator", "ReadinessAction", "ApprovedHeldAction"));
+        StringAssert.Contains(held, $"href=\"admin/requests/{RequestId}#provider-approval\"");
     }
 
     [TestMethod]

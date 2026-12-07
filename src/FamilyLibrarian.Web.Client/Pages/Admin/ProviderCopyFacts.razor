@@ -20,7 +20,17 @@
         <dt>Size</dt>
         <dd>@(BinarySize.Describe(Release.SizeBytes) ?? "Unknown")</dd>
         <dt>Cost</dt>
-        <dd>@Cost()</dd>
+        <dd>
+            @Cost()
+            @if (Release.CostObservedAtUtc is { } readAt)
+            {
+                <MudText Typo="Typo.caption">Cost read @readAt.ToLocalTime().ToString("g")</MudText>
+            }
+            else if (Release.CostState is "None" or "Incurred" || !string.IsNullOrWhiteSpace(Release.CostSummary))
+            {
+                <MudText Typo="Typo.caption">Cost read time unavailable</MudText>
+            }
+        </dd>
         <dt>Policy</dt>
         <dd>@Policy()</dd>
         @if (!string.IsNullOrWhiteSpace(Release.SourceSummary))

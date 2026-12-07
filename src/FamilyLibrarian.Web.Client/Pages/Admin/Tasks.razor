@@ -64,8 +64,7 @@
         <MudPaper Outlined="true" Class="pa-4" id="tasks-attention">
             <MudText Typo="Typo.h5">Needs attention</MudText>
             <MudText Typo="Typo.body2" Class="mb-3">
-                Each format that needs you, counted once however many copies it has. Routine waiting and approvals already
-                recorded are not listed.
+                Each format that needs you is counted once. Routine waiting appears under Active requests.
                 @if (snapshot.Summary.NeedsAttention.Approval > 0)
                 {
                     <strong>@snapshot.Summary.NeedsAttention.Approval need@(snapshot.Summary.NeedsAttention.Approval == 1 ? "s" : string.Empty) your approval.</strong>
@@ -101,18 +100,19 @@
         </MudPaper>
 
         <MudPaper Outlined="true" Class="pa-4" id="tasks-requests">
-            <MudText Typo="Typo.h5">Requests</MudText>
-            <MudText Typo="Typo.body2" Class="mb-3">
-                Every family request and its latest format-level progress.
-            </MudText>
-            @if (snapshot.Requests.Count == 0)
+            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                <MudText Typo="Typo.h5">Active requests</MudText>
+                <MudSpacer />
+                <MudLink Href="admin/requests">View all requests</MudLink>
+            </MudStack>
+            @if (snapshot.Summary.ActiveRequests == 0)
             {
-                <MudAlert Severity="Severity.Info" Dense="true">There are no requests yet.</MudAlert>
+                <MudAlert Severity="Severity.Info" Dense="true">There are no active requests.</MudAlert>
             }
             else
             {
                 <MudList T="string" Dense="true">
-                    @foreach (var request in snapshot.Requests)
+                    @foreach (var request in snapshot.Requests.Where(request => request.Request.IsActive))
                     {
                         <MudListItem T="string">
                             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Wrap="Wrap.Wrap">

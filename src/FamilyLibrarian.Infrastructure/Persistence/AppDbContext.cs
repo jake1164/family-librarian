@@ -171,6 +171,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<OidcSettings> OidcSettings => Set<OidcSettings>();
 
+    public DbSet<ProviderBrowserNetworkSettings> ProviderBrowserNetworks => Set<ProviderBrowserNetworkSettings>();
+
+    public DbSet<ProviderBrowserLinkSettings> ProviderBrowserLinks => Set<ProviderBrowserLinkSettings>();
+
     public DbSet<ExternalProvider> ExternalProviders => Set<ExternalProvider>();
 
 
@@ -1121,6 +1125,26 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(setting => setting.CreatedAtUtc).HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(setting => setting.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(setting => setting.Version).HasColumnName("xmin").IsRowVersion();
+        });
+
+        builder.Entity<ProviderBrowserNetworkSettings>(entity =>
+        {
+            entity.ToTable("browser_network_settings", "providers");
+            entity.HasKey(settings => settings.Id);
+            entity.Property(settings => settings.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(settings => settings.Networks).HasColumnName("networks").HasMaxLength(2_048);
+            entity.HasData(new ProviderBrowserNetworkSettings());
+        });
+
+        builder.Entity<ProviderBrowserLinkSettings>(entity =>
+        {
+            entity.ToTable("browser_link_settings", "providers");
+            entity.HasKey(settings => settings.RegistrationId);
+            entity.Property(settings => settings.RegistrationId).HasColumnName("registration_id").ValueGeneratedNever();
+            entity.Property(settings => settings.Restricted).HasColumnName("restricted");
+            entity.Property(settings => settings.InspectionBase).HasColumnName("inspection_base").HasMaxLength(512);
+            entity.HasOne<ExternalProvider>().WithOne()
+                .HasForeignKey<ProviderBrowserLinkSettings>(settings => settings.RegistrationId).OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<ExternalProvider>(entity =>

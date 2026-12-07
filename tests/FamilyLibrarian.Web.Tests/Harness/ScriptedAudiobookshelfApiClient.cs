@@ -17,6 +17,17 @@ internal sealed class ScriptedAudiobookshelfApiClient : IAudiobookshelfApiClient
 
     public BookMatchResult UploadedItem { get; set; } = BookMatchResult.NoMatchResult;
 
+    public CandidateBook? RecoveryItem { get; set; }
+
+    public List<AudiobookshelfUploadTarget> RecoveryTargets { get; } = [];
+
+    public Task<CandidateBook?> FindRecoveryItemAsync(
+        AudiobookshelfUploadTarget target, string itemId, CancellationToken cancellationToken)
+    {
+        RecoveryTargets.Add(target);
+        return Task.FromResult(RecoveryItem?.ExternalId == itemId ? RecoveryItem : null);
+    }
+
     public int UploadCount => Volatile.Read(ref _uploadCount);
 
     /// <summary>Where uploads go according to the "current settings": what the host tests configure through the API.</summary>

@@ -434,7 +434,7 @@ public sealed class ProviderApprovalService(
         if (status is null)
         {
             return new(job.Id, job.RequestId, job.RequestFormatId, provider.DisplayName, null, null, null, null, null, null,
-                null, false, "The source cannot be reached right now.", true);
+                null, false, "The source cannot be reached right now.", true, ProviderId: provider.ProviderId);
         }
 
         var (offer, ceilingMissing) = ProviderApprovalTerms.Usable(status.Interaction?.Approval, status.Authorization);
@@ -449,7 +449,7 @@ public sealed class ProviderApprovalService(
             ceilingMissing
                 ? "A choice that allows a counted download is not offered: the source did not state the most it may count."
                 : null,
-            status.Events);
+            status.Events, provider.ProviderId);
     }
 
     private async Task<ExternalProvider?> FindApprovalProviderAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)
@@ -611,7 +611,8 @@ public sealed record ProviderApprovalView(
     string? CannotApproveReason,
     bool Unreachable,
     string? WithheldReason = null,
-    IReadOnlyList<ProviderJobEvent>? Events = null);
+    IReadOnlyList<ProviderJobEvent>? Events = null,
+    string ProviderId = "");
 
 public sealed record ProviderApprovalSummary(
     IReadOnlyList<ProviderApprovalView> Approvals, IReadOnlyList<ProviderJobEventRecord> History,

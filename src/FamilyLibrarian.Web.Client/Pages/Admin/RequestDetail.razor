@@ -144,9 +144,11 @@
             </MudStack>
         </MudPaper>
 
-        <ProviderApprovalPanel RequestId="RequestId" Revision="supervisedRevision" Changed="@(() => LoadAsync(preserveDraft: true))"
-                               Draft="copyDraft" DraftClosed="@(() => copyDraft = null)" Focus="copyFocus"
-                               CopiesLoaded="@(loadedCopies => copies = loadedCopies)" />
+        <div id="provider-approval">
+            <ProviderApprovalPanel RequestId="RequestId" Revision="supervisedRevision" Changed="@(() => LoadAsync(preserveDraft: true))"
+                                   Draft="copyDraft" DraftClosed="@(() => copyDraft = null)" Focus="copyFocus"
+                                   CopiesLoaded="@(loadedCopies => copies = loadedCopies)" />
+        </div>
 
         @if (request.Request.NeedsReview is { Category: "PreferenceAmbiguity" } &&
              request.ReviewCandidates is { Count: > 0 } reviewCandidates)
@@ -178,7 +180,8 @@
                                 <AdminCandidateOrigin ProviderName="@AdminProviderName(candidate)"
                                                       ProviderResultId="@candidate.ProviderResultId"
                                                       SourceSummary="@candidate.SourceSummary"
-                                                      InspectionUri="@candidate.InspectionUri" />
+                                                      InspectionUri="@candidate.InspectionUri"
+                                                      InspectionRestricted="@candidate.InspectionRestricted" />
                                 @if (AlternativesOf(candidate.RequestFormatId) == ProviderCopyRules.Closed)
                                 {
                                     <MudText Typo="Typo.caption">Another copy of this format is active, so this one cannot start.</MudText>
@@ -202,9 +205,11 @@
             </MudPaper>
         }
 
-        <SupervisedCopiesPanel RequestId="RequestId" Revision="supervisedRevision" Requested="@(() => LoadAsync(preserveDraft: true))"
-                               Copies="copies" ReviewRequested="@(draft => copyDraft = draft)"
-                               OpenCopyRequested="@(jobId => copyFocus = new ProviderCopyFocus(jobId, (copyFocus?.Sequence ?? 0) + 1))" />
+        <div id="supervised-copies">
+            <SupervisedCopiesPanel RequestId="RequestId" Revision="supervisedRevision" Requested="@(() => LoadAsync(preserveDraft: true))"
+                                   Copies="copies" ReviewRequested="@(draft => copyDraft = draft)"
+                                   OpenCopyRequested="@(jobId => copyFocus = new ProviderCopyFocus(jobId, (copyFocus?.Sequence ?? 0) + 1))" />
+        </div>
 
         <ProviderActivityPanel RequestId="RequestId" Revision="supervisedRevision" />
 
@@ -419,6 +424,10 @@
                                         @if (!string.IsNullOrWhiteSpace(candidate.InspectionUri))
                                         {
                                             <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer">Open source record</a>
+                                        }
+                                        else if (candidate.InspectionRestricted)
+                                        {
+                                            <RestrictedSourceLinkNotice />
                                         }
                                     </MudStack>
                                 </MudPaper>

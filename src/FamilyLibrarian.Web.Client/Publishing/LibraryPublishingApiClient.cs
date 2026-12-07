@@ -40,6 +40,28 @@ public sealed class LibraryPublishingApiClient(HttpClient httpClient, Antiforger
             $"api/v1/admin/publishing/deliveries/{id}/recheck?confirmPossibleDuplicate={confirmPossibleDuplicate.ToString().ToLowerInvariant()}",
             cancellationToken);
 
+    public async Task<string?> LinkExistingDeliveryAsync(Guid id, string itemId, bool confirmed, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"api/v1/admin/publishing/deliveries/{id:D}/link-existing")
+        {
+            Content = JsonContent.Create(new LinkAudiobookshelfItemRequest(itemId, confirmed))
+        };
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        if (response.IsSuccessStatusCode) return null;
+        try
+        {
+            var problem = await response.Content.ReadFromJsonAsync<RecoveryProblem>(cancellationToken);
+            return problem?.Detail ?? "That Audiobookshelf item could not be linked.";
+        }
+        catch (Exception exception) when (exception is System.Text.Json.JsonException or NotSupportedException)
+        {
+            return "That Audiobookshelf item could not be linked.";
+        }
+    }
+
+    private sealed record RecoveryProblem(string? Detail);
+
     public Task<bool> RetryDeliveryAttemptAsync(Guid id, bool confirmPossibleDuplicate = false,
         CancellationToken cancellationToken = default) =>
         PostAsync($"api/v1/admin/publishing/delivery-attempts/{id}/retry?confirmPossibleDuplicate={confirmPossibleDuplicate}", cancellationToken);

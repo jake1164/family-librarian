@@ -400,7 +400,10 @@ Administrator request-review provenance may include the optional provider-author
 `sourceSummary` beside the source name and record identifier. It is bounded plain
 text, rendered with normal Razor HTML encoding; it is never a decision signal or
 requester/family content. Inspection anchors use primary color and an underline
-so they remain visibly recognizable as links.
+so they remain visibly recognizable as links. Show the search's recorded time and
+the provider's explicit cost observation as separate facts. A missing cost time
+stays unavailable. The approval timeline reports the provider's last check and
+next scheduled check separately from cost observations.
 
 For a legacy review saved before those records were retained, suppress any
 one-row requester action rather than presenting a false choice; the admin view

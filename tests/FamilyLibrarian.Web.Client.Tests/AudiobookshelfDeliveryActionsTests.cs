@@ -86,6 +86,29 @@ public sealed class AudiobookshelfDeliveryActionsTests
     }
 
     [TestMethod]
+    public async Task LinkingAnExistingItemRequiresConfirmationForTheIdBeingSent()
+    {
+        await using var context = NewContext("NeedsReview", "held", out var server);
+        var cut = context.Render<LibraryPublishing>();
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Link existing audiobook"));
+        cut.FindAll("button").Single(button => button.TextContent.Trim() == "Link existing audiobook").Click();
+
+        cut.Find("input[maxlength='128']").Input("li_first");
+        cut.FindAll("input[type='checkbox']").Single().Change(true);
+        Assert.IsFalse(cut.FindAll("button").Single(button => button.TextContent.Trim() == "Verify and link").HasAttribute("disabled"));
+        cut.Find("input[maxlength='128']").Input("li_second");
+        Assert.IsTrue(cut.FindAll("button").Single(button => button.TextContent.Trim() == "Verify and link").HasAttribute("disabled"));
+        Assert.IsEmpty(server.Posts);
+
+        cut.FindAll("input[type='checkbox']").Single().Change(true);
+        cut.FindAll("button").Single(button => button.TextContent.Trim() == "Verify and link").Click();
+
+        cut.WaitForAssertion(() => Assert.AreEqual(new LinkAudiobookshelfItemRequest("li_second", true), server.LinkedItem));
+        Assert.HasCount(1, server.Posts);
+        StringAssert.EndsWith(server.Posts[0], "/link-existing");
+    }
+
+    [TestMethod]
     public async Task ADeliveredItemLinksToTheConfiguredAddressIncludingItsBasePath()
     {
         await using var context = NewContext(
@@ -130,12 +153,15 @@ public sealed class AudiobookshelfDeliveryActionsTests
     private sealed class FakeServer(string status, string? failure, string? itemId, string? itemUrl) : HttpMessageHandler
     {
         public List<string> Posts { get; } = [];
+        public LinkAudiobookshelfItemRequest? LinkedItem { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (request.Method == HttpMethod.Post)
             {
                 Posts.Add(request.RequestUri!.PathAndQuery);
+                if (request.RequestUri.AbsolutePath.EndsWith("/link-existing", StringComparison.Ordinal))
+                    return RecordLinkAsync(request, cancellationToken);
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
             }
 
@@ -164,6 +190,11 @@ public sealed class AudiobookshelfDeliveryActionsTests
             {
                 Content = JsonContent.Create(new PublishingQueueResponse([], finished ? [] : [delivery], []))
             });
+        }
+        private async Task<HttpResponseMessage> RecordLinkAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            LinkedItem = await request.Content!.ReadFromJsonAsync<LinkAudiobookshelfItemRequest>(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
     }
 

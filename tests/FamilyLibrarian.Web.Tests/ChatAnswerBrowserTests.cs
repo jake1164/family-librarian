@@ -95,7 +95,7 @@ public sealed class ChatAnswerBrowserTests
         }
     }
 
-    private static async Task<Harness> StartAsync(int width)
+    private static async Task<Harness> StartAsync(int width, bool administrator = false)
     {
         RequireOptIn();
         var provider = new ScriptedDiscoveryProvider(books: [Seed()])
@@ -140,8 +140,8 @@ public sealed class ChatAnswerBrowserTests
                 harness.ClientErrors.Add($"console: {message.Text}");
         };
         await page.GotoAsync(new Uri(baseUri, "/chat").ToString());
-        await page.GetByLabel("Email", new() { Exact = true }).FillAsync(WebTestFixture.UserEmail);
-        await page.GetByLabel("Password", new() { Exact = true }).FillAsync(WebTestFixture.UserPassword);
+        await page.GetByLabel("Email", new() { Exact = true }).FillAsync(administrator ? FamilyLibrarianAppFactory.AdminEmail : WebTestFixture.UserEmail);
+        await page.GetByLabel("Password", new() { Exact = true }).FillAsync(administrator ? FamilyLibrarianAppFactory.AdminPassword : WebTestFixture.UserPassword);
         await page.GetByRole(AriaRole.Button, new() { Name = "Sign in", Exact = true }).ClickAsync();
         await Assertions.Expect(page.GetByLabel("Message to the librarian")).ToBeVisibleAsync();
         return harness;
@@ -197,11 +197,12 @@ public sealed class ChatAnswerBrowserTests
     }
 
     [TestMethod]
-    [DataRow(1440)]
-    [DataRow(390)]
-    public async Task ANumberedBookAFollowUpAndAnEditionExpansionWorkInTheBrowserWithNothingSaved(int width)
+    [DataRow(1440, false)]
+    [DataRow(390, false)]
+    [DataRow(1440, true)]
+    public async Task ANumberedBookAFollowUpAndAnEditionExpansionWorkInTheBrowserWithNothingSaved(int width, bool administrator)
     {
-        await using var app = await StartAsync(width);
+        await using var app = await StartAsync(width, administrator);
         var page = app.Page;
         var before = await SnapshotAsync();
 
@@ -236,6 +237,16 @@ public sealed class ChatAnswerBrowserTests
             await Assertions.Expect(page.Locator(".family-librarian-chat-answer").Last).ToContainTextAsync("not alternative titles, translations or identity proof");
             if (width == 390) await AssertNoHorizontalOverflowAsync(page);
         });
+
+        if (administrator)
+        {
+            await StepAsync(page, async () =>
+            {
+                await page.GetByRole(AriaRole.Button, new() { Name = "New conversation", Exact = true }).ClickAsync();
+                await Assertions.Expect(page.Locator(".family-librarian-chat-answer")).ToHaveCountAsync(0);
+                await Assertions.Expect(page.GetByLabel("Message to the librarian")).ToBeEnabledAsync();
+            });
+        }
 
         Assert.AreEqual(1, app.Provider.Calls(DiscoveryOperation.SearchBooks), "One seed search for the named series.");
         Assert.AreEqual(1, app.Provider.Calls(DiscoveryOperation.GetSeriesMembers), "One series page for the answer.");

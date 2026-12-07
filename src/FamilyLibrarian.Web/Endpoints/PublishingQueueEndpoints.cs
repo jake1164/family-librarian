@@ -21,6 +21,7 @@ internal static class PublishingQueueEndpoints
         publishingQueue.MapGet("/history", GetPublishingHistoryAsync);
         publishingQueue.MapPost("/library-imports/{id:guid}/recheck", RecheckLibraryImportAsync);
         publishingQueue.MapPost("/deliveries/{id:guid}/recheck", RecheckDeliveryAsync);
+        publishingQueue.MapPost("/deliveries/{id:guid}/link-existing", LinkExistingDeliveryAsync);
         publishingQueue.MapPost("/delivery-attempts/{id:guid}/retry", RetryDeliveryAttemptAsync);
     }
 
@@ -115,6 +116,28 @@ internal static class PublishingQueueEndpoints
         Guid id, AudiobookshelfPublishingService service, CancellationToken cancellationToken,
         bool confirmPossibleDuplicate = false) =>
         await service.RecheckAsync(id, cancellationToken, confirmPossibleDuplicate) ? Results.NoContent() : Results.NotFound();
+
+    private static async Task<IResult> LinkExistingDeliveryAsync(
+        Guid id, LinkAudiobookshelfItemRequest request, AudiobookshelfPublishingService service,
+        CancellationToken cancellationToken)
+    {
+        var outcome = await service.LinkExistingItemAsync(id, request.ItemId, request.Confirmed, cancellationToken);
+        return outcome switch
+        {
+            AudiobookshelfRecoveryOutcome.Linked => Results.NoContent(),
+            AudiobookshelfRecoveryOutcome.NotFound => Results.NotFound(),
+            AudiobookshelfRecoveryOutcome.InvalidSelection => Results.Problem(
+                detail: "Enter the Audiobookshelf item ID and confirm you checked the edition.",
+                statusCode: StatusCodes.Status400BadRequest),
+            AudiobookshelfRecoveryOutcome.NotHeld => RecoveryConflict("This delivery is no longer held for review or is being checked."),
+            AudiobookshelfRecoveryOutcome.AssetsUnavailable => RecoveryConflict("The verified source files are unavailable."),
+            AudiobookshelfRecoveryOutcome.DestinationUnavailable => RecoveryConflict("Open or restore the Audiobookshelf destination for this delivery."),
+            _ => RecoveryConflict("Family Librarian could not verify a matching audiobook in the expected library and folder. Check the item ID and the audiobook’s metadata.")
+        };
+    }
+
+    private static IResult RecoveryConflict(string message) =>
+        Results.Problem(detail: message, statusCode: StatusCodes.Status409Conflict);
 
     private static async Task<IResult> RetryDeliveryAttemptAsync(
         Guid id, DeliveryAttemptService service, CancellationToken cancellationToken,

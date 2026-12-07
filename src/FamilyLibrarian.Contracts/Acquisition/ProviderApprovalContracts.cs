@@ -63,7 +63,8 @@ public sealed record ProviderCopyReleaseResponse(
     string? CostState,
     string? CostSummary,
     long? CostBytes,
-    DateTimeOffset ObservedAtUtc);
+    DateTimeOffset ObservedAtUtc,
+    DateTimeOffset? CostObservedAtUtc = null);
 
 public sealed record ProviderApprovalResponse(
     Guid JobId,

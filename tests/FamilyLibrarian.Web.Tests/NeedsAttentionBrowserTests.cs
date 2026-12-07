@@ -25,7 +25,8 @@ namespace FamilyLibrarian.Web.Tests;
 public sealed class NeedsAttentionBrowserTests
 {
     private static ProviderCandidateAcquisition Offer(ProviderCandidateAvailability availability, string reason) =>
-        new(true, availability, reason, new ProviderCost(ProviderCostState.Incurred, "Counts against an allowance.", 4096));
+        new(true, availability, reason, new ProviderCost(ProviderCostState.Incurred, "Counts against an allowance.", 4096,
+            new DateTimeOffset(2026, 11, 30, 14, 5, 0, TimeSpan.Zero)));
 
     [TestMethod]
     public async Task TasksQueueAndRequestAgreeOnWhatNeedsAnAdministrator()
@@ -123,8 +124,12 @@ public sealed class NeedsAttentionBrowserTests
         await Assertions.Expect(section.GetByText("2 copies found", new() { Exact = false })).ToBeVisibleAsync();
         await Assertions.Expect(section.GetByText("blocked by policy", new() { Exact = false })).ToBeVisibleAsync();
         await Assertions.Expect(section.GetByRole(AriaRole.Link, new() { Name = "Review candidates" })).ToHaveAttributeAsync(
-            "href", new System.Text.RegularExpressions.Regex($"admin/requests/{approval.Id}$"));
+            "href", new System.Text.RegularExpressions.Regex($"admin/requests/{approval.Id}#supervised-copies$"));
         await ShotAsync("tasks");
+        await section.GetByRole(AriaRole.Link, new() { Name = "Review candidates" }).ClickAsync();
+        var candidates = page.Locator("#supervised-copies");
+        await Assertions.Expect(candidates.GetByText("Copies that need your approval")).ToBeVisibleAsync();
+        await Assertions.Expect(candidates.GetByText("Cost read", new() { Exact = false }).First).ToBeVisibleAsync();
 
         // Queue: the Needs attention filter lists the same single request, and reason filters agree.
         await page.GotoAsync(new Uri(baseAddress, "/admin/requests?attention=Approval").ToString());

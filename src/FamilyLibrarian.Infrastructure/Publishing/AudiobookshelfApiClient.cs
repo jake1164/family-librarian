@@ -105,6 +105,46 @@ public sealed class AudiobookshelfApiClient(
             : new AudiobookshelfUploadTarget(
                 AudiobookshelfUploadPath.NormalizeDestination(settings.BaseUrl), settings.LibraryId, settings.FolderId);
 
+    public async Task<CandidateBook?> FindRecoveryItemAsync(
+        AudiobookshelfUploadTarget target, string itemId, CancellationToken cancellationToken)
+    {
+        var settings = await settingsStore.FindAsync(cancellationToken);
+        if (settings is not { IsEnabled: true, HasApiToken: true, BaseUrl: { } baseUrl } ||
+            TargetOf(settings)?.Destination != target.Destination)
+            return null;
+
+        var token = await ResolveTokenAsync(settings.ProtectedApiToken!, settings.ApiTokenFormatVersion);
+        if (token is null) return null;
+
+        var address = new Uri($"{baseUrl.TrimEnd('/')}/api/items/{Uri.EscapeDataString(itemId)}?expanded=1");
+        using var client = CreateClient(token);
+        client.Timeout = TimeSpan.FromSeconds(30);
+        using var response = await client.GetAsync(address, cancellationToken);
+        if (!response.IsSuccessStatusCode || response.RequestMessage?.RequestUri != address)
+            return null;
+
+        var item = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) as JsonObject;
+        if (item is null || ReadItemText(item["id"]) != itemId || ReadItemText(item["libraryId"]) != target.LibraryId ||
+            ReadItemText(item["folderId"]) != target.FolderId || ReadItemText(item["mediaType"]) != "book" ||
+            !IsFalse(item["isMissing"]) || !IsFalse(item["isInvalid"]) ||
+            item["media"] is not JsonObject media || media["audioFiles"] is not JsonArray { Count: > 0 } ||
+            media["tracks"] is not JsonArray { Count: > 0 } || media["metadata"] is not JsonObject metadata || ReadItemText(metadata["title"]) is not { } title)
+        {
+            return null;
+        }
+
+        var author = ReadItemText(metadata["authorName"]);
+        if (author is null && metadata["authors"] is JsonArray { Count: 1 } authors && authors[0] is JsonObject singleAuthor)
+            author = ReadItemText(singleAuthor["name"]);
+        return new CandidateBook(itemId, title, author, ReadItemText(metadata["language"]));
+    }
+
+    private static string? ReadItemText(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text) ? text : null;
+
+    private static bool IsFalse(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<bool>(out var flag) && !flag;
+
     public async Task<UploadedItemLookup> FindUploadedItemAsync(AudiobookshelfUploadIdentity identity, CancellationToken cancellationToken)
     {
         // Anything short of a clean, complete, readable listing is "undeterminable" or throws, never "none": an unreadable library

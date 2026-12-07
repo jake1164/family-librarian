@@ -172,7 +172,7 @@
                             }
                             @if ((approval?.NextCheckAtUtc ?? copy?.NextCheckAtUtc) is { } next)
                             {
-                                <MudText Typo="Typo.caption">The source checks again around @Local(next).</MudText>
+                                <MudText Typo="Typo.caption">Next check reported by the source: @Local(next).</MudText>
                             }
 
                             @if (!string.IsNullOrWhiteSpace(approval?.WithheldReason))
@@ -706,7 +706,7 @@
         draft.Candidate.Title, draft.Candidate.Author, draft.Candidate.ReleaseName, draft.Candidate.Format,
         draft.Candidate.Language, draft.Candidate.SizeBytes, draft.Candidate.SourceSummary, draft.Candidate.ReleaseConcern,
         draft.Candidate.Availability, draft.Candidate.Reason, draft.Candidate.CostState, draft.Candidate.CostSummary,
-        draft.Candidate.CostBytes, draft.SearchedAtUtc ?? default);
+        draft.Candidate.CostBytes, draft.SearchedAtUtc ?? default, draft.Candidate.CostObservedAtUtc);
 
     private sealed record Card(Guid JobId, ProviderCopyResponse? Copy, ProviderApprovalResponse? Approval);
 

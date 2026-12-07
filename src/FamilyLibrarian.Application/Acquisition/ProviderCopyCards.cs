@@ -25,7 +25,8 @@ public sealed record ProviderCopyRelease(
     string? CostState,
     string? CostSummary,
     long? CostBytes,
-    DateTimeOffset ObservedAtUtc)
+    DateTimeOffset ObservedAtUtc,
+    DateTimeOffset? CostObservedAtUtc = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -36,7 +37,8 @@ public sealed record ProviderCopyRelease(
             option.Title, option.Author, option.ReleaseName, option.Format, option.Language, option.SizeBytes,
             option.AdminSourceSummary, option.ReleaseConcern, option.AcquisitionTerms?.Availability.ToString(),
             option.AcquisitionTerms?.Reason, option.AcquisitionTerms?.Cost?.State.ToString(),
-            option.AcquisitionTerms?.Cost?.Summary, option.AcquisitionTerms?.Cost?.Bytes, observedAtUtc);
+            option.AcquisitionTerms?.Cost?.Summary, option.AcquisitionTerms?.Cost?.Bytes, observedAtUtc,
+            option.AcquisitionTerms?.Cost?.ObservedAtUtc);
     }
 
     public string Serialize() => JsonSerializer.Serialize(this, Json);

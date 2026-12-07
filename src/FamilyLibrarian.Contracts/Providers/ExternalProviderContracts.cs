@@ -74,3 +74,9 @@ public sealed record SetExternalProviderFallbackSearchRequest(bool Enabled, int 
 public sealed record SetExternalProviderConfidenceLevelRequest(string Level, string? Ebook, string? Audiobook);
 
 public sealed record SetExternalProviderApiKeyRequest(string ApiKey);
+
+public sealed record ProviderBrowserNetworksRequest(string? Networks);
+
+public sealed record ProviderBrowserLinkRule(Guid RegistrationId, bool Restricted, string? InspectionBase);
+
+public sealed record ProviderBrowserLinkRulesResponse(string Networks, IReadOnlyList<ProviderBrowserLinkRule> Rules);

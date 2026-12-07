@@ -846,7 +846,8 @@ public sealed class RequestRepository(
                     candidate.AdminInspectionUri,
                     candidate.ReleaseName,
                     candidate.TitleIsRequestFallback,
-                    candidate.AdminSourceSummary))
+                    candidate.AdminSourceSummary,
+                    candidate.CreatedAtUtc))
                 .ToList());
 
     private sealed record ProviderJobProgressRow(

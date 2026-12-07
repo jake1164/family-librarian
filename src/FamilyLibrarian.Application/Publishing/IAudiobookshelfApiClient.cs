@@ -64,6 +64,11 @@ public interface IAudiobookshelfApiClient
         IReadOnlyList<(Stream Content, string Filename)> tracks, AudiobookshelfUploadIdentity identity, CancellationToken cancellationToken) =>
         UploadBundleAsync(tracks, identity.Title, identity.Author, cancellationToken);
 
+    /// <summary>Reads a selected, playable audiobook in the exact target library and folder.</summary>
+    Task<CandidateBook?> FindRecoveryItemAsync(
+        AudiobookshelfUploadTarget target, string itemId, CancellationToken cancellationToken) =>
+        Task.FromResult<CandidateBook?>(null);
+
     /// <summary>Removes an item and its files (<c>hard=1</c>); without it the files stay and the next scan brings the item back.</summary>
     Task<bool> DeleteItemHardAsync(string itemId, CancellationToken cancellationToken) => Task.FromResult(false);
 

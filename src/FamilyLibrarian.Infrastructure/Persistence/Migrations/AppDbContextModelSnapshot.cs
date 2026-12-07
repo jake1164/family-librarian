@@ -6116,6 +6116,50 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.ToTable("users", "identity");
                 });
 
+            modelBuilder.Entity("FamilyLibrarian.Infrastructure.Persistence.ProviderBrowserLinkSettings", b =>
+                {
+                    b.Property<Guid>("RegistrationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("registration_id");
+
+                    b.Property<string>("InspectionBase")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("inspection_base");
+
+                    b.Property<bool>("Restricted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("restricted");
+
+                    b.HasKey("RegistrationId");
+
+                    b.ToTable("browser_link_settings", "providers");
+                });
+
+            modelBuilder.Entity("FamilyLibrarian.Infrastructure.Persistence.ProviderBrowserNetworkSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Networks")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("networks");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("browser_network_settings", "providers");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Networks = ""
+                        });
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>
                 {
                     b.Property<int>("Id")
@@ -6882,6 +6926,15 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Book");
+                });
+
+            modelBuilder.Entity("FamilyLibrarian.Infrastructure.Persistence.ProviderBrowserLinkSettings", b =>
+                {
+                    b.HasOne("FamilyLibrarian.Domain.Providers.ExternalProvider", null)
+                        .WithOne()
+                        .HasForeignKey("FamilyLibrarian.Infrastructure.Persistence.ProviderBrowserLinkSettings", "RegistrationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>

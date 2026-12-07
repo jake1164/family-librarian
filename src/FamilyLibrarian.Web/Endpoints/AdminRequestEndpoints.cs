@@ -76,6 +76,7 @@ internal static class AdminRequestEndpoints
         string? status,
         string? attention,
         BookRequestService requests,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         // The Needs attention filter: "any", or one reason. Server-side, so the list always agrees with the counts.
@@ -117,8 +118,9 @@ internal static class AdminRequestEndpoints
             queue = queue.Where(item => item.Request.Formats.Any(format => FormatAttentionCounts.Matches(format, reason))).ToArray();
         }
 
+        await links.LoadAsync(cancellationToken);
         return Results.Ok(new AdminBookRequestListResponse(
-            queue.Select(ToAdminRequestResponse).ToArray()));
+            queue.Select(item => ToAdminRequestResponse(item, links)).ToArray()));
     }
 
     private static IResult GetActiveAcquisitions(ActiveAcquisitionTracker tracker, IProviderRegistry registry)
@@ -142,22 +144,30 @@ internal static class AdminRequestEndpoints
     private static async Task<IResult> GetAdminRequestAsync(
         Guid requestId,
         BookRequestService requests,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         var request = await requests.GetForAdminAsync(requestId, cancellationToken);
-        return request is null ? Results.NotFound() : Results.Ok(ToAdminRequestResponse(request));
+        await links.LoadAsync(cancellationToken);
+        return request is null ? Results.NotFound() : Results.Ok(ToAdminRequestResponse(request, links));
     }
 
     private static async Task<IResult> ListProviderInteractionsAsync(
         ProviderInteractionService service,
         ICurrentUser currentUser,
-        CancellationToken cancellationToken) =>
-        Results.Ok((await service.ListAsync(currentUser.UserId, cancellationToken)).Select(ToProviderInteractionResponse).ToArray());
+        ProviderBrowserLinks links,
+        CancellationToken cancellationToken)
+    {
+        await links.LoadAsync(cancellationToken);
+        return Results.Ok((await service.ListAsync(currentUser.UserId, cancellationToken))
+            .Select(interaction => ToProviderInteractionResponse(interaction, links)).ToArray());
+    }
 
     private static async Task<IResult> GetProviderInteractionForRequestAsync(
         Guid requestId,
         ProviderInteractionService service,
         ICurrentUser currentUser,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         // 200/null, not 404: "no interaction waiting" is this request's
@@ -168,18 +178,19 @@ internal static class AdminRequestEndpoints
         // which GetFromJsonAsync<T> on the Blazor WASM client cannot parse
         // (JsonException: ExpectedJsonTokens) -- write the literal ourselves.
         var interaction = await service.FindForRequestAsync(requestId, currentUser.UserId, cancellationToken);
+        await links.LoadAsync(cancellationToken);
         return interaction is null
             ? Results.Text("null", "application/json")
-            : Results.Ok(ToProviderInteractionResponse(interaction));
+            : Results.Ok(ToProviderInteractionResponse(interaction, links));
     }
 
-    private static ProviderInteractionResponse ToProviderInteractionResponse(ProviderInteractionView interaction) => new(
+    private static ProviderInteractionResponse ToProviderInteractionResponse(ProviderInteractionView interaction, ProviderBrowserLinks links) => new(
         interaction.ProviderAcquisitionJobId,
         interaction.RequestId,
         interaction.RequestFormatId,
         interaction.ProviderId,
         interaction.Type,
-        interaction.Message,
+        links.Text(interaction.ProviderId, interaction.Message, ProviderBrowserLinks.WithheldText),
         interaction.ExpiresAtUtc,
         interaction.ResumeSupported,
         interaction.IsExpired,
@@ -340,6 +351,7 @@ internal static class AdminRequestEndpoints
         ResolveNeedsReviewRequest request,
         AutomaticRequestFulfillmentService fulfillment,
         BookRequestService requests,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         if (request.AlwaysAccept)
@@ -369,7 +381,8 @@ internal static class AdminRequestEndpoints
         }
 
         var view = await requests.GetForAdminAsync(requestId, cancellationToken);
-        return view is null ? Results.NotFound() : Results.Ok(ToAdminRequestResponse(view));
+        await links.LoadAsync(cancellationToken);
+        return view is null ? Results.NotFound() : Results.Ok(ToAdminRequestResponse(view, links));
     }
 
     private static async Task<IResult> RecheckNeedsReviewAsync(
@@ -407,6 +420,7 @@ internal static class AdminRequestEndpoints
         ProviderInteractionService providerInteractions,
         ICurrentUser currentUser,
         IClock clock,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         // All stores here are scoped over the same AppDbContext. EF Core does
@@ -431,6 +445,7 @@ internal static class AdminRequestEndpoints
                 provider.LastTestedAtUtc, provider.LastTestSucceeded,
                 provider.CachedSearchOperationStatus, provider.CachedAcquireOperationStatus),
             StringComparer.OrdinalIgnoreCase);
+        await links.LoadAsync(cancellationToken);
         var providerIssues = ProviderSourceHealth.CurrentIssues(recentAttempts, clock.UtcNow, providerHealth)
             // Historic provider activity stays available on the request's
             // timeline, but only currently installed/registered providers can
@@ -440,7 +455,7 @@ internal static class AdminRequestEndpoints
             .Select(attempt => new AdminProviderIssueResponse(
                 attempt.ProviderId,
                 displayNames.GetValueOrDefault(attempt.ProviderId, attempt.ProviderId),
-                attempt.Summary,
+                (links.Text(attempt.ProviderId, attempt.Summary, ProviderBrowserLinks.WithheldText) ?? ProviderBrowserLinks.WithheldText),
                 attempt.AttemptedAtUtc,
                 attempt.IssueKind!.Value.ToString()))
             .ToArray();
@@ -453,7 +468,7 @@ internal static class AdminRequestEndpoints
                 interaction.WorkTitle,
                 interaction.ProviderId,
                 interaction.Type,
-                interaction.Message,
+                links.Text(interaction.ProviderId, interaction.Message, ProviderBrowserLinks.WithheldText),
                 interaction.ExpiresAtUtc,
                 interaction.IsExpired,
                 interaction.ClaimedByDisplayName,
@@ -469,6 +484,7 @@ internal static class AdminRequestEndpoints
         IRequestRepository requests,
         IProviderAttemptRepository attempts,
         IProviderAcquisitionJobStore providerJobs,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         var request = await requests.FindRequestForAdminAsync(requestId, cancellationToken);
@@ -485,13 +501,14 @@ internal static class AdminRequestEndpoints
                 cancellationToken));
         var mediaTypes = request.Formats.ToDictionary(format => format.Id, format => format.MediaType.ToString());
 
+        await links.LoadAsync(cancellationToken);
         return Results.Ok(ledger
             .Select(attempt => new ProviderAttemptResponse(
                 attempt.Id,
                 attempt.RequestFormatId,
                 attempt.ProviderId,
                 attempt.Outcome.ToString(),
-                attempt.Summary,
+                (links.Text(attempt.ProviderId, attempt.Summary, ProviderBrowserLinks.WithheldText) ?? ProviderBrowserLinks.WithheldText),
                 attempt.AttemptedAtUtc,
                 attempt.NextEligibleCheckAtUtc,
                 displayOutcomes[attempt.Id],
@@ -507,6 +524,7 @@ internal static class AdminRequestEndpoints
     private static async Task<IResult> GetProviderActivityAsync(
         Guid requestId,
         ProviderActivityService service,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken,
         string? provider = null, string? format = null, string? outcome = null,
         int page = 1, int pageSize = ProviderActivityPaging.DefaultPageSize)
@@ -560,16 +578,17 @@ internal static class AdminRequestEndpoints
             return Results.NotFound();
         }
 
+        await links.LoadAsync(cancellationToken);
         var history = activity.History;
         return Results.Ok(new ProviderActivityResponse(
             [.. activity.Latest.Select(item => new ProviderLatestOutcomeResponse(
                 item.RequestFormatId, item.MediaType, item.ProviderId, item.ProviderName, item.Mode.ToString(), item.Outcome,
-                item.Summary, item.LastRecordedAtUtc, item.LastCompleteAnswerAtUtc, item.NextCheck, item.NextCheckAtUtc,
+                (links.Text(item.ProviderId, item.Summary, ProviderBrowserLinks.WithheldText) ?? ProviderBrowserLinks.WithheldText), item.LastRecordedAtUtc, item.LastCompleteAnswerAtUtc, item.NextCheck, item.NextCheckAtUtc,
                 item.RecordedCount))],
             new ProviderHistoryResponse(
                 [.. history.Groups.Select(group => new ProviderHistoryGroupResponse(
                     group.Id, group.LastEntryId, group.RequestFormatId, group.MediaType, group.ProviderId, group.ProviderName,
-                    group.Outcome, group.Summary, group.FirstAtUtc, group.LastAtUtc, group.Count, group.CompleteAnswer,
+                    group.Outcome, (links.Text(group.ProviderId, group.Summary, ProviderBrowserLinks.WithheldText) ?? ProviderBrowserLinks.WithheldText), group.FirstAtUtc, group.LastAtUtc, group.Count, group.CompleteAnswer,
                     group.NewestNextEligibleCheckAtUtc))],
                 history.TotalGroups, history.TotalRecords, history.Page, history.PageSize,
                 new ProviderHistoryOptionsResponse(
@@ -668,6 +687,7 @@ internal static class AdminRequestEndpoints
         ExternalCandidateAvailabilityChecker candidateChecker,
         ISemanticFindingStore semanticFindings,
         ICandidateSemanticShadow semanticShadow,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         var request = await requests.FindRequestForAdminAsync(requestId, cancellationToken);
@@ -697,6 +717,7 @@ internal static class AdminRequestEndpoints
             });
         }
 
+        await links.LoadAsync(cancellationToken);
         var identity = new BookIdentity(
             work.Title, work.PrimaryAuthor, work.Isbn13s,
             work.Authors, work.Series, work.Language, work.PublicationYear, work.Publisher,
@@ -711,7 +732,8 @@ internal static class AdminRequestEndpoints
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
             return Results.Problem(
-                detail: $"{provider.DisplayName} could not be reached: {exception.Message}",
+                detail: links.IsRestricted(providerId) ? "The source could not be reached." :
+                    $"{provider.DisplayName} could not be reached: {exception.Message}",
                 statusCode: StatusCodes.Status502BadGateway);
         }
 
@@ -725,23 +747,24 @@ internal static class AdminRequestEndpoints
 
         return Results.Ok(options.Select(option => new AdminProviderDebugCandidateResponse(
             option.ProviderResultId,
-            option.Title ?? string.Empty,
-            option.Author,
+            links.Text(providerId, option.Title) ?? string.Empty,
+            links.Text(providerId, option.Author),
             option.Language,
             option.Format,
             option.SizeBytes,
             option.PublicationYear,
-            option.Publisher,
-            option.ReleaseName,
+            links.Text(providerId, option.Publisher),
+            links.Text(providerId, option.ReleaseName),
             option.MatchBasis?.ToString(),
             option.RequiresLanguageConfirmation,
             option.RequiresReleaseConfirmation,
-            option.ReleaseConcern,
-            option.AdminInspectionUri?.ToString(),
-            ToIdentityEvidenceResponse(option),
-            option.IdentityAssessment is { } assessment && findings.TryGetValue(CandidateSemanticEvidence.Digest(assessment), out var finding)
+            links.Text(providerId, option.ReleaseConcern),
+            links.Project(providerId, provider.Id, option.ProviderResultId, option.AdminInspectionUri?.ToString(), null),
+            links.IsRestricted(providerId) ? null : ToIdentityEvidenceResponse(option),
+            !links.IsRestricted(providerId) && option.IdentityAssessment is { } assessment && findings.TryGetValue(CandidateSemanticEvidence.Digest(assessment), out var finding)
                 ? ToResponse(finding)
-                : null)).ToArray());
+                : null,
+            option.AdminInspectionUri is not null && links.IsRestricted(providerId))).ToArray());
     }
 
     private static AdminSemanticFindingResponse ToResponse(SemanticFinding finding) => new(
@@ -772,6 +795,7 @@ internal static class AdminRequestEndpoints
         Guid requestId,
         ChangeBookRequestStatusRequest request,
         BookRequestService requests,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         if (!Enum.TryParse<RequestStatus>(request.Status, ignoreCase: true, out var status) ||
@@ -798,13 +822,14 @@ internal static class AdminRequestEndpoints
             request.ExpectedVersion.Value,
             cancellationToken);
 
-        return await ToAdminCommandResult(result, requestId, requests, cancellationToken);
+        return await ToAdminCommandResult(result, requestId, requests, links, cancellationToken);
     }
 
     private static async Task<IResult> SetAdminRequestNoteAsync(
         Guid requestId,
         SetAdminBookRequestNoteRequest request,
         BookRequestService requests,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         var result = await requests.SetAdminNoteAsync(
@@ -813,7 +838,7 @@ internal static class AdminRequestEndpoints
             request.ExpectedVersion,
             cancellationToken);
 
-        return await ToAdminCommandResult(result, requestId, requests, cancellationToken);
+        return await ToAdminCommandResult(result, requestId, requests, links, cancellationToken);
     }
 
     private static async Task<IResult> ManualImportAsync(
@@ -986,12 +1011,14 @@ internal static class AdminRequestEndpoints
         BookRequestCommandResult result,
         Guid requestId,
         BookRequestService requests,
+        ProviderBrowserLinks links,
         CancellationToken cancellationToken)
     {
         if (result.Outcome == BookRequestCommandOutcome.Success)
         {
             var updated = await requests.GetForAdminAsync(requestId, cancellationToken);
-            return Results.Ok(ToAdminRequestResponse(updated!));
+            await links.LoadAsync(cancellationToken);
+            return Results.Ok(ToAdminRequestResponse(updated!, links));
         }
 
         return result.Outcome switch
@@ -1007,7 +1034,7 @@ internal static class AdminRequestEndpoints
         };
     }
 
-    private static AdminBookRequestResponse ToAdminRequestResponse(AdminBookRequestView request) => new(
+    private static AdminBookRequestResponse ToAdminRequestResponse(AdminBookRequestView request, ProviderBrowserLinks links) => new(
         RequestEndpoints.ToRequestResponse(
             request.Request,
             BookRequestService.AdminTransitionsFrom(request.Request.Status)
@@ -1029,14 +1056,15 @@ internal static class AdminRequestEndpoints
             candidate.RequestFormatId,
             candidate.ProviderId,
             candidate.ProviderResultId,
-            candidate.Title,
+            links.Text(candidate.ProviderId, candidate.Title, request.Request.WorkTitle)!,
             // Legacy fallback rows may have inherited the catalog author. They contain
             // no provenance that can establish this as a structured source claim.
-            candidate.TitleIsRequestFallback ? null : candidate.Author,
-            candidate.Language,
-            candidate.Details,
-            ResolveInspectionUri(candidate),
-            candidate.ReleaseName,
+            candidate.TitleIsRequestFallback ? null : links.Text(candidate.ProviderId, candidate.Author),
+            links.Text(candidate.ProviderId, candidate.Language),
+            links.Text(candidate.ProviderId, candidate.Details),
+            links.Project(candidate.ProviderId, null, candidate.ProviderResultId, ResolveInspectionUri(candidate),
+                ProviderBrowserLinkEndpoints.ReviewPath(request.Request.Id, candidate.CandidateId), candidate.CreatedAtUtc),
+            links.Text(candidate.ProviderId, candidate.ReleaseName),
             candidate.TitleIsRequestFallback,
             !candidate.TitleIsRequestFallback && WorkTitlePlausibility.NamesRequestedWork(
                 request.Request.WorkTitle,
@@ -1046,9 +1074,10 @@ internal static class AdminRequestEndpoints
                 [request.Request.WorkTitle],
                 request.Request.Authors is { Count: > 0 } releaseAuthors ? releaseAuthors[0] : null)
                 .AssertsExpectedTitle,
-            candidate.SourceSummary)).ToArray(),
+            links.Text(candidate.ProviderId, candidate.SourceSummary),
+            candidate.InspectionUri is not null && links.IsRestricted(candidate.ProviderId))).ToArray(),
         request.ProviderJobs?.Select(job => new AdminProviderJobProgressResponse(
-            job.RequestFormatId, job.ProviderId, job.Phase, job.Percent, job.Message)).ToArray());
+            job.RequestFormatId, job.ProviderId, job.Phase, job.Percent, links.Text(job.ProviderId, job.Message))).ToArray());
 
     private static string? ResolveInspectionUri(AdminRequestReviewCandidateView candidate)
 {

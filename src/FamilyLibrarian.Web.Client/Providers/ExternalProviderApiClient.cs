@@ -9,6 +9,24 @@ public sealed class ExternalProviderApiClient(HttpClient httpClient, Antiforgery
 {
     private const string ProvidersPath = "api/v1/admin/external-providers";
 
+    public async Task<ProviderBrowserLinkRulesResponse?> GetBrowserLinkRulesAsync(
+        CancellationToken cancellationToken = default) =>
+        await httpClient.GetFromJsonAsync<ProviderBrowserLinkRulesResponse>($"{ProvidersPath}/browser-links", cancellationToken);
+
+    public Task<string?> SaveBrowserNetworksAsync(string networks) =>
+        SaveBrowserLinkSettingsAsync($"{ProvidersPath}/browser-links/networks", new ProviderBrowserNetworksRequest(networks));
+
+    public Task<string?> SaveBrowserLinkRuleAsync(ProviderBrowserLinkRule rule) =>
+        SaveBrowserLinkSettingsAsync($"{ProvidersPath}/browser-links/{rule.RegistrationId:D}", rule);
+
+    private async Task<string?> SaveBrowserLinkSettingsAsync<T>(string path, T payload)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(payload) };
+        await antiforgery.AttachAsync(request);
+        using var response = await httpClient.SendAsync(request);
+        return response.IsSuccessStatusCode ? null : await ReadErrorAsync(response, CancellationToken.None);
+    }
+
     // --- External providers -------------------------------------------------
 
     public async Task<IReadOnlyList<ExternalProviderResponse>> GetProvidersAsync(CancellationToken cancellationToken = default)

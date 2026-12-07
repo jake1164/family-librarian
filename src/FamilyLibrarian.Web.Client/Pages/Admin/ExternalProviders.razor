@@ -236,6 +236,10 @@
 <MudPaper Class="pa-4 mb-6" Elevation="1">
     <MudText Typo="Typo.h6" Class="mb-2">External sources</MudText>
     <ProviderConfidenceReviewNotice Providers="providers" />
+    @if (providers is { Count: > 0 })
+    {
+        <ProviderBrowserLinkSettingsPanel Providers="@providers" />
+    }
 
     <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-4">
         <MudTextField Immediate="true" T="string" Label="Provider id" @bind-Value="newProviderId" Disabled="@providersBusy" />

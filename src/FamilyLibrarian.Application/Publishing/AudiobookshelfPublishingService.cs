@@ -253,6 +253,70 @@ public sealed class AudiobookshelfPublishingService(
         return true;
     }
 
+    public async Task<AudiobookshelfRecoveryOutcome> LinkExistingItemAsync(
+        Guid deliveryId, string? itemId, bool confirmed, CancellationToken cancellationToken)
+    {
+        itemId = itemId?.Trim();
+        if (!confirmed || itemId is not { Length: > 0 and <= 128 } ||
+            !itemId.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_'))
+            return AudiobookshelfRecoveryOutcome.InvalidSelection;
+
+        var delivery = await repository.FindAsync(deliveryId, cancellationToken);
+        if (delivery is null) return AudiobookshelfRecoveryOutcome.NotFound;
+
+        var subjectId = delivery.BundleId ?? delivery.AssetId!.Value;
+        await using var lease = await Leases.TryAcquireAsync(subjectId, cancellationToken);
+        if (lease is null) return AudiobookshelfRecoveryOutcome.NotHeld;
+        await repository.ReloadAsync(delivery, cancellationToken);
+
+        if (delivery.Status == AudiobookshelfDeliveryStatus.Delivered && delivery.ExternalItemId == itemId)
+            return AudiobookshelfRecoveryOutcome.Linked;
+        if (delivery.Status != AudiobookshelfDeliveryStatus.NeedsReview)
+            return AudiobookshelfRecoveryOutcome.NotHeld;
+
+        var bundle = delivery.BundleId is not null;
+        IReadOnlyList<MediaAsset> deliveryAssets = bundle
+            ? await assets.FindAssetsByBundleIdAsync(subjectId, cancellationToken)
+            : await assets.FindAssetAsync(subjectId, cancellationToken) is { } asset ? [asset] : [];
+        if (deliveryAssets.Count == 0 || deliveryAssets.Any(asset => asset.StorageState != MediaAssetStorageState.Trusted))
+            return AudiobookshelfRecoveryOutcome.AssetsUnavailable;
+
+        var identity = IdentityOf(delivery);
+        var work = identity is null ? await workLookup.FindAsync(deliveryAssets[0].WorkId, cancellationToken) : null;
+        var title = identity?.Title ?? work?.Title;
+        var author = identity?.Author ?? work?.PrimaryAuthor;
+        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(author))
+            return AudiobookshelfRecoveryOutcome.Unverified;
+
+        CandidateBook? item;
+        try
+        {
+            var current = await apiClient.GetUploadTargetAsync(cancellationToken);
+            if (current is null || (identity is not null && current.Destination != identity.Target.Destination))
+                return AudiobookshelfRecoveryOutcome.DestinationUnavailable;
+
+            item = await apiClient.FindRecoveryItemAsync(identity?.Target ?? current, itemId, cancellationToken);
+        }
+        catch (Exception exception) when (!IsCallerCancellation(exception, cancellationToken) &&
+            exception is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return AudiobookshelfRecoveryOutcome.Unverified;
+        }
+
+        var acceptedLanguage = await FindAcceptedLanguageAsync(deliveryAssets[0].AssociatedRequestFormatId, cancellationToken);
+        if (item is null || item.ExternalId != itemId ||
+            !RecoveryMatcher.StrictTitleAuthorMatches(title, author, item.Title, item.Author) ||
+            !LanguageAcceptance.IsAcceptedOrUnspecified(item.Language, acceptedLanguage))
+            return AudiobookshelfRecoveryOutcome.Unverified;
+
+        await CompleteDeliveredAsync(delivery, deliveryAssets, itemId, title, subjectId, bundle, cancellationToken);
+        await audit.WriteAsync(AuditActions.AudiobookshelfDeliveryLinked, AuditSubjectTypes.AudiobookshelfDelivery,
+            deliveryId.ToString(), new { ExternalItemId = itemId, LegacyDelivery = identity is null }, cancellationToken);
+        return AudiobookshelfRecoveryOutcome.Linked;
+    }
+
+    private static readonly DeterministicBookMatcher RecoveryMatcher = new();
+
     private async Task ExecutePublishAsync(
         MediaAsset asset, AudiobookshelfDelivery delivery, PublishIntent intent, CancellationToken cancellationToken)
     {
@@ -875,4 +939,15 @@ public sealed class AudiobookshelfPublishingService(
             subjectId.ToString(),
             new { SubjectId = subjectId, Destination = "audiobookshelf", Candidates = candidates },
             cancellationToken);
+}
+
+public enum AudiobookshelfRecoveryOutcome
+{
+    Linked,
+    InvalidSelection,
+    NotFound,
+    NotHeld,
+    AssetsUnavailable,
+    DestinationUnavailable,
+    Unverified
 }

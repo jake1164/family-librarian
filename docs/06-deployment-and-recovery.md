@@ -672,6 +672,13 @@ held and says why; restore the original destination and Recheck, or check Audiob
 upload's destination was kept (an older "uploading" row) is held the same way. **Retry publishing…** uploads again only after you
 confirm a possible duplicate, only to the original destination, and only if the library is read completely and holds no such item.
 
+Use **Check upload status** on an uploading row to check for an interrupted upload. For **Needs review**, use **Link existing
+audiobook** when you have found the correct edition in Audiobookshelf. Copy the item ID from its address and confirm you checked
+the edition. FL reads that specific item and checks the destination library and folder, playable audio, title, author and accepted
+language before marking the delivery complete. For an older delivery without a recorded upload destination, FL uses the currently
+configured library and folder. If the item cannot be verified, the delivery stays held and the trusted files are retained. Linking
+an item sends no upload to Audiobookshelf.
+
 Only one publisher may work on an asset or bundle at a time, across hosts that share the database: an upload in progress on another
 host is left alone, and an "uploading" delivery nobody is working on is held for review rather than guessed at. This uses a
 PostgreSQL session lock, so the application must connect to PostgreSQL directly (a transaction-mode connection pooler such as
@@ -873,6 +880,16 @@ container) is silently ignored rather than trusted by default. Do not point
 this at a network wider than the actual proxy: any address inside it can then
 spoof its own client IP into request logs and the invitation rate limiter's
 per-caller partitioning.
+
+Browser networks for restricted source inspection are configured separately in
+**Settings → Sources → Browser link settings**. Enter the actual administrator
+browser IPv4 or IPv6 CIDRs, enable the restriction on the intended registration,
+and review its exact inspection page prefix. Empty browser ranges keep restricted
+links closed. Behind a reverse proxy the gate accepts one forwarded client IP
+from a known immediate proxy, which must replace the inbound client header with
+the address it observes. Verify the ingress and direct-access paths before
+enabling this policy. The check uses the client address FL sees and cannot
+establish which route the browser uses for external traffic.
 
 Set `RemoteView__AllowedOrigins__0` (and `__1`, `__2`, ... for more than one)
 to this deployment's own public HTTPS origin(s) before enabling any

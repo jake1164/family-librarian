@@ -148,6 +148,8 @@ public sealed record LibraryImportResponse(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? CompletedAtUtc);
 
+public sealed record LinkAudiobookshelfItemRequest(string? ItemId, bool Confirmed);
+
 public sealed record AudiobookshelfDeliveryResponse(
     Guid Id,
     Guid RequestId,
