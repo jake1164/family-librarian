@@ -128,6 +128,36 @@ public sealed class ExternalProviderAccountContractTests
     }
 
     [TestMethod]
+    public async Task TheObligationsTimeIsReadApartFromTheObservationTime()
+    {
+        var account = (await ReadAsync(Edit(account =>
+            account["facts"]!["obligations"]!["observedAt"] = "2026-12-04T14:40:00Z"))).Accounts.Single();
+
+        Assert.AreEqual(new DateTimeOffset(2026, 12, 4, 14, 40, 0, TimeSpan.Zero), account.Facts!.ObligationsObservedAtUtc);
+        Assert.AreEqual(Observed, account.Observation.ObservedAtUtc);
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("\"yesterday\"")]
+    [DataRow("1796604905")]
+    [DataRow("{}")]
+    public async Task AMissingOrUnreadableObligationsTimeIsUnknownAndTheCountsStand(string? value)
+    {
+        var account = (await ReadAsync(Edit(account =>
+        {
+            if (value is not null)
+            {
+                account["facts"]!["obligations"]!["observedAt"] = JsonNode.Parse(value);
+            }
+        }))).Accounts.Single();
+
+        Assert.IsNull(account.Facts!.ObligationsObservedAtUtc);
+        Assert.AreEqual(20, account.Facts.ObligationLimit);
+        Assert.IsNotNull(account.Facts.OpenObligations);
+    }
+
+    [TestMethod]
     [DataRow("-0.5", false)]
     [DataRow("1e400", false)]
     [DataRow("\"2\"", false)]

@@ -1125,7 +1125,8 @@ come from the job status (§8c).
     "sources": ["Example indexer"],
     "observation": { "state": "current", "observedAt": "2026-12-04T15:02:11Z",
                      "staleAfterSeconds": 3600, "provenance": "example-account-service" },
-    "facts": { "freeDownloadAllowances": 9, "obligations": { "openCount": 2, "limit": 20 },
+    "facts": { "freeDownloadAllowances": 9,
+               "obligations": { "openCount": 2, "limit": 20, "observedAt": "2026-12-04T14:40:00Z" },
                "session": "valid", "warnings": [] },
     "capacity": { "pendingApprovals": 1, "pendingApprovalLimit": 5, "uncertainSubmissions": 0,
                   "observedAt": "2026-12-04T15:05:00Z" }
@@ -1143,6 +1144,21 @@ come from the job status (§8c).
 | `observation` (optional) | `lastAttemptAt`, `nextRefreshAt`, `lastErrorCode`, `staleAfterSeconds`, `provenance`. Family Librarian applies no freshness cut-off of its own. |
 | `facts` (all optional) | `uploadedBytes`, `downloadedBytes`, `bonusPoints`, `freeDownloadAllowances`, `obligations.openCount`/`limit` (non-negative integers); `ratio` (number, or null with `ratioUnbounded: true`); `connectable` (`yes`/`no`/`unknown`); `session` (`valid`/`invalid`/`unknown`); `warnings` (up to 5 `{code, message}`, with `warningCount` when there are more). |
 | `capacity` | Your own local counts, with the time you counted them. Useful even when no account service is configured. |
+
+**How old the obligations are: `facts.obligations.observedAt`** (optional, UTC).
+It is when `openCount` and `limit` were true, and it dates nothing else: not the
+other facts and not `observation`. It is often older than your last read.
+
+- Send it only when you can establish it for a complete count and limit. Omit it
+  when it is unknown, incomplete or in the future. Never substitute the time you
+  read your cache.
+- Reading the same data again must not move it. After a failed read, keep the
+  last good values with their time.
+
+Family Librarian shows the age and exact time beside the count and limit, and
+**Observation time unknown** when it is absent, unreadable or more than five
+minutes ahead of the viewer's clock. `observation.observedAt` is never used in
+its place. It is information: no approval or hold depends on it.
 
 A missing or invalid value is shown as unknown, never zero. Other keys are
 ignored. Never send usernames, credentials or addresses; text containing `://`,

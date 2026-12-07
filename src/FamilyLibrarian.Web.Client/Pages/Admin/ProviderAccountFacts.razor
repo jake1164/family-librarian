@@ -27,6 +27,10 @@
     }
 
     <MudText Typo="Typo.body2">@Observation</MudText>
+    @if (Account.Observation is { LastErrorCode: null, LastAttemptAtUtc: { } read })
+    {
+        <MudText Typo="Typo.caption">Last refresh attempt @Local(read).</MudText>
+    }
     @if (Account.Observation is { LastErrorCode: { } error } failed)
     {
         <MudText Typo="Typo.caption">
@@ -42,7 +46,20 @@
     {
         <MudText Typo="Typo.body2">Free download allowances: @Number(facts.FreeDownloadAllowances)</MudText>
         <MudText Typo="Typo.body2">Ratio: @(facts.RatioUnbounded ? "Unlimited" : facts.Ratio?.ToString("0.##", CultureInfo.InvariantCulture) ?? "Unknown")</MudText>
-        <MudText Typo="Typo.body2">Open obligations: @Number(facts.OpenObligations) of @Number(facts.ObligationLimit)</MudText>
+        <MudText Typo="Typo.body2" data-obligations>
+            Open obligations: @Number(facts.OpenObligations) of @Number(facts.ObligationLimit).
+            @if (facts.OpenObligations is not null || facts.ObligationLimit is not null)
+            {
+                @ObligationsAge(facts.ObligationsObservedAtUtc)
+            }
+        </MudText>
+        @if (Account.Observation.Provenance == SnapshotProvenance)
+        {
+            <MudText Typo="Typo.caption">
+                To check for newer account data, use the refresh action in the provider’s admin interface if available.
+                Reopen this page after a minute.
+            </MudText>
+        }
         <MudText Typo="Typo.body2">Session: @(facts.SessionValid switch { true => "Valid", false => "Not valid", _ => "Unknown" })</MudText>
         <MudText Typo="Typo.body2">Connectable: @(facts.Connectable switch { true => "Yes", false => "No", _ => "Unknown" })</MudText>
 
@@ -84,6 +101,12 @@
 </MudStack>
 
 @code {
+    /// <summary>Provenance for account facts read from a snapshot service.</summary>
+    private const string SnapshotProvenance = "account-snapshot";
+
+    /// <summary>How far ahead of this browser's clock a source's time may be before it is not believed.</summary>
+    private static readonly TimeSpan ClockTolerance = TimeSpan.FromMinutes(5);
+
     [Parameter, EditorRequired] public ProviderAccountResponse Account { get; set; } = default!;
 
     /// <summary>Beside a decision the account's other sources are left out.</summary>
@@ -124,6 +147,17 @@
             : age.TotalHours < 1 ? $"{(int)age.TotalMinutes} min ago"
             : age.TotalDays < 1 ? $"{(int)age.TotalHours} h ago"
             : $"{(int)age.TotalDays} d ago";
+    }
+
+    private static string ObligationsAge(DateTimeOffset? observedAt)
+    {
+        if (observedAt is not { } at || at - DateTimeOffset.UtcNow > ClockTolerance)
+        {
+            return "Observation time unknown.";
+        }
+
+        var local = at.ToLocalTime();
+        return $"Observed {Age(at)}, at {local:G} (UTC{local:zzz}).";
     }
 
     private static string Number(long? value) => value?.ToString("N0", CultureInfo.InvariantCulture) ?? "Unknown";

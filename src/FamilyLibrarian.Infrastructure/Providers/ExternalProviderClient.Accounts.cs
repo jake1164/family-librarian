@@ -149,7 +149,8 @@ public sealed partial class ExternalProviderClient
             ReadText(facts["session"]) switch { "valid" => true, "invalid" => false, _ => null },
             warnings,
             warningsNotShown,
-            warningsVerified);
+            warningsVerified,
+            ReadTime(obligations?["observedAt"]));
     }
 
     private static ProviderAccountWarning? ReadAccountWarning(JsonNode? node)

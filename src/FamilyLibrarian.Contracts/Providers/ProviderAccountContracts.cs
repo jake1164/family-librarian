@@ -42,6 +42,7 @@ public sealed record ProviderAccountObservationResponse(
     long? StaleAfterSeconds = null,
     string? Provenance = null);
 
+/// <param name="ObligationsObservedAtUtc">Dates the open count and limit only. Null when the source did not say.</param>
 /// <param name="Warnings">Null when the source did not report warnings at all.</param>
 public sealed record ProviderAccountFactsResponse(
     long? UploadedBytes = null,
@@ -56,7 +57,8 @@ public sealed record ProviderAccountFactsResponse(
     bool? SessionValid = null,
     IReadOnlyList<ProviderAccountWarningResponse>? Warnings = null,
     int WarningsNotShown = 0,
-    bool WarningsVerified = true);
+    bool WarningsVerified = true,
+    DateTimeOffset? ObligationsObservedAtUtc = null);
 
 public sealed record ProviderAccountWarningResponse(string? Code, string? Message);
 

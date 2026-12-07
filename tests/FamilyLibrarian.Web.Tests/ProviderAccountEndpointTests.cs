@@ -64,6 +64,23 @@ public sealed class ProviderAccountEndpointTests
     }
 
     [TestMethod]
+    public async Task TheObligationsTimeReachesBothViews()
+    {
+        var made = new DateTimeOffset(2026, 12, 4, 14, 40, 0, TimeSpan.Zero);
+        await using var scenario = await StartAsync();
+        scenario.Client.Accounts = () => new(
+            [Account("acct-1", "Example indexer") with
+            {
+                Observation = new ProviderAccountObservation(ProviderAccountObservationState.Current),
+                Facts = new ProviderAccountFacts(OpenObligations: 2, ObligationLimit: 20, ObligationsObservedAtUtc: made)
+            }], 0, true);
+        await ReportAsync(scenario, "acct-1");
+
+        Assert.AreEqual(made, (await AccountsAsync(scenario)).Accounts.Single().Facts!.ObligationsObservedAtUtc);
+        Assert.AreEqual(made, (await CopyAccountAsync(scenario)).Account!.Facts!.ObligationsObservedAtUtc);
+    }
+
+    [TestMethod]
     public async Task ASourceNameCutToAnothersNameDoesNotChooseTheAccount()
     {
         // A summary keeps 60 characters of a name, which here is the whole name of a different source.

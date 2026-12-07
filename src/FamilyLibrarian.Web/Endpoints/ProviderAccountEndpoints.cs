@@ -49,7 +49,8 @@ internal static class ProviderAccountEndpoints
                 facts.FreeDownloadAllowances, facts.OpenObligations, facts.ObligationLimit, facts.Connectable,
                 facts.SessionValid,
                 facts.Warnings?.Select(warning => new ProviderAccountWarningResponse(warning.Code, warning.Message)).ToArray(),
-                facts.WarningsNotShown, facts.WarningsVerified)
+                facts.WarningsNotShown, facts.WarningsVerified,
+                facts.ObligationsObservedAtUtc)
             : null,
         account.Capacity is { } capacity
             ? new ProviderAccountCapacityResponse(

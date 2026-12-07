@@ -35,7 +35,7 @@ public sealed class ProviderAccountRenderTests
         var text = Text(cut.Find("[data-copy-account]"));
         StringAssert.Contains(text, "Approvals pending at the source: 1 of 5");
         StringAssert.Contains(text, "Free download allowances: 9");
-        StringAssert.Contains(text, "Open obligations: 2 of 20");
+        StringAssert.Contains(text, "Open obligations: 2 of 20. Observation time unknown.");
         StringAssert.Contains(text, "Ratio: Unknown");
         StringAssert.Contains(text, "Session: Unknown");
         StringAssert.Contains(text, "Warnings: none reported");
@@ -105,6 +105,69 @@ public sealed class ProviderAccountRenderTests
         StringAssert.Contains(text, expected);
         StringAssert.Contains(text, "Approvals pending at the source: 1 of 5");
         Assert.IsFalse(text.Contains("Ratio", StringComparison.Ordinal), text);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task BothViewsShowHowOldTheObligationsAreBesideThem(bool approvalCard)
+    {
+        var made = DateTimeOffset.UtcNow.AddMinutes(-7).AddSeconds(-5);
+        var account = Account("Current", new(OpenObligations: 2, ObligationLimit: 20, ObligationsObservedAtUtc: made)) with
+        {
+            Observation = new("Current", LastAttemptAtUtc: Observed, Provenance: "account-snapshot")
+        };
+
+        var text = await ViewTextAsync(account, approvalCard);
+
+        var local = made.ToLocalTime();
+        StringAssert.Contains(text, Regex.Replace(
+            $"Open obligations: 2 of 20. Observed 7 min ago, at {local:G} (UTC{local:zzz}).", @"\s+", " "));
+        StringAssert.Contains(text, $"Last refresh attempt {At(Observed)}.");
+        StringAssert.Contains(text, "use the refresh action in the provider’s admin interface if available.");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task UndatedObligationsFromAnOlderSourceKeepTheirCounts(bool approvalCard)
+    {
+        // The snapshot's own read time never stands in for the time of the count.
+        var account = Account("Current", new(OpenObligations: 2, ObligationLimit: 20));
+
+        var text = await ViewTextAsync(account, approvalCard);
+
+        StringAssert.Contains(text, "Open obligations: 2 of 20. Observation time unknown.");
+        Assert.IsFalse(text.Contains("use the refresh action", StringComparison.Ordinal), text);
+    }
+
+    [TestMethod]
+    public async Task ATimeWellInTheFutureIsNotBelievedAndAFailedReadIsSaidApart()
+    {
+        var account = Account("Stale", new(
+            OpenObligations: 2, ObligationLimit: 20, ObligationsObservedAtUtc: DateTimeOffset.UtcNow.AddHours(1))) with
+        {
+            Observation = new("Stale", LastAttemptAtUtc: Observed, LastErrorCode: "snapshot-unavailable")
+        };
+
+        var text = await ViewTextAsync(account, approvalCard: false);
+
+        StringAssert.Contains(text, "Open obligations: 2 of 20. Observation time unknown.");
+        StringAssert.Contains(text, $"Last refresh failed {At(Observed)} (snapshot-unavailable)");
+        Assert.IsFalse(text.Contains("Last refresh attempt", StringComparison.Ordinal), text);
+    }
+
+    private static async Task<string> ViewTextAsync(ProviderAccountResponse account, bool approvalCard)
+    {
+        if (!approvalCard)
+        {
+            return await SourcesTextAsync(new("Available", [account]));
+        }
+
+        await using var context = NewContext(new Server { Copy = new("Matched", account) });
+        var cut = context.Render<ProviderApprovalPanel>(parameters => parameters.Add(panel => panel.RequestId, Guid.NewGuid()));
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Example source account"));
+        return Text(cut.Find("[data-copy-account]"));
     }
 
     [TestMethod]
