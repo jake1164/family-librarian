@@ -11,4 +11,5 @@ namespace FamilyLibrarian.Application.Matching;
 /// unnormalized. Null when the source has no language metadata at all --
 /// see <see cref="LanguageAcceptance"/> for how that is treated.
 /// </param>
-public sealed record CandidateBook(string ExternalId, string Title, string? Author, string? Language = null);
+public sealed record CandidateBook(
+    string ExternalId, string Title, string? Author, string? Language = null, string? ReadableFormat = null);

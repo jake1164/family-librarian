@@ -24,6 +24,12 @@ public static class ExternalLibraryLinks
         return BuildLink(baseUrl, "book", bookId);
     }
 
+    /// <summary>Calibre-Web's in-browser reader. It needs a format the book actually has.</summary>
+    public static Uri? BuildCwaReaderLink(CwaSettings? settings, string? bookId, string? format) =>
+        settings is null || !settings.IsEnabled || string.IsNullOrWhiteSpace(bookId) || string.IsNullOrWhiteSpace(format)
+            ? null
+            : BuildLink(settings.PublicUrl ?? settings.OpdsBaseUrl, "read", $"{bookId}/{format}");
+
     // settings.PublicUrl, when set, is what a family member's browser can
     // actually reach -- settings.BaseUrl is only guaranteed reachable by
     // Family Librarian's own backend (in a containerized deployment it is

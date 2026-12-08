@@ -1,0 +1,118 @@
+@using FamilyLibrarian.Contracts.Catalog
+
+@* A book the household already has: getting it is the main action; asking for anything else is a quiet one. *@
+<MudPaper Class="pa-4 library-copy-panel" Outlined="true">
+    <MudStack Spacing="3">
+        <MudText Typo="Typo.h6">Already in your library</MudText>
+
+        @if (LibraryCopy.Find(Copies.Ebook) is { } ebook)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
+                <MudChip T="string" Color="Color.Success" Icon="@Icons.Material.Filled.CheckCircle">
+                    Ebook — already in CWA
+                </MudChip>
+                @if (CanSendToKindle)
+                {
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               Disabled="@IsSending"
+                               OnClick="@(() => OnSendToKindle.InvokeAsync(false))">
+                        @(IsSending ? "Sending…" : "Send to Kindle")
+                    </MudButton>
+                }
+                else if (KindleAvailable)
+                {
+                    <MudText Typo="Typo.caption">
+                        Kindle delivery is not configured.
+                        <MudLink Href="settings/ebook-delivery">Configure Kindle</MudLink>
+                    </MudText>
+                }
+                @if (ebook.ReaderUri is { } readerUri)
+                {
+                    <MudLink Href="@readerUri" Target="_blank" rel="noopener noreferrer">Read in browser</MudLink>
+                }
+                @if (ebook.ExternalActionUri is { } ebookLink)
+                {
+                    <MudLink Href="@ebookLink" Target="_blank" rel="noopener noreferrer">Open in CWA</MudLink>
+                }
+            </MudStack>
+        }
+
+        @if (LibraryCopy.Find(Copies.Audiobook) is { } audiobook)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
+                <MudChip T="string" Color="Color.Success" Icon="@Icons.Material.Filled.CheckCircle">
+                    Audiobook — already in Audiobookshelf
+                </MudChip>
+                @if (audiobook.ExternalActionUri is { } audiobookLink)
+                {
+                    <MudLink Href="@audiobookLink" Target="_blank" rel="noopener noreferrer">Open in Audiobookshelf</MudLink>
+                }
+            </MudStack>
+        }
+
+        @if (SentAttemptId is { } attemptId)
+        {
+            <MudLink Href="@($"deliveries/{attemptId}")">View delivery and confirm receipt</MudLink>
+        }
+        @if (SendMessage is not null)
+        {
+            <MudAlert Severity="@(SendSucceeded ? Severity.Success : SendRequiresConfirmation ? Severity.Warning : Severity.Error)"
+                      Dense="true">
+                @SendMessage
+                @if (SendRequiresConfirmation)
+                {
+                    <div class="mt-2">
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
+                                   Disabled="@IsSending"
+                                   OnClick="@(() => OnSendToKindle.InvokeAsync(true))">
+                            Send anyway
+                        </MudButton>
+                    </div>
+                }
+            </MudAlert>
+        }
+
+        @if (ShowRequestActions)
+        {
+            <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
+                <MudButton Variant="Variant.Text" Size="Size.Small" Class="library-copy-wrong"
+                           OnClick="@(() => OnWrongCopy.InvokeAsync())">
+                    Wrong book, or need a different version?
+                </MudButton>
+                @if (MissingFormat is { } missing)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Class="library-copy-missing"
+                               OnClick="@(() => OnRequestMissingFormat.InvokeAsync())">
+                        Request the @missing.ToLowerInvariant()
+                    </MudButton>
+                }
+            </MudStack>
+        }
+    </MudStack>
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired]
+    public CandidateAvailabilityResponse Copies { get; set; } = new([], []);
+
+    [Parameter] public bool CanSendToKindle { get; set; }
+    [Parameter] public bool KindleAvailable { get; set; }
+    [Parameter] public bool IsSending { get; set; }
+    [Parameter] public string? SendMessage { get; set; }
+    [Parameter] public bool SendSucceeded { get; set; }
+    [Parameter] public bool SendRequiresConfirmation { get; set; }
+    [Parameter] public Guid? SentAttemptId { get; set; }
+
+    /// <summary>The argument is true when the user has confirmed a low-confidence match.</summary>
+    [Parameter] public EventCallback<bool> OnSendToKindle { get; set; }
+
+    /// <summary>False while the request form is already open, or when no format can be requested.</summary>
+    [Parameter] public bool ShowRequestActions { get; set; }
+
+    /// <summary>A format the household does not have yet and can ask for.</summary>
+    [Parameter] public string? MissingFormat { get; set; }
+
+    [Parameter] public EventCallback OnWrongCopy { get; set; }
+    [Parameter] public EventCallback OnRequestMissingFormat { get; set; }
+}

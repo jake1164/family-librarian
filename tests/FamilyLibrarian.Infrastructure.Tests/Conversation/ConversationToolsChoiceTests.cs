@@ -41,13 +41,15 @@ public sealed class ConversationToolsChoiceTests
     {
         public List<BookIdentity> Identities { get; } = [];
 
-        public Task<CandidateAvailabilityResult> GetAvailabilityAsync(BookIdentity identity, CancellationToken cancellationToken)
+        public Task<CandidateAvailabilityResult> GetAvailabilityAsync(
+            BookIdentity identity, CancellationToken cancellationToken, AvailabilityScope scope)
         {
             Identities.Add(identity);
             return Task.FromResult(new CandidateAvailabilityResult([], []));
         }
 
-        public IAsyncEnumerable<CandidateAvailabilityUpdate> GetAvailabilityUpdatesAsync(BookIdentity identity, CancellationToken cancellationToken) =>
+        public IAsyncEnumerable<CandidateAvailabilityUpdate> GetAvailabilityUpdatesAsync(
+            BookIdentity identity, CancellationToken cancellationToken, AvailabilityScope scope) =>
             throw new NotSupportedException();
     }
 

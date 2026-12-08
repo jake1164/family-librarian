@@ -387,7 +387,7 @@ public sealed class GutenbergProvider(
         Availability: null,
         Cost: 0m,
         Currency: null,
-        LicenseOrUsageStatus: "Public domain",
+        LicenseOrUsageStatus: FulfillmentOption.PublicDomainStatus,
         DrmStatus: null,
         ExternalActionUri: null,
         JsonSerializer.Serialize(new GutenbergDownloadReference(formatKind, sourcePaths)),

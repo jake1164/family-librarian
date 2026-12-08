@@ -39,7 +39,7 @@
         }
         else
         {
-            @foreach (var request in active)
+            @foreach (var request in FocusedFirst(active))
             {
                 @RequestCard(request)
             }
@@ -50,7 +50,7 @@
         @if (history.Count > 0)
         {
             <MudText Typo="Typo.h5">History</MudText>
-            @foreach (var request in history)
+            @foreach (var request in FocusedFirst(history))
             {
                 @RequestCard(request)
             }
@@ -67,6 +67,11 @@
     private readonly Dictionary<Guid, bool> alwaysAcceptCandidates = [];
     private Guid busyKindleAttemptId;
 
+    /// <summary>The request a notification or book page sent the reader to.</summary>
+    [SupplyParameterFromQuery(Name = "request")] public Guid? Focus { get; set; }
+
+    private IEnumerable<BookRequestResponse> FocusedFirst(IReadOnlyList<BookRequestResponse> requests) =>
+        requests.OrderByDescending(request => request.Id == Focus);
 
     protected override async Task OnInitializedAsync()
     {
@@ -75,7 +80,8 @@
     }
 
     private RenderFragment RequestCard(BookRequestResponse request) =>
-        @<MudCard Outlined="true" Class="mb-3">
+        @<MudCard Outlined="true" Class="@(request.Id == Focus ? "mb-3 request-focused" : "mb-3")"
+                  Style="@(request.Id == Focus ? "border: 2px solid var(--mud-palette-primary);" : null)">
             <MudCardContent>
                 <MudStack Spacing="1">
                     <MudText Typo="Typo.h6">
@@ -91,6 +97,7 @@
                                                ExternalActionUri="@format.ExternalActionUri" />
                         }
                     </MudStack>
+                    @* Only a choice the requester can make is shown; otherwise the status line says a librarian has it. *@
                     @if (request.NeedsReview is { Category: "PreferenceAmbiguity" } review)
                     {
                         @if (review.Candidates.Count == 1 && !IsLegacyCollapsedReview(review))
@@ -131,12 +138,6 @@
                                     }
                                 }
                             </MudStack>
-                        }
-                        else
-                        {
-                            <MudAlert Severity="Severity.Info" Dense="true">
-                                @ReviewReason(review)
-                            </MudAlert>
                         }
                     }
                     @if (request.KindleDelivery is { } kindle)
@@ -325,11 +326,7 @@
         string.Equals(review.Reason, "Multiple plausible editions were found.", StringComparison.Ordinal);
 
     private static string ReviewReason(NeedsReviewResponse review) =>
-        IsLegacyCollapsedReview(review)
-            ? "A librarian is comparing the audiobook records. The automatic source rule did not find one clear enough to choose safely."
-            : string.IsNullOrWhiteSpace(review.Reason)
-                ? "A librarian is reviewing these copies before selecting one."
-                : review.Reason;
+        string.IsNullOrWhiteSpace(review.Reason) ? "A copy was found. Do you want it?" : review.Reason;
 
     private async Task RetryKindleDeliveryAsync(Guid attemptId, bool confirmPossibleDuplicate)
     {

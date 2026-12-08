@@ -583,16 +583,19 @@ public sealed class AutomaticRequestFulfillmentService(
         {
             var request = await requests.FindOwnedRequestAsync(requestId, userId, token);
             if (request is null || !IsActiveParticipant(request, userId)) return PreferenceAmbiguityResolutionOutcome.NotFound;
-            // A catalog fallback labels context, not an edition whose identity a requester can confirm.
-            // Explicit product questions have their own independently proven identity/consent path.
-            if (request.QuestionKind is null && request.ReviewCandidates.Any(c =>
-                    c.Id == candidateId && c.TitleIsRequestFallback && c.ReleaseName is not null))
+            if (await IsLibrarianDecisionAsync(request, userId, token))
                 return PreferenceAmbiguityResolutionOutcome.LibrarianReviewRequired;
             if (preferences is not null && !await preferences.WasAskedAsync(request, userId, token))
                 return PreferenceAmbiguityResolutionOutcome.NotAsked;
             return await AcceptCandidateAsync(request, candidateId, expectedVersion, userId, alwaysAccept, null, token);
         }, cancellationToken);
     }
+
+    // Explicit product questions have their own consent path. For any other review, what the requester is shown decides
+    // what they may answer, so the page and the API cannot disagree.
+    private async Task<bool> IsLibrarianDecisionAsync(BookRequest request, Guid userId, CancellationToken cancellationToken) =>
+        request.QuestionKind is null &&
+        (await requests.FindViewAsync(request.Id, userId, cancellationToken))?.NeedsReview is { CanAnswer: false };
 
     /// <summary>Admin counterpart of <see cref="ResolvePreferenceAmbiguityAsync"/> -- no ownership check, additive per SELFSERV-1.</summary>
     public async Task<PreferenceAmbiguityResolutionOutcome> AdminResolvePreferenceAmbiguityAsync(
@@ -641,6 +644,8 @@ public sealed class AutomaticRequestFulfillmentService(
         {
             var request = await requests.FindOwnedRequestAsync(requestId, userId, token);
             if (request is null || !IsActiveParticipant(request, userId)) return PreferenceAmbiguityResolutionOutcome.NotFound;
+            if (await IsLibrarianDecisionAsync(request, userId, token))
+                return PreferenceAmbiguityResolutionOutcome.LibrarianReviewRequired;
             if (preferences is not null && !await preferences.WasAskedAsync(request, userId, token))
                 return PreferenceAmbiguityResolutionOutcome.NotAsked;
             return await DismissAsync(request, expectedVersion, userId, token);
@@ -892,7 +897,8 @@ public sealed class AutomaticRequestFulfillmentService(
             await notifications.RecordRequestNeedsReviewAsync(request.Id, workTitle, reason, cancellationToken);
         }
 
-        if (!refreshLegacyReview && category == RequestReviewCategory.PreferenceAmbiguity)
+        // The requester hears of it only when there is one copy to take or leave; comparing several is the librarian's job.
+        if (!refreshLegacyReview && category == RequestReviewCategory.PreferenceAmbiguity && request.ReviewCandidates.Count == 1)
         {
             foreach (var requesterId in request.ActiveRequesterIds)
             {

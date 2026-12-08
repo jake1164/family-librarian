@@ -63,8 +63,8 @@ public sealed class NotificationService(
             cancellationToken);
 
     /// <summary>
-    /// SELFSERV-1: notifies the requester that their own request has a
-    /// preference decision waiting -- additive alongside the unconditional
+    /// SELFSERV-1: notifies the requester that there is one copy for them to
+    /// take or leave -- additive alongside the unconditional
     /// admin-broadcast <see cref="RecordRequestNeedsReviewAsync"/> call an
     /// admin can still resolve it from, never a replacement for it.
     /// </summary>
@@ -75,7 +75,7 @@ public sealed class NotificationService(
             userId,
             NotificationCategories.RequestPreferenceAmbiguity,
             NotificationSeverity.Info,
-            title: $"Pick an edition for \"{workTitle}\"",
+            title: $"A choice about \"{workTitle}\"",
             detail: reason,
             subjectType: NotificationSubjectTypes.BookRequest,
             subjectId: requestId.ToString(),

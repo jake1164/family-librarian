@@ -73,7 +73,7 @@ public sealed class LibriVoxProvider(
                 Id, recording.Id, Guid.Empty, null, RequestMediaType.Audiobook,
                 OptionKind.DirectAcquisition, AcquisitionMethod.DirectDownload, "mp3", language,
                 Quality: null, Availability: "Available", Cost: 0m, Currency: null,
-                LicenseOrUsageStatus: "Public domain", DrmStatus: "none", ExternalActionUri: null,
+                LicenseOrUsageStatus: FulfillmentOption.PublicDomainStatus, DrmStatus: "none", ExternalActionUri: null,
                 ProviderData: JsonSerializer.Serialize(new DownloadReference(recording.ZipUri.AbsoluteUri)),
                 Title: recording.Title, Author: matchedAuthor ?? (recording.Authors.Count > 0 ? recording.Authors[0] : null),
                 PublicationYear: recording.PublicationYear,

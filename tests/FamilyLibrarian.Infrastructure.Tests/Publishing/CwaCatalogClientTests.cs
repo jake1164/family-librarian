@@ -207,6 +207,24 @@ public sealed class CwaCatalogClientTests
         Assert.AreEqual(BookMatchDecision.NoMatch, result.Decision);
     }
 
+    [TestMethod]
+    public async Task AMatchNamesTheFormatTheBrowserReaderCanOpen()
+    {
+        var context = ConfiguredContext();
+        context.Handler.Responses["Debt of Honor"] = """
+            <feed xmlns="http://www.w3.org/2005/Atom"><entry>
+              <title>Debt of Honor</title><author><name>Tom Clancy</name></author>
+              <link rel="http://opds-spec.org/acquisition" href="/library/opds/download/42/azw3/"/>
+              <link rel="http://opds-spec.org/acquisition" href="/library/opds/download/42/pdf/"/>
+              <link rel="http://opds-spec.org/acquisition" href="/library/opds/download/42/epub/"/>
+            </entry></feed>
+            """;
+
+        var result = await context.Client.FindBookIdAsync("Debt of Honor", "Tom Clancy", [], CancellationToken.None);
+
+        Assert.AreEqual("epub", result.Candidates.Single().ReadableFormat);
+    }
+
     private static string Feed(params (string Title, string? Author, string BookId)[] entries)
     {
         var entryXml = string.Join(

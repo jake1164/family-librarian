@@ -96,6 +96,17 @@ public sealed class CatalogApiClient(HttpClient httpClient, AntiforgeryTokenProv
         return response ?? new WorkFulfillmentOptionsResponse([], []);
     }
 
+    public async Task<CandidateAvailabilityResponse> GetLibraryCopiesAsync(
+        Guid workId,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await httpClient.GetFromJsonAsync<CandidateAvailabilityResponse>(
+            $"api/v1/catalog/works/{workId}/library-copies",
+            cancellationToken);
+
+        return response ?? new CandidateAvailabilityResponse([], []);
+    }
+
     public async Task<ExternalLibraryLinksResponse> GetExternalLibraryLinksAsync(
         CancellationToken cancellationToken = default)
     {

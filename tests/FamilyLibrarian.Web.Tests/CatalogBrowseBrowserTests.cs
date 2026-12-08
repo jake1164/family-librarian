@@ -5,7 +5,9 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using IClock = FamilyLibrarian.Application.Abstractions.IClock;
 using FamilyLibrarian.Application.Catalog;
+using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Domain.Catalog;
+using FamilyLibrarian.Domain.Requests;
 using FamilyLibrarian.Infrastructure.Persistence;
 using FamilyLibrarian.Web.Catalog;
 using FamilyLibrarian.Web.Tests.Harness;
@@ -150,6 +152,104 @@ public sealed class CatalogBrowseBrowserTests
             [new BookEditionCandidate("The Lantern Keeper", "9782222222222", "Audiobook", null)])
     ];
 
+    [TestMethod]
+    public async Task ABookAlreadyInTheLibraryLeadsWithThatCopyAndOnlyAsksAgainOnPurpose()
+    {
+        await using var app = await StartAsync(secondGate: new SemaphoreSlim(1, 1), configure: services =>
+        {
+            services.AddSingleton<IOwnedLibraryProvider>(new OwnsEveryEbook());
+            services.RemoveAll<IFormatReadinessService>();
+            services.AddSingleton<IFormatReadinessService>(new EveryFormatReady());
+        });
+        var page = app.Page;
+
+        await SearchAsync(page, "Mara Vell");
+        await Assertions.Expect(page.GetByText("In your library").First).ToBeVisibleAsync();
+        await ScreenshotAsync(page, "library-search");
+
+        await page.Locator("a.search-result-title").Filter(new() { HasText = "The Lantern Keeper" }).First.ClickAsync();
+        await Assertions.Expect(page.GetByText("Already in your library")).ToBeVisibleAsync();
+        await Assertions.Expect(Link(page, "Read in browser")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByText("Ask for this book")).ToHaveCountAsync(0);
+        await ScreenshotAsync(page, "library-book");
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "Wrong book, or need a different version?" }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Ask for a different copy")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByLabel("Describe the version needed")).ToBeVisibleAsync();
+        await ScreenshotAsync(page, "library-wrong-copy");
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "Never mind", Exact = true }).ClickAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "Request the audiobook", Exact = true }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Ask for this book")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByLabel("Audiobook", new() { Exact = true })).ToBeCheckedAsync();
+        await Assertions.Expect(page.GetByLabel("Ebook", new() { Exact = true })).ToHaveCountAsync(0);
+        AssertNoClientErrors(app);
+    }
+
+    [TestMethod]
+    public async Task ABookAlreadyAskedForShowsThatRequestInsteadOfAskingAgain()
+    {
+        await using var app = await StartAsync(withProviders: false, configure: services =>
+        {
+            services.RemoveAll<IFormatReadinessService>();
+            services.AddSingleton<IFormatReadinessService>(new EveryFormatReady());
+        });
+        var suffix = $" {Guid.NewGuid():N}"[..9];
+        var saved = await SeedAsync(app.Factory, suffix);
+        var page = app.Page;
+
+        await page.GotoAsync(app.Url($"/works/{saved.Dawn}").ToString());
+        await page.GetByRole(AriaRole.Button, new() { Name = "Request this book", Exact = true }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Your interest is saved.")).ToBeVisibleAsync();
+
+        await page.ReloadAsync();
+        await Assertions.Expect(page.GetByText("You've asked for this book")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByText("Ask for this book")).ToHaveCountAsync(0);
+        await ScreenshotAsync(page, "already-asked");
+
+        await Link(page, "View my request").ClickAsync();
+        await ExpectUrlAsync(page, @"/requests\?request=");
+        await Assertions.Expect(page.Locator(".request-focused")).ToContainTextAsync($"Saved Dawn{suffix}");
+        await ScreenshotAsync(page, "my-requests-focused");
+        AssertNoClientErrors(app);
+    }
+
+    private static async Task ScreenshotAsync(IPage page, string name)
+    {
+        if (Environment.GetEnvironmentVariable("FAMILY_LIBRARIAN_E2E_SCREENSHOTS") is { Length: > 0 } folder)
+            await page.ScreenshotAsync(new() { Path = Path.Combine(folder, name + ".png"), FullPage = true });
+    }
+
+    private sealed class OwnsEveryEbook : IOwnedLibraryProvider
+    {
+        public string Id => "fake-library";
+
+        public Task<IReadOnlyList<FulfillmentOption>> FindOwnedMatchesAsync(
+            Guid workId, RequestMediaType mediaType, CancellationToken cancellationToken) => Find(mediaType);
+
+        public Task<IReadOnlyList<FulfillmentOption>> FindOwnedMatchesAsync(
+            BookIdentity identity, RequestMediaType mediaType, CancellationToken cancellationToken) => Find(mediaType);
+
+        private Task<IReadOnlyList<FulfillmentOption>> Find(RequestMediaType mediaType) =>
+            Task.FromResult<IReadOnlyList<FulfillmentOption>>(mediaType != RequestMediaType.Ebook ? [] :
+            [
+                new FulfillmentOption(
+                    Id, "42", Guid.Empty, null, mediaType, OptionKind.Owned, AcquisitionMethod.OwnedImport,
+                    null, null, null, null, null, null, null, null,
+                    new Uri("https://books.example.test/book/42"), null,
+                    ReaderUri: new Uri("https://books.example.test/read/42/epub"))
+            ]);
+    }
+
+    private sealed class EveryFormatReady : IFormatReadinessService
+    {
+        public Task<FormatReadiness> CheckAsync(RequestMediaType mediaType, CancellationToken cancellationToken) =>
+            Task.FromResult(FormatReadiness.Ready);
+
+        public Task<bool> IsOfferedAsync(RequestMediaType mediaType, CancellationToken cancellationToken) =>
+            Task.FromResult(true);
+    }
+
     // ---------------------------------------------------------------- browser harness
 
     private sealed class Harness : IAsyncDisposable
@@ -183,7 +283,7 @@ public sealed class CatalogBrowseBrowserTests
 
     private static async Task<Harness> StartAsync(
         Spy? spy = null, SemaphoreSlim? secondGate = null, bool withProviders = true, IClock? clock = null,
-        int width = 1440, bool signIn = true)
+        int width = 1440, bool signIn = true, Action<IServiceCollection>? configure = null)
     {
         RequireOptIn();
         spy ??= new Spy();
@@ -203,6 +303,8 @@ public sealed class CatalogBrowseBrowserTests
                 services.RemoveAll<IClock>();
                 services.AddSingleton(clock);
             }
+
+            configure?.Invoke(services);
         });
         var factory = original.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
         factory.UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
@@ -537,7 +639,7 @@ public sealed class CatalogBrowseBrowserTests
         await Link(page, "Salt and Signal").ClickAsync();
         await ExpectUrlAsync(page, $"/search/demo/h-2\\?back=oseries&bid={Guid36}&bsub={Guid36}$");
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Salt and Signal" })).ToBeVisibleAsync();
-        await Assertions.Expect(page.GetByText("Known editions")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByText("Ask for this book")).ToBeVisibleAsync();
         await Link(page, "Back to series").ClickAsync();
         await ExpectUrlAsync(page, $"/browse/series/{Guid36}/{Guid36}$");
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Tidewatch Saga", Level = 1 })).ToBeVisibleAsync();
@@ -891,7 +993,20 @@ public sealed class CatalogBrowseBrowserTests
 
         await page.GetByRole(AriaRole.Link, new() { Name = "Compare 2 editions" }).ClickAsync();
         await ExpectUrlAsync(page, "/search/demo/h-1$");
-        await Assertions.Expect(page.GetByText("2 known editions")).ToBeVisibleAsync();
+        // Editions are reference detail, opened on request; the comment and version choice likewise.
+        await Assertions.Expect(page.GetByText("Known editions")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.GetByLabel("Anything we should know?")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.GetByText("Which version do you need?")).ToHaveCountAsync(0);
+        await page.GetByRole(AriaRole.Button, new() { Name = "2 known editions" }).ClickAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Dialog)).ToContainTextAsync("ISBN 9782222222222");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }).ClickAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(0);
+        await ScreenshotAsync(page, "book-page");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Add a comment" }).ClickAsync();
+        await Assertions.Expect(page.GetByLabel("Anything we should know?")).ToBeVisibleAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "Advanced options" }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Which version do you need?").First).ToBeVisibleAsync();
+        await ScreenshotAsync(page, "book-page-extras");
         await Assertions.Expect(page.GetByText("Second Source", new() { Exact = true })).ToBeVisibleAsync();
         // The explicit actions live beside, not inside, the navigation links.
         await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Follow this series" })).ToHaveCountAsync(2);
@@ -1147,7 +1262,7 @@ public sealed class CatalogBrowseBrowserTests
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Salt and Signal" })).ToBeVisibleAsync();
         await Assertions.Expect(page.GetByText("Ask for this book")).ToHaveCountAsync(0);
         await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Follow this series" })).ToHaveCountAsync(0);
-        await Assertions.Expect(page.GetByText("Known editions")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.Locator(".editions-button")).ToHaveCountAsync(0);
         await Assertions.Expect(page.Locator(".book-series-link")).ToHaveTextAsync(["Tidewatch Saga"]);
         await Link(page, "Back to author").ClickAsync();
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Mara Vell", Level = 1 })).ToBeVisibleAsync();

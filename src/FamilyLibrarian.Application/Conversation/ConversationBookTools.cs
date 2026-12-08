@@ -188,7 +188,7 @@ public sealed partial class ConversationBookTools(
             candidate.Authors.Count > 0 ? candidate.Authors[0] : null,
             candidate.Editions.Select(edition => edition.Isbn13).OfType<string>().Distinct().ToArray());
         var started = Stopwatch.GetTimestamp();
-        var result = await WithinBudgetAsync(token => availability.GetAvailabilityAsync(identity, token), timeBudgets.Availability, cancellationToken);
+        var result = await WithinBudgetAsync(token => availability.GetAvailabilityAsync(identity, token, AvailabilityScope.LibraryOnly), timeBudgets.Availability, cancellationToken);
         diagnostics?.StepCompleted(ConversationSteps.LibraryAvailability, Stopwatch.GetElapsedTime(started), result is null ? "timed-out" : "ok");
         if (result is null)
         {
