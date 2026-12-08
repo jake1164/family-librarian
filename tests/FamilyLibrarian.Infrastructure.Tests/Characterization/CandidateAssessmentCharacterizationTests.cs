@@ -59,8 +59,10 @@ public sealed class CandidateAssessmentCharacterizationTests
             Candidate("Mara Quill - The Lantern Road", CharacterizationFixtures.Title, "Mara Quill", language: "en")),
         (new("C13", "Title only, no author evidence anywhere", "Match; title=Exact; author=Unknown; lang=Unknown; contradictions=0; conditions=[]"),
             Candidate("The Lantern Road")),
-        (new("C14", "Release name unrelated to the request", "Ambiguous; title=Unknown; author=Unknown; lang=Unknown; contradictions=0; conditions=[MalformedStructure]", "Ambiguous; title=Unknown; author=Unknown; lang=Unknown; contradictions=0; conditions=[] (insufficient evidence, not a malformed-structure reason)"),
+        (new("C14", "Release name unrelated to the request", "Mismatch; title=Conflicting; author=Unknown; lang=Unknown; contradictions=1; conditions=[MalformedStructure]", "Mismatch; title=Conflicting; author=Unknown; lang=Unknown; contradictions=1; conditions=[] (the word Book in a name is not malformed packaging)"),
             Candidate("Completely Different Book - Someone Else")),
+        (new("C15", "One typo in the title and no author to support it", "Ambiguous; title=Fuzzy; author=Unknown; lang=Unknown; contradictions=0; conditions=[]"),
+            Candidate("The Lantern Rod")),
     ];
 
     [TestMethod]

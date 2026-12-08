@@ -84,7 +84,9 @@ public sealed class EpubAssetIdentityVerifier(
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
             var titleMatches = titles.Any(title => expectedTitles.Any(expectedTitle => bookMatcher.TitleMatches(expectedTitle, title)));
-            var authorMatches = creators.Any(creator => bookMatcher.AuthorMatches(expected.PrimaryAuthor, creator));
+            // A co-authored book may name any of its authors in the file.
+            var credited = CreditedAuthors.Names(expected.PrimaryAuthor, expected.Authors);
+            var authorMatches = creators.Any(creator => credited.Any(author => bookMatcher.AuthorMatches(author, creator)));
             // Observations only (recorded as evidence); they never feed the verdict below. Completeness
             // cues are inspected best-effort and can never change the outcome (M1-3b).
             var facts = new List<IdentityFact>(EpubCompletenessInspector.Inspect(archive, rootfilePath, expectedTitles))

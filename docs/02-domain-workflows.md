@@ -1627,8 +1627,13 @@ come from Family Librarian's canonical catalog Work.
 
 External ebook candidates are classified before any source acquisition: Safe
 sources are EPUB, AZW3, MOBI, and AZW; Possible sources are FB2, FBZ, KEPUB,
-PRC, and DOCX; every other source format, including PDF and plain text, is
-rejected. Possible sources are offered only when the provider returned no Safe
+PRC, and DOCX; every other stated source format, including PDF and plain text,
+is rejected. A format counts as stated when the provider reports it or the
+release name says it. A candidate that states none is not rejected for that:
+the downloaded file is checked against its real type, and a wrong one is ruled
+out so the next copy is tried. A delivered Possible format, including KEPUB,
+requires administrator review before conversion and publishing even if its embedded
+identity matches. Model review cannot waive that format decision. Possible sources are offered only when the provider returned no Safe
 source and always require explicit review. A provider reports `none`,
 `encrypted`, or `unknown` DRM evidence: encrypted files are rejected; unknown
 DRM can never be auto-acquired. FL also inspects acquired MOBI-family files for
@@ -1641,11 +1646,14 @@ canonical title and any distinct titles recorded on that same Work's catalog
 editions. These edition titles are catalog-owned evidence (for example, an
 original-language title), not provider labels or guessed translations. A
 candidate must still pass decisive deterministic work identity, language, release,
-DRM and Safe-format checks before unattended acquisition. Exact release title
+DRM and stated-format checks before unattended acquisition. Exact release title
 phrases tolerate neutral extra descriptors; unknown author/series metadata is
 not a contradiction. Work identity and typed edition/completeness conditions
-are assessed separately. Author-only or unresolved title evidence remains
-reviewable. See docs/03-provider-api-contracts.md for the evidence model and
+are assessed separately. Clearly unrelated release names are not offered for review.
+Unresolved word boundaries or spelling, other writing systems, series-only labels,
+and collections with explicit containment evidence remain reviewable; these weaker
+observations never authorize an automatic download.
+See docs/03-provider-api-contracts.md for the evidence model and
 complete numbered-audiobook grouping policy. EPUB package identity verification uses the
 same title set after download. M4B audiobooks are verified the same way from
 their embedded iTunes-style tags: the title (`nam`/`alb`) must match, and the

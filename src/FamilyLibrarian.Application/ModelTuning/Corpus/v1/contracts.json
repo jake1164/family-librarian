@@ -2,7 +2,8 @@
   "schemaVersion": 1,
   "sources": {
     "src/FamilyLibrarian.Application/Conversation/BookIntentInterpreter.cs": "4223c9ce0a861e0404cdedd355ef0d15733505bc1e556ad5aaf0da25d474aa0a",
-    "src/FamilyLibrarian.Application/Matching/AuthorAffinity.cs": "735a5a8d1993320c0c5605056e3b47540a68db0b0c2a17809fc8282f0075210c",
+    "src/FamilyLibrarian.Application/Matching/AuthorAffinity.cs": "8dca7dde05c8280b0521287c82c6e52b3798423ed6cf52b880cd9561ab95633c",
+    "src/FamilyLibrarian.Application/Matching/CreditedAuthors.cs": "dc67697f76624cdddba1166271649cd429466a709d64563dbe37a8dbf049a11c",
     "src/FamilyLibrarian.Application/Matching/ReleaseLanguageFormatSuffix.cs": "56a139e6c011a4b9cb3e1eec8382112a547e78393af619ca3a34b440f55f8a68",
     "src/FamilyLibrarian.Application/Matching/ReleaseTitleEvidence.cs": "36febad83dcad28b9d2f13201d133ce15b0e10d158195307e014cd3b89b2c3cd",
     "src/FamilyLibrarian.Application/ModelTuning/BuiltInTuningCalibration.cs": "3cccc00ecb789d72649a791e26a48553d33bb025531cc07c075071b95c0322e5",
@@ -20,9 +21,11 @@
     "src/FamilyLibrarian.Application/ModelTuning/TuningScoring.cs": "06e85307c44170564bf58863ea43cdbd0c66a318f926d915fd27ed76e1b08d5d",
     "src/FamilyLibrarian.Application/Providers/CandidateConfidence.cs": "732dbbad911693cd616ef4d2b61c4c94a206519d23daa5a400f0f7044a5aa258",
     "src/FamilyLibrarian.Application/Providers/CandidateEvidenceFindings.cs": "6cf736e1d527376489e8e122859c518d17916f0720050093bddbbf8a23cd7e5a",
-    "src/FamilyLibrarian.Application/Providers/CandidateIdentityAssessment.cs": "7f760b95111a7560784d07c59ee18bdfb7818c636e1716712fa35572a613d748",
+    "src/FamilyLibrarian.Application/Providers/CandidateIdentityAssessment.cs": "20dc89626975aee700cf2848aad2f3141afea6bb01e530c3dba85b43f52e9a74",
     "src/FamilyLibrarian.Application/Providers/ExternalCandidateRanker.cs": "6e61fbf4f365bf788f75118373a3f6e7d99027824782ad84b0dcd46f17c6e16c",
-    "src/FamilyLibrarian.Application/Providers/ExternalReleaseNameEvidence.cs": "c98ebbeb4fd4facc15147f8e82ade56880e0db4cd05c65e3fd37a0fa189b567b",
+    "src/FamilyLibrarian.Application/Providers/ExternalReleaseNameEvidence.cs": "86b5124bc6544ccaef165e57d2083dede057d949ad68563ec8f15f44e72d480a",
+    "src/FamilyLibrarian.Application/Security/ArtifactHoldPolicy.cs": "3460ca5425977cb5bc893918887fcd923789584540d81549ccbdc95162a9a64f",
+    "src/FamilyLibrarian.Application/Security/ModelReleasePolicy.cs": "2eea5c50ccedb519044e73f335d4183ec6a9e604ae65aa7f8e2efb4772a585c8",
     "src/FamilyLibrarian.Application/SemanticAssessment/ArtifactDecision.cs": "fbfbf987323afe3b5509d35635e2b2af159f2b16f9cb617ad50fe20d8072e165",
     "src/FamilyLibrarian.Application/SemanticAssessment/ArtifactDecisionEvidence.cs": "506a31499f37fbc350c5647e653664682388155ef5dce5d017fe3da6e0877461",
     "src/FamilyLibrarian.Application/SemanticAssessment/ArtifactDecisionService.cs": "c7f195b58eddda02ba8bf9bc41268812d0217e977a3633fe2018e63bfb7c2635",
@@ -39,6 +42,7 @@
     "src/FamilyLibrarian.Application/SemanticAssessment/SearchGuidanceService.cs": "2e2f16f8cfb753fb992607679b0bbc0f7cf3f7fb484ac4114155bc278c1781a9",
     "src/FamilyLibrarian.Application/SemanticAssessment/SemanticAssessment.cs": "19ae0a183534c5cd219abba1934e2e7f53b2e9a9c3bf117afaaeaf646be04d8d",
     "src/FamilyLibrarian.Application/SemanticAssessment/SemanticAssessmentParser.cs": "d094de5d9222f597e66e983b4fd34c535e7679277410b346f6172396b5d19d15",
-    "src/FamilyLibrarian.Application/SemanticAssessment/SemanticJson.cs": "e859ba99e116d9e8e9d22e4645bf79b5d927100fb160e40f04d0956bf0736744"
+    "src/FamilyLibrarian.Application/SemanticAssessment/SemanticJson.cs": "e859ba99e116d9e8e9d22e4645bf79b5d927100fb160e40f04d0956bf0736744",
+    "src/FamilyLibrarian.Domain/Evidence/EvidenceReasonCodes.cs": "1d9e95638ae9757df8279ffa6d80d827550dcaa022595f8233382200e1a6b776"
   }
 }

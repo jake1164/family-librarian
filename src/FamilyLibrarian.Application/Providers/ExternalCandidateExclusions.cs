@@ -46,6 +46,6 @@ public sealed record ExternalCandidateExclusions(
 
     public bool Excludes(Catalog.FulfillmentOption option) =>
         ResultIds.Contains(option.ProviderResultId) ||
-        (ExternalReleaseFingerprint.Compute(option.ReleaseName, option.SizeBytes) is { } fingerprint &&
+        (option.ReleaseFingerprint is { } fingerprint &&
          FailedReleaseFingerprints.Contains(fingerprint));
 }

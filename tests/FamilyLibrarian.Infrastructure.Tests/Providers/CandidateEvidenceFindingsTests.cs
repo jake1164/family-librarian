@@ -95,7 +95,8 @@ public sealed class CandidateEvidenceFindingsTests
     [DataRow("C06", "ev-condition-1", "candidate.condition.collection")]
     [DataRow("C07", "ev-condition-1", "candidate.condition.sample")]
     [DataRow("C09", "ev-condition-1", "candidate.condition.abridged")]
-    [DataRow("C14", "ev-decision", "candidate.decision.insufficient_evidence")]
+    [DataRow("C14", "ev-contradiction-title", "candidate.contradiction.title")]
+    [DataRow("C15", "ev-decision", "candidate.decision.insufficient_evidence")]
     public void SpecificFindingsCarryTheDocumentedStableCodes(string caseId, string findingId, string expectedCode)
     {
         var finding = Assessments()[caseId].Findings.Single(item => item.Id == findingId);

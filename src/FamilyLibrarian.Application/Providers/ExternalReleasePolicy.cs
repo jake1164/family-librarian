@@ -32,11 +32,15 @@ public static class ExternalReleasePolicy
                     "This release is reported as encrypted or DRM-protected.");
             }
 
-            var formatTier = ExternalEbookFormatPolicy.Classify(release.Format);
+            // A source that states no format has claimed nothing to refuse: the downloaded file is checked for its
+            // real type. A format stated by the source, or written in the release name, is still held to the list.
+            var statedFormat = string.IsNullOrWhiteSpace(release.Format)
+                ? identityAssessment?.ReleaseEvidence.AssertedFormat
+                : release.Format;
+            ExternalEbookFormatTier? formatTier = statedFormat is null ? null : ExternalEbookFormatPolicy.Classify(statedFormat);
             if (formatTier == ExternalEbookFormatTier.Reject)
             {
-                return ExternalReleaseVerdict.Rejected(
-                    $"'{release.Format ?? "unknown"}' is not an accepted ebook source format.");
+                return ExternalReleaseVerdict.Rejected($"'{statedFormat}' is not an accepted ebook source format.");
             }
 
             if (StructuralConcern(identityAssessment) is { } ebookConcern)

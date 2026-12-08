@@ -64,6 +64,12 @@ Typo evidence permits one insertion, deletion or substitution per component
 only when both tokens have at least five and at most 64 characters. There is no substring
 matching or arbitrary initial matching.
 
+An observed credit is compared with every author of the Work, not only the
+first: credits with an author, co-author or unstated role count, narrators and
+translators do not. Naming any one of them, or several together (`A & B`,
+`A, B`), agrees with the Work; a name belonging to none of them still conflicts.
+Post-download file verification accepts the same authors.
+
 These weights order candidates after categorical identity evidence and before
 release/format/quality tiebreakers. They are not an additive download threshold.
 The external acquisition resolver produces a server-side
@@ -85,6 +91,22 @@ requires an exact distinctive anchor and strong author support, and never fuzzes
 single-word or very short titles. Very short exact titles also need independent
 author support. Structured work titles take precedence; unexplained structured
 subtitles remain reviewable rather than becoming exact work assertions.
+
+A candidate with no structured title is assessed from its release name. Clearly
+unrelated names are a `Mismatch` and are not offered for review. Unresolved word
+boundaries and nearby spellings, other writing systems, matching series labels,
+explicit collection containment, or independent agreement from a series position,
+ISBN-13, or publication year and publisher keep uncertain results reviewable.
+These exceptions never establish the positive title evidence needed for automatic
+acquisition. Article omission tolerates normal edition descriptors such as
+`A Novel`, `Abridged` and `Unabridged`; an unsupported phrase embedded in a longer
+title still does not establish identity.
+
+`&` marks a possible combined work unless it joins two of the Work's authors or
+belongs to the requested title. HTML character references in provider titles,
+author, series and release names are decoded before matching.
+Release fingerprints retain the original provider spelling and byte size so
+decoding does not re-admit a previously failed release under another result ID.
 
 `StrictTitle` establishes external work identity without an author prerequisite;
 strong full/compatible/one-component-typo author support yields

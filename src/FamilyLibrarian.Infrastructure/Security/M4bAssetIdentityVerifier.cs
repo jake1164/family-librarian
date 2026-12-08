@@ -121,7 +121,9 @@ public sealed class M4bAssetIdentityVerifier(
                  bookMatcher.StrictTitleAuthorMatches(expectedTitle, titleAuthor, withoutSeries, titleAuthor)));
         });
         var authorChecked = authors.Count > 0 && !string.IsNullOrWhiteSpace(expected.PrimaryAuthor);
-        var authorMatches = !authorChecked || authors.Any(author => bookMatcher.AuthorMatches(expected.PrimaryAuthor, author));
+        // A co-authored book may name any of its authors in the tags.
+        var credited = CreditedAuthors.Names(expected.PrimaryAuthor, expected.Authors);
+        var authorMatches = !authorChecked || authors.Any(author => credited.Any(name => bookMatcher.AuthorMatches(name, author)));
 
         // A02: the audio track's own declared language (standard container field only) must not contradict
         // the language accepted for this request. A missing, undetermined, unrecognized or unreadable

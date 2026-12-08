@@ -20,9 +20,9 @@ internal sealed class ExternalCandidatePool(RequestMediaType mediaType)
         {
             if (_found.ContainsKey(option.ProviderResultId)) continue;
 
-            var fingerprint = ExternalReleaseFingerprint.Compute(option.ReleaseName, option.SizeBytes);
+            var fingerprint = option.ReleaseFingerprint;
             var twin = fingerprint is null ? null : _options.FirstOrDefault(existing =>
-                ExternalReleaseFingerprint.Compute(existing.ReleaseName, existing.SizeBytes) == fingerprint);
+                existing.ReleaseFingerprint == fingerprint);
             if (twin is null)
             {
                 _options.Add(option);

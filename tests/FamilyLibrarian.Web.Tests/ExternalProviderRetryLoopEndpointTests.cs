@@ -518,6 +518,104 @@ public sealed class ExternalProviderIdentityHoldRetryEndpointTests
 }
 
 /// <summary>
+/// Copies that state no format are downloaded like any other, in its own database. What the file really is gets checked
+/// after the download: a wrong type is ruled out and the next copy is tried.
+/// </summary>
+[TestClass]
+public sealed class ExternalProviderUnstatedFormatEndpointTests
+{
+    private static WebTestFixture? _fixture;
+
+    [ClassInitialize]
+    public static async Task InitializeAsync(TestContext testContext)
+    {
+        ArgumentNullException.ThrowIfNull(testContext);
+        _fixture = await WebTestFixture.CreateAsync();
+    }
+
+    [ClassCleanup]
+    public static async Task CleanupAsync()
+    {
+        if (_fixture is not null)
+        {
+            await _fixture.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ACopyWithNoStatedFormatCannotPublishAWrongTypeOrSkipFormatReview(bool deliversKepub)
+    {
+        await using var isolated = deliversKepub ? await WebTestFixture.CreateAsync() : null;
+        var fixture = WebTestFixture.Require(deliversKepub ? isolated : _fixture);
+        var client = new RetryLoopExternalProviderClient
+        {
+            OmitsFormat = true,
+            FailingJobDeliversWrongFileType = !deliversKepub,
+            FailingJobDeliveredFormat = deliversKepub ? "kepub" : null
+        };
+        await using var factory = new FamilyLibrarianAppFactory(
+            fixture.ConnectionString,
+            services =>
+            {
+                services.RemoveAll<IExternalProviderClient>();
+                services.AddSingleton<IExternalProviderClient>(client);
+            });
+
+        using var admin = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await RetryLoopSupport.SignInAsync(admin, FamilyLibrarianAppFactory.AdminEmail, FamilyLibrarianAppFactory.AdminPassword);
+        admin.DefaultRequestHeaders.Add(
+            AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(admin));
+        await RetryLoopSupport.RegisterProviderAsync(admin, providerId: "unstated-format-external");
+
+        var resolve = await admin.PostAsync("/api/v1/catalog/candidates/demo/the-hobbit/resolve", content: null);
+        var work = await resolve.Content.ReadFromJsonAsync<CatalogWorkResponse>();
+        Assert.IsNotNull(work);
+        var created = await admin.PostAsJsonAsync(
+            "/api/v1/requests/", new CreateBookRequestRequest(work.Id, ["Ebook"], null, false, false));
+        var request = await created.Content.ReadFromJsonAsync<BookRequestResponse>();
+        Assert.IsNotNull(request);
+
+        await RetryLoopSupport.RunRecheckAsync(factory);
+        Assert.AreEqual(RetryLoopExternalProviderClient.FailingReference, client.LastSubmittedCandidate);
+        await RetryLoopSupport.RunPollingAsync(factory);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            if (deliversKepub)
+            {
+                var held = await database.MediaAssets.SingleAsync(asset => asset.WorkId == work.Id);
+                Assert.AreEqual(MediaAssetStorageState.Unmatched, held.StorageState);
+                Assert.AreEqual("identity.hold.ebook_source_format_review", held.IdentityHoldCode);
+                Assert.AreEqual(0, await database.LibraryImports.CountAsync(import => import.AssetId == held.Id));
+                var approval = await scope.ServiceProvider.GetRequiredService<ApprovalService>()
+                    .ApproveByPolicyAsync(held.Id, "clean-security-evaluation-v1", CancellationToken.None);
+                Assert.AreNotEqual(ApprovalOutcome.Success, approval.Outcome);
+            }
+            else
+                Assert.AreEqual(0, await database.MediaAssets.CountAsync(asset => asset.WorkId == work.Id),
+                    "A file that is not what its name says is never kept.");
+            var declined = await database.DeclinedRequestCandidates.SingleAsync(candidate => candidate.RequestId == request.Id);
+            Assert.AreEqual(RetryLoopExternalProviderClient.FailingReference, declined.ProviderResultId);
+        }
+
+        await RetryLoopSupport.RunRecheckAsync(factory);
+        Assert.AreEqual(RetryLoopExternalProviderClient.SucceedingReference, client.LastSubmittedCandidate);
+        await RetryLoopSupport.RunPollingAsync(factory);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.AreEqual(deliversKepub ? 2 : 1, await database.MediaAssets.CountAsync(asset => asset.WorkId == work.Id));
+            Assert.AreEqual(1, await database.MediaAssets.CountAsync(asset =>
+                asset.WorkId == work.Id && asset.StorageState != MediaAssetStorageState.Unmatched));
+        }
+    }
+}
+
+/// <summary>
 /// One download per format at a time, in its own database. On the lab a second source started the same ebook two
 /// minutes after the first, while the first was still downloading, spending a metered download on a duplicate.
 /// </summary>
@@ -1340,6 +1438,15 @@ file sealed class RetryLoopExternalProviderClient : IExternalProviderClient
 
     public bool FailingJobDeliversSample { get; init; }
 
+    /// <summary>When set, no release states a format or DRM state, as many release-name-only sources do not.</summary>
+    public bool OmitsFormat { get; init; }
+
+    /// <summary>When set, the failing candidate's job completes with a file that is not an EPUB at all.</summary>
+    public bool FailingJobDeliversWrongFileType { get; init; }
+
+    /// <summary>A valid completed output in a format not stated by the search result.</summary>
+    public string? FailingJobDeliveredFormat { get; init; }
+
     public bool LoseFirstSubmissionResponse { get; init; }
 
     public List<Guid> SubmittedRequestIds { get; } = [];
@@ -1382,6 +1489,20 @@ file sealed class RetryLoopExternalProviderClient : IExternalProviderClient
                 ReleaseOnly(TwinReference, "J.R.R.Tolkien-The.Hobbit.(retail).(epub)", retail: true, size: 1_200_000)
             ]
             : [];
+        if (OmitsFormat)
+        {
+            candidates = candidates.Select(candidate => candidate with
+            {
+                Release = candidate.Release! with
+                {
+                    Name = candidate.Release.Name?.Replace("(epub)", string.Empty, StringComparison.OrdinalIgnoreCase)
+                        .Replace("EPUB", string.Empty, StringComparison.OrdinalIgnoreCase),
+                    Format = null,
+                    DrmStatus = ExternalProviderDrmStatus.Unknown
+                }
+            }).ToArray();
+        }
+
         return Task.FromResult(candidates);
     }
 
@@ -1430,7 +1551,8 @@ file sealed class RetryLoopExternalProviderClient : IExternalProviderClient
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
     {
         StatusPollCount++;
-        var isFailing = _jobCandidates.GetValueOrDefault(jobId) == FailingReference && !FailingJobDeliversWrongBook && !FailingJobDeliversSample;
+        var isFailing = _jobCandidates.GetValueOrDefault(jobId) == FailingReference && !FailingJobDeliversWrongBook && !FailingJobDeliversSample &&
+            !FailingJobDeliversWrongFileType && FailingJobDeliveredFormat is null;
         if (_jobCandidates.GetValueOrDefault(jobId) == FailingReference && FailingJobNeverFinishes)
         {
             if (CancelledJobs.Contains(jobId))
@@ -1475,17 +1597,22 @@ file sealed class RetryLoopExternalProviderClient : IExternalProviderClient
         Task.FromResult<IReadOnlyList<ExternalProviderOutput>>(
         [
             new ExternalProviderOutput(
-                "primary", ProviderOutputKind.File, "primary", "the-hobbit.epub", "application/epub+zip",
+                "primary", ProviderOutputKind.File, "primary", OutputFilename(jobId), "application/epub+zip",
                 null, null, null, null, null)
         ]);
 
     public Task<ExternalProviderArtifact> GetOutputAsync(
         string baseUrl, string? apiKey, string jobId, string outputId, CancellationToken cancellationToken) =>
         Task.FromResult(new ExternalProviderArtifact(
-            new MemoryStream(FailingJobDeliversWrongBook && _jobCandidates.GetValueOrDefault(jobId) == FailingReference
-                ? EpubTestFixture.BuildMinimalEpubBytes(title: "The Silmarillion")
+            new MemoryStream(_jobCandidates.GetValueOrDefault(jobId) != FailingReference ? EpubTestFixture.BuildMinimalEpubBytes()
+                : FailingJobDeliversWrongFileType ? "%PDF-1.7 not an ebook archive"u8.ToArray()
+                : FailingJobDeliversWrongBook ? EpubTestFixture.BuildMinimalEpubBytes(title: "The Silmarillion")
+                : FailingJobDeliveredFormat is not null ? EpubTestFixture.BuildMinimalEpubBytes(subject: "Fiction")
                 : EpubTestFixture.BuildMinimalEpubBytes()),
-            "the-hobbit.epub"));
+            OutputFilename(jobId)));
+
+    private string OutputFilename(string jobId) => "the-hobbit." +
+        (_jobCandidates.GetValueOrDefault(jobId) == FailingReference ? FailingJobDeliveredFormat ?? "epub" : "epub");
 
     public Task CancelAcquireAsync(
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)

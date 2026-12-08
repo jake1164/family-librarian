@@ -57,6 +57,58 @@ public static class AuthorAffinity
         return Result(conflict ? AuthorAffinityKind.Conflict : AuthorAffinityKind.Unknown, conflict ? -100 : 0, first, last);
     }
 
+    /// <summary>
+    /// Compares one observed credit with every author of a work, primary first. A credit for a co-author, or one
+    /// naming several of the authors together, agrees with the work; a name belonging to none of them still conflicts.
+    /// A work with one author behaves exactly as <see cref="Evaluate"/>.
+    /// </summary>
+    public static AuthorAffinityResult EvaluateCredited(IReadOnlyList<string> wanted, string? detected, bool structured = true)
+    {
+        ArgumentNullException.ThrowIfNull(wanted);
+        var primary = Evaluate(wanted.Count > 0 ? wanted[0] : null, detected, structured);
+        if (wanted.Count < 2 || primary.HasStrongSupport) return primary;
+        var other = wanted.Skip(1).Select(name => Evaluate(name, detected, structured))
+            .Where(result => result.HasStrongSupport).MaxBy(result => result.Score);
+        return other ?? JointCredit(wanted, detected) ?? primary;
+    }
+
+    private static AuthorAffinityResult? JointCredit(IReadOnlyList<string> wanted, string? detected)
+    {
+        // A comma can belong to either person's surname-first credit, so do not
+        // reorder the joint credit as though it were a single name.
+        var observed = DeterministicBookMatcher.NormalizeWords(AuthorNameForm.StripQualifiers(detected ?? string.Empty))
+            .ToUpperInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(token => token != "AND" && !Suffixes.Contains(token)).ToArray();
+        // Partition the credit into whole names. A bag of tokens would also accept
+        // "Ines Quill & Mara Harrow" for Ines Harrow and Mara Quill.
+        if (observed.Length is < 2 or > 64) return null;
+        var scores = new int[observed.Length + 1];
+        var counts = new int[observed.Length + 1];
+        scores[0] = 100;
+        for (var start = 0; start < observed.Length; start++)
+        {
+            if (scores[start] == 0) continue;
+            for (var length = 1; length <= Math.Min(8, observed.Length - start); length++)
+            {
+                var credit = string.Join(' ', observed.Skip(start).Take(length));
+                var support = wanted.Select(name => Evaluate(name, credit))
+                    .Where(result => result.Kind is AuthorAffinityKind.Exact or AuthorAffinityKind.Compatible)
+                    .MaxBy(result => result.Score);
+                if (support is null) continue;
+                var score = Math.Min(scores[start], support.Score);
+                if (score <= scores[start + length]) continue;
+                scores[start + length] = score;
+                counts[start + length] = counts[start] + 1;
+            }
+        }
+
+        if (counts[^1] < 2) return null;
+        var names = string.Join(" & ", wanted);
+        return scores[^1] < 100
+            ? new(AuthorAffinityKind.Compatible, 90, names, detected, "initial", "exact")
+            : new(AuthorAffinityKind.Exact, 100, names, detected, "exact", "exact");
+    }
+
     internal static bool IsSupportingToken(string? wanted, string token)
     {
         var expected = Tokens(wanted);

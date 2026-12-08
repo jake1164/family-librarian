@@ -100,6 +100,20 @@ public sealed class LibraryUpgradeScanTests
     }
 
     [TestMethod]
+    public async Task ACopyThatStatesNoFormatIsNeverProposedAsAReplacement()
+    {
+        var s = await ArrangeAsync(provider => provider.OmitsFormat = true);
+        await using var factory = s.Factory;
+        using var admin = s.Admin;
+        await DeliverAsync(s, AssetOrigin.ExternalProvider, EvidenceReasonCodes.ArtifactCompleteness.TocTargetsMissing);
+
+        await ScanAsync(s);
+
+        Assert.AreNotEqual(0, s.Provider.SearchCalls, "The book was searched.");
+        Assert.IsEmpty(await UpgradesAsync(s));
+    }
+
+    [TestMethod]
     public async Task AnIncompleteDeliveredCopyGetsAProposalAndOneAdminNotificationAndNothingElseChanges()
     {
         var s = await ArrangeAsync();

@@ -50,6 +50,22 @@ public sealed class EpubCorroboratedAuthorTests
         }
     }
 
+    [TestMethod]
+    [DataRow("Mara Quill", true)]
+    [DataRow("Ines Harrow", true)]
+    [DataRow("Orrin Vale", false)]
+    public async Task AFileMayNameAnyAuthorOfACoAuthoredBook(string creator, bool accepted)
+    {
+        var expected = new WorkSummary(Guid.NewGuid(), "The Salt Road", "Ines Harrow", [],
+            Authors: [new BookAuthor("Ines Harrow", "author"), new BookAuthor("Mara Quill", "author"), new BookAuthor("Orrin Vale", "translator")]);
+        var verifier = new EpubAssetIdentityVerifier(new Lookup(expected), new DeterministicBookMatcher(), new NoRequestStore());
+        using var stream = new MemoryStream(Book("The Salt Road", creator));
+
+        var result = await verifier.VerifyAsync(Asset(RequestMediaType.Ebook, ".epub"), stream, CancellationToken.None);
+
+        Assert.AreEqual(accepted, result.IsMatch);
+    }
+
     internal static byte[] Book(string title = "Iron Flame", string author = "Rebecca Yarros", string metadata = "", int words = 6000)
     {
         using var stream = new MemoryStream();

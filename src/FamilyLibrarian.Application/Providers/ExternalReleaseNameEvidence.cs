@@ -16,10 +16,14 @@ public static partial class ExternalReleaseNameEvidence
     { "BY", "REQ", "RETAIL", "REPACK", "PROPER", "REMASTERED", "EBOOK", "EBOOKS", "AUDIOBOOK", "AUDIOBOOKS", "EDITION", "ANNIVERSARY", "REVISED", "REPRINT" };
 
     public static ReleaseNameVerdict Evaluate(string? releaseName, IReadOnlyList<string> expectedTitles,
-        string? expectedAuthor, IReadOnlyList<BookSeries>? expectedSeries = null)
+        string? expectedAuthor, IReadOnlyList<BookSeries>? expectedSeries = null,
+        IReadOnlyList<string>? creditedAuthors = null)
     {
         ArgumentNullException.ThrowIfNull(expectedTitles);
         if (string.IsNullOrWhiteSpace(releaseName)) return ReleaseNameVerdict.None;
+        var authors = new[] { expectedAuthor }.Concat(creditedAuthors ?? [])
+            .Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value!)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var part = ExternalAudiobookPartEvidence.Read(releaseName);
         var spelled = SeparateTrailingFormat(part.Name);
         // Patterns built from the tokens are run against this text, so it must ignore accents as the tokens do.
@@ -60,14 +64,14 @@ public static partial class ExternalReleaseNameEvidence
         }
 
         // Credits give name boundaries; arbitrary residual words never become a conflicting author.
-        var affinity = AuthorAffinity.Evaluate(expectedAuthor, null);
+        var affinity = AuthorAffinity.EvaluateCredited(authors, null);
         var credit = AuthorCredit().Match(name);
         if (credit.Success && !consumed[ReleaseTitleMatcher.Tokens(name[..credit.Index]).Length])
         {
             var creditTokens = ReleaseTitleMatcher.Tokens(credit.Groups["name"].Value)
                 .TakeWhile(token => !Formats.Contains(token) && !Packaging.Contains(token)).ToArray();
             var supported = Enumerable.Range(1, creditTokens.Length)
-                .Select(length => (Length: length, Evidence: AuthorAffinity.Evaluate(expectedAuthor, string.Join(' ', creditTokens.Take(length)))))
+                .Select(length => (Length: length, Evidence: AuthorAffinity.EvaluateCredited(authors, string.Join(' ', creditTokens.Take(length)))))
                 .Where(candidate => candidate.Evidence.HasStrongSupport)
                 .OrderByDescending(candidate => candidate.Evidence.Score).ThenBy(candidate => candidate.Length).FirstOrDefault();
             // Complete supporting names win over trailing descriptors. Otherwise
@@ -76,20 +80,22 @@ public static partial class ExternalReleaseNameEvidence
             if (count > 0)
             {
                 var detected = string.Join(' ', creditTokens.Take(count));
-                affinity = AuthorAffinity.Evaluate(expectedAuthor, detected);
+                affinity = AuthorAffinity.EvaluateCredited(authors, detected);
                 ConsumePhrase(detected);
             }
         }
         if (affinity.Kind == AuthorAffinityKind.Unknown)
         {
+            // Long enough for a credit that names every author together.
+            var window = Math.Min(8, Math.Max(3, authors.Sum(value => ReleaseTitleMatcher.Tokens(value).Length) + 1));
             for (var start = 0; start < tokens.Length; start++)
             {
                 if (consumed[start]) continue;
-                for (var length = Math.Min(Math.Min(8, Math.Max(3, ReleaseTitleMatcher.Tokens(expectedAuthor ?? string.Empty).Length + 1)), tokens.Length - start); length >= 1; length--)
+                for (var length = Math.Min(window, tokens.Length - start); length >= 1; length--)
                 {
                     if (Enumerable.Range(start, length).Any(index => consumed[index])) continue;
                     var detected = string.Join(' ', tokens.Skip(start).Take(length));
-                    var support = AuthorAffinity.Evaluate(expectedAuthor, detected);
+                    var support = AuthorAffinity.EvaluateCredited(authors, detected);
                     if (support.Kind is AuthorAffinityKind.Conflict or AuthorAffinityKind.Unknown || support.Score <= affinity.Score) continue;
                     affinity = support;
                 }
@@ -97,15 +103,40 @@ public static partial class ExternalReleaseNameEvidence
             // An isolated trailing name sharing a requested component can expose an active disagreement.
             var tail = TrailingAuthor().Match(name);
             if (!affinity.HasStrongSupport && tail.Success && ReleaseTitleMatcher.Tokens(tail.Groups["name"].Value)
-                .Any(token => AuthorAffinity.IsSupportingToken(expectedAuthor, token)))
+                .Any(token => authors.Any(author => AuthorAffinity.IsSupportingToken(author, token))))
             {
                 var detected = tail.Groups["name"].Value;
                 if (!ReleaseTitleMatcher.Tokens(detected).Any(token => Formats.Contains(token)) &&
                     title?.IsPositive == true && !ReleaseTitleMatcher.Tokens(detected).Any(token =>
                         ReleaseTitleMatcher.Tokens(title.Observed ?? string.Empty).Contains(token, StringComparer.Ordinal)))
-                    affinity = AuthorAffinity.Evaluate(expectedAuthor, detected);
+                    affinity = AuthorAffinity.EvaluateCredited(authors, detected);
             }
             if (affinity.Kind != AuthorAffinityKind.Unknown) ConsumePhrase(affinity.DetectedAuthor ?? string.Empty);
+        }
+        // Catalog-style suffixes give an explicit surname-first credit, independently of
+        // the title words. The month and year distinguish this from arbitrary comma text.
+        // Only the suffix is relevant; bound untrusted text before matching the credit pattern.
+        var creditSuffix = name.Length > 256 ? name[^256..] : name;
+        var datedCredit = DatedAuthorCredit().Match(creditSuffix);
+        if (!affinity.HasStrongSupport && datedCredit.Success &&
+            (name.Length <= 256 || datedCredit.Index > 0))
+        {
+            affinity = AuthorAffinity.EvaluateCredited(authors, datedCredit.Groups["name"].Value);
+            ConsumePhrase(datedCredit.Groups["name"].Value);
+        }
+        if (affinity.HasStrongSupport)
+            foreach (var author in authors.Skip(1)) ConsumePhrase(author);
+        // An articleless title followed by unknown text is at best a partial assertion.
+        // A clear phrase start keeps a possible subtitle reviewable without authorizing a download.
+        if (title is { State: IdentityEvidenceState.Compatible } && !affinity.HasStrongSupport &&
+            title.Length < ReleaseTitleMatcher.Tokens(title.Expected).Length && !IsDelimitedPhrase(name, tokens, title))
+        {
+            title = title with
+            {
+                State = IsDelimitedPhrase(name, tokens, title, requireEnd: false)
+                    ? IdentityEvidenceState.Partial : IdentityEvidenceState.Conflicting,
+                Reason = "The requested title appears without its article, inside a longer title; its subtitle is unresolved."
+            };
         }
         // Keep exact spelling/case when it is available in the raw release.
         if (affinity.DetectedAuthor is { } detectedAuthor)
@@ -169,7 +200,8 @@ public static partial class ExternalReleaseNameEvidence
             .Where(value => title?.Observed is null || !(" " + title.Observed + " ").Contains(" " + value + " ", StringComparison.Ordinal)).ToArray();
         var conditions = qualifiers.Where(value => value != "UNABRIDGED").Select(value => new ReleaseCondition(ReleaseConditionKind.EditionReview, $"Release qualifier requires completeness or edition review: {value}.", EvidenceReasonCodes.CandidateCondition.QualifierReview)).ToList();
         // A trailing "[ENG / MP3]" tag separates a language from a format, not two works; any other slash still counts.
-        if (ReleaseLanguageFormatSuffix.Remove(part.Name).Contains('/', StringComparison.Ordinal) || Regex.IsMatch(name, @"\s&\s", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+        // "A & B - Title" naming two of the work's authors, and an "&" inside the title itself, are also one work.
+        if (ReleaseLanguageFormatSuffix.Remove(part.Name).Contains('/', StringComparison.Ordinal) || JoinsTwoWorks(name, authors, title))
             conditions.Add(new(ReleaseConditionKind.EditionReview, "Combined-work or slash-separated release needs review.", EvidenceReasonCodes.CandidateCondition.CombinedWork));
         if (part.Evidence is { Total: not 1 } fragment) conditions.Add(new(ReleaseConditionKind.CompanionParts, $"{fragment.Description}: companion completeness must be resolved.", EvidenceReasonCodes.CandidateCondition.CompanionParts));
         if (part.Evidence is null && PartLikeMarker().IsMatch(name)) conditions.Add(new(ReleaseConditionKind.MalformedStructure, "Part numbering is malformed or ambiguous.", EvidenceReasonCodes.CandidateCondition.MalformedPartNumbering));
@@ -203,7 +235,7 @@ public static partial class ExternalReleaseNameEvidence
             RawReleaseTitle: releaseName, NormalizedRelease: string.Join(' ', ReleaseTitleMatcher.Tokens(releaseName)),
             Tokens: ReleaseTitleMatcher.Tokens(releaseName), IdentityTokens: tokens,
             ReleaseBase: title?.IsPositive == true ? string.Join(' ', tokens.Take(title.Start)
-                .Where(token => !AuthorAffinity.IsSupportingToken(expectedAuthor, token) && token != "REQ")
+                .Where(token => !authors.Any(author => AuthorAffinity.IsSupportingToken(author, token)) && token != "REQ")
                 .Concat(tokens.Skip(title.Start).Take(title.Length))) : null);
 
         void Mark(int start, int length) { for (var index = start; index < start + length; index++) consumed[index] = true; }
@@ -219,6 +251,52 @@ public static partial class ExternalReleaseNameEvidence
         decimal.TryParse(left, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var l) &&
         decimal.TryParse(right, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var r)
             ? l == r : string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static bool JoinsTwoWorks(string name, IReadOnlyList<string> authors, ReleaseTitleEvidence? title)
+    {
+        var names = authors.Select(author => ReleaseTitleMatcher.Tokens(AuthorNameForm.Canonical(author)))
+            .Where(value => value.Length > 0).ToArray();
+        foreach (Match ampersand in Ampersand().Matches(name))
+        {
+            var before = ReleaseTitleMatcher.Tokens(name[..ampersand.Index]);
+            var after = ReleaseTitleMatcher.Tokens(name[(ampersand.Index + ampersand.Length)..]);
+            if (title?.IsPositive == true && before.Length > title.Start && before.Length < title.Start + title.Length) continue;
+            var left = Enumerable.Range(0, names.Length).Where(index =>
+                before.Length > 0 && before[^1] == names[index][^1]).ToArray();
+            // The second name may open with its surname, its given name or that name's initial.
+            var right = Enumerable.Range(0, names.Length).Where(index =>
+                after.Length > 0 && (after[0] == names[index][^1] ||
+                    (after[0] == names[index][0] || after[0] == names[index][0][..1]) &&
+                    after.Take(names[index].Length).Contains(names[index][^1], StringComparer.Ordinal))).ToArray();
+            if (!left.Any(first => right.Any(second => first != second))) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether the phrase stands alone: each side is an end of the name, punctuation or a release descriptor.</summary>
+    private static bool IsDelimitedPhrase(string name, IReadOnlyList<string> tokens, ReleaseTitleEvidence title, bool requireEnd = true)
+    {
+        var phrase = string.Join(@"[\W_]+", tokens.Skip(title.Start).Take(title.Length).Select(Regex.Escape));
+        return Regex.Matches(name, $@"(?<![\p{{L}}\p{{N}}]){phrase}(?![\p{{L}}\p{{N}}])",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
+            .Any(match => IsDelimiter(name[..match.Index], last: true) &&
+                (!requireEnd || IsDelimiter(name[(match.Index + match.Length)..], last: false)));
+
+        static bool IsDelimiter(string side, bool last)
+        {
+            // A dot or underscore only separates words in a release name, so it delimits nothing by itself.
+            var text = side.Trim(' ', '.', '_');
+            if (text.Length == 0 || "-–—:()[]{}|,;".Contains(last ? text[^1] : text[0], StringComparison.Ordinal)) return true;
+            var words = ReleaseTitleMatcher.Tokens(text);
+            if (words.Length == 0) return true;
+            var word = last ? words[^1] : words[0];
+            return Formats.Contains(word) || Packaging.Contains(word) || word.All(char.IsAsciiDigit) ||
+                !last && (StructuralQualifiers().IsMatch(text) && StructuralQualifiers().Match(text).Index == 0 ||
+                    words.Length >= 2 && words[0] == "A" && words[1] == "NOVEL") ||
+                LanguageAcceptance.TryResolveLanguageName(word, out _);
+        }
+    }
 
     private static string SeparateTrailingFormat(string name)
     {
@@ -256,6 +334,12 @@ public static partial class ExternalReleaseNameEvidence
             decimal.TryParse(position.Groups["position"].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var value) &&
             value != 1m;
     }
+
+    [GeneratedRegex(@"\s&\s", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex Ampersand();
+
+    [GeneratedRegex(@"(?<name>[\p{L}]+,[\s_]+[\p{L}]+)[\s_]+(?:JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:TEMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)[\s_]+(?:1[5-9]|20)\d{2}\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex DatedAuthorCredit();
 
     [GeneratedRegex(@"^[\s,._-]*(?:#|BOOK[\W_]+|VOL(?:UME)?[\W_.]*)?(?<position>\d+(?:\.\d+)?)(?![\p{L}\p{N}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SeriesPositionAfterTitle();

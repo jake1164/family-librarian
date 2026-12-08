@@ -24,6 +24,20 @@ public sealed class ExternalProviderOutputSelectorTests
     }
 
     [TestMethod]
+    [DataRow(".pdf")]
+    [DataRow(".txt")]
+    [DataRow(".zip")]
+    [DataRow(".mp3")]
+    public void ExpandingManualImportFormatsCannotPermitARejectedExternalEbookType(string extension)
+    {
+        var policy = new ManualImportPolicy();
+        policy.AllowedEbookExtensions.Add(extension);
+
+        Assert.ThrowsExactly<InvalidExternalProviderOutputException>(() => ExternalProviderOutputSelector.Select(
+            [Output("book", "book" + extension, "ebook")], RequestMediaType.Ebook, policy, OutputPolicy));
+    }
+
+    [TestMethod]
     public void OrdersAudioPartsBySequenceInsteadOfListingOrder()
     {
         var selected = ExternalProviderOutputSelector.Select(

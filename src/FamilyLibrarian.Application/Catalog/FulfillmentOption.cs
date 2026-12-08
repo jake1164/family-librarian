@@ -157,6 +157,10 @@ public sealed record FulfillmentOption(
     /// source quoted no price.
     /// </summary>
     public bool IsPublicDomain => LicenseOrUsageStatus == PublicDomainStatus;
+
+    /// <summary>Hash the original provider text so decoding for matching/display cannot re-admit a failed copy.</summary>
+    public string? ReleaseFingerprint => ExternalReleaseFingerprint.Compute(
+        IdentityAssessment?.SourceMetadata.Release?.OriginalName ?? ReleaseName, SizeBytes);
 }
 
 /// <summary>

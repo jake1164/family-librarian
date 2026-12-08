@@ -169,7 +169,7 @@ public sealed class LibraryUpgradeScanService(
             if (better is null) continue;
 
             var upgrade = new LibraryUpgrade(subject.RequestId, subject.RequestFormatId, subject.DeliveredAssetId, provider.ProviderId,
-                better.ProviderResultId, ExternalReleaseFingerprint.Compute(better.ReleaseName, better.SizeBytes), assessment.Reasons, clock.UtcNow);
+                better.ProviderResultId, better.ReleaseFingerprint, assessment.Reasons, clock.UtcNow);
             store.Add(upgrade);
             await store.SaveAsync(cancellationToken);
             await audit.WriteSystemAsync(AuditActions.LibraryUpgradeProposed, AuditSubjectTypes.BookRequest, subject.RequestId.ToString(),
@@ -195,7 +195,9 @@ public sealed class LibraryUpgradeScanService(
         if (!CandidateConfidence.Allows(provider.EffectiveConfidence(subject.MediaType), CandidateConfidenceTier.Strong)) return false;
         if (subject.MediaType == RequestMediaType.Audiobook &&
             !(string.IsNullOrWhiteSpace(option.Format) || AudiobookFormatPolicy.IsUsableForAutomaticAcquisition(option.Format))) return false;
-        var fingerprint = ExternalReleaseFingerprint.Compute(option.ReleaseName, option.SizeBytes);
+        // Replacing a delivered ebook needs more than a fresh request does: a copy that names no format could be anything.
+        if (subject.MediaType == RequestMediaType.Ebook && string.IsNullOrWhiteSpace(option.Format)) return false;
+        var fingerprint = option.ReleaseFingerprint;
         return !subject.Known.Any(known =>
             string.Equals(known.ProviderId, provider.ProviderId, StringComparison.OrdinalIgnoreCase) &&
             (known.Reference == option.ProviderResultId || fingerprint is not null && known.Fingerprint == fingerprint));

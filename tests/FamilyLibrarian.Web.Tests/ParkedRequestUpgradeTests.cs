@@ -226,6 +226,9 @@ internal sealed class UpgradeProviderClient : IExternalProviderClient
 
     public int SearchCalls { get; private set; }
 
+    /// <summary>When set, the offered copy states no format.</summary>
+    public bool OmitsFormat { get; set; }
+
     /// <summary>What the manifest declares.</summary>
     public IReadOnlyList<string> Features { get; set; } = [];
 
@@ -254,7 +257,7 @@ internal sealed class UpgradeProviderClient : IExternalProviderClient
                 new ExternalProviderCandidate(CandidateId,
                     new ExternalProviderWorkEvidence("The Hobbit", null, [new BookAuthor(StatesIdentifiers && !WeakAuthor ? "J. R. R. Tolkien" : "Tolkien", "author")], [], []),
                     new ExternalProviderEditionEvidence("en", null, null, StatesIdentifiers ? request.Edition?.Identifiers ?? [] : []),
-                    new ExternalProviderReleaseEvidence(null, OutputFormat, null, false, 1, false, null, null, [], null, ExternalProviderDrmStatus.None))
+                    new ExternalProviderReleaseEvidence(null, OmitsFormat ? null : OutputFormat, null, false, 1, false, null, null, [], null, ExternalProviderDrmStatus.None))
             ]
             : [];
         return Task.FromResult(candidates);

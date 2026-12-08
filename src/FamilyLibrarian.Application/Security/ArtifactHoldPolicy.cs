@@ -1,5 +1,7 @@
 using FamilyLibrarian.Domain.Acquisition;
 using FamilyLibrarian.Domain.Evidence;
+using FamilyLibrarian.Application.Providers;
+using FamilyLibrarian.Domain.Requests;
 
 namespace FamilyLibrarian.Application.Security;
 
@@ -49,6 +51,13 @@ public static class ArtifactHoldPolicy
         }
 
         var holds = new List<(string Code, string Reason)>();
+
+        // Source metadata cannot waive review of the format that actually arrived.
+        // A KEPUB can pass the EPUB verifier and still require a conversion decision.
+        if (asset.Origin == AssetOrigin.ExternalProvider && asset.MediaType == RequestMediaType.Ebook &&
+            ExternalEbookFormatPolicy.Classify(asset.Format) == ExternalEbookFormatTier.Possible)
+            holds.Add((EvidenceReasonCodes.IdentityHold.EbookSourceFormatReview,
+                "The delivered ebook source format requires an administrator's explicit review before conversion and publishing."));
 
         if (result.VerifierId == ArtifactEvidenceRecorder.NoVerifierId &&
             asset.Origin is not (AssetOrigin.ManualUpload or AssetOrigin.BuiltInProvider))

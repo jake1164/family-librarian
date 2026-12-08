@@ -81,6 +81,36 @@ public sealed class ArtifactHoldPolicyTests
         }
     }
 
+    [TestMethod]
+    [DataRow(".fb2")]
+    [DataRow(".fbz")]
+    [DataRow(".kepub")]
+    [DataRow(".prc")]
+    [DataRow(".docx")]
+    public void APossibleExternalEbookFormatNeedsAnAdministratorEvenIfIdentityMatches(string format)
+    {
+        var asset = Asset(AssetOrigin.ExternalProvider, format: format);
+        var result = ArtifactHoldPolicy.Apply(asset, Matched(EpubVerifier));
+
+        Assert.IsFalse(result.IsMatch);
+        Assert.AreEqual(EvidenceReasonCodes.IdentityHold.EbookSourceFormatReview, result.HoldCode);
+
+        asset.TransitionStorageState(MediaAssetStorageState.Processing, Now);
+        asset.TransitionStorageState(MediaAssetStorageState.Unmatched, Now);
+        asset.SetIdentityHoldCode(result.HoldCode);
+        Assert.IsFalse(ModelReleasePolicy.IsEligible(asset, result.Facts), "A model cannot waive the format review.");
+    }
+
+    [TestMethod]
+    [DataRow(".epub")]
+    [DataRow(".mobi")]
+    [DataRow(".azw")]
+    [DataRow(".azw3")]
+    public void ASafeExternalEbookFormatStillUsesItsNormalIdentityChecks(string format)
+    {
+        Assert.IsTrue(ArtifactHoldPolicy.Apply(Asset(AssetOrigin.ExternalProvider, format: format), Matched(EpubVerifier)).IsMatch);
+    }
+
     // --- completeness cues (D-16) -----------------------------------------------------------------------------
 
     [TestMethod]

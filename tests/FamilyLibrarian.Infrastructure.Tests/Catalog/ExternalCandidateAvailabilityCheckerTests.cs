@@ -490,6 +490,51 @@ public sealed class ExternalCandidateAvailabilityCheckerTests
         await context.Client.SearchCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
+    /// <summary>
+    /// Sixteen untitled release names shaped like one real search: three correct copies that state no format, and
+    /// thirteen other books that share a word or two with the request.
+    /// </summary>
+    [TestMethod]
+    public async Task ASearchFullOfNearbyTitlesOffersOnlyTheCopiesOfTheRequestedBook()
+    {
+        (string Name, string? Format)[] results =
+        [
+            ("Quill, Mara - Ember Watch 15 - The Salt Road (2026)", null),
+            ("Quill, Mara - Ember Watch 15 - The Salt Road (2026)", null),
+            ("The Salt Road - Mara Quill", null),
+            ("9780000000019 Example University Press - Salt Road The Harbor Party and Foreign Policy Since the Long War Vale, Orrin Sep 2010", null),
+            ("9780000000019 Example University Press - Salt Road The Harbor Party and  Foreign Policy Since the Long War Vale, Orrin Sep 2010", null),
+            ("Jacqueline Brook - A Salt Marsh and Other Stories (v5.0) (epub)", "epub"),
+            ("Richard.Hale-Peak.Harvest-.Waking.Up.to.the.Century.of.Declines.(epub)", "epub"),
+            ("Richard.Hale-Peak.Harvest-.Waking.Up.to.the.Century.of.Declines.(mobi).mobi", "mobi"),
+            ("Richard Dane - Lumen Online (epub)", "epub"),
+            ("Richard C Marsh - [Timekeepers 01] - At the Narrow Gate (epub)", "epub"),
+            ("Audra West - [Salt Driving 03] - Crossing the Road (epub)", "epub"),
+            ("Basil Thorne - [Inspector Rowan 07] - The Hatters Mystery (v5.0) (epub)", "epub"),
+            ("Thomas Penn Jr - Salt Landing- The Epic Contest for Power That Plunged the Ports into Chaos (retail) (epub)", "epub"),
+            ("Richard C Marsh - [Timekeeper 02] - No Brother, No Friend (pdf)", "pdf"),
+            ("Richard Pole - Joshua Reed 01 The Dividing Road (epub, mobi)", "epub"),
+            ("Richard Pole - [Joshua Reed 01] - The Dividing Road (mobi)", "mobi")
+        ];
+        var context = new TestContext();
+        var provider = NewProvider("example-source");
+        provider.SetEnabled(true, null, Now);
+        context.Store.Providers.Add(provider);
+        context.Client.Candidates = results.Select((result, index) => new ExternalProviderCandidate(
+            $"result-{index}", ExternalProviderWorkEvidence.Empty,
+            Release: new ExternalProviderReleaseEvidence(
+                result.Name, result.Format, 1_800_000 + index, null, null, null, null, null, [], null))).ToArray();
+
+        var options = await context.Checker.FindForProviderAsync(provider,
+            new BookIdentity("The Salt Road", "Mara Quill", ["9780000000002"], PublicationYear: 2026),
+            RequestMediaType.Ebook, CancellationToken.None);
+
+        var offered = options.Where(option => option.AcquisitionAssessment?.Suitability != AcquisitionSuitability.Blocked).ToArray();
+        Assert.AreEqual("result-0,result-1,result-2", string.Join(',', offered.Select(option => option.ProviderResultId).Order()));
+        // One of the duplicates is nominated for automatic download.
+        Assert.HasCount(1, offered.Where(option => CandidateConfidence.Classify(option) == CandidateConfidenceTier.Strong).ToArray());
+    }
+
     private static ExternalProviderCandidate Candidate(
         string providerReference, string sourceFormat, ExternalProviderDrmStatus drmStatus, string? language = null) =>
         new(

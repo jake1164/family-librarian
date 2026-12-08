@@ -353,8 +353,8 @@ administrator opens the link and sends a temporary, no-store redirect. Live diag
 without saved records and approval action URLs remain withheld for restricted sources.
 | `sourceSummary` | no | Short provider-authored origin description: plain text only, no markup or URLs, at most 120 characters. FL trims it, collapses whitespace (including newlines) to single spaces, strips other control characters, truncates to 120 characters and treats an empty result as absent. It is shown only to administrators in the review projection, never in requester or family APIs. It is never used for matching, ranking, verification, or any acquisition decision. Omit it when there is nothing to say; an absent field (including on older providers/rows) behaves exactly as before. Older clients safely ignore this additive field. |
 | `work`, `edition`, `release` | no, but populate what you have | Structured evidence, not a trusted verdict — Family Librarian performs its own match decision using this evidence (§7). `work`/`edition` mirror the request shape (structured authors/series/identifiers). `release` carries release-level facts distinct from the canonical book: original release/file name, format, DRM state, size, whether it's a multi-book collection or a sample, part count, abridged/unabridged status, free-form quality tags, and age. This is what lets Family Librarian reject a 20-book collection when one book was requested, a sample, an encrypted artifact, or a mismatched abridgement, without you having to make that judgment yourself. |
-| `release.format` | required for an FL ebook candidate | Bare source-format token such as `epub`, `azw3`, or `mobi`. FL currently accepts `epub`, `azw3`, `mobi`, `azw` as Safe sources and `fb2`, `fbz`, `kepub`, `prc`, `docx` as review-required Possible sources. It rejects all other external ebook formats before acquisition. |
-| `release.drm` | required for unattended FL ebook acquisition | One of `none`, `encrypted`, or `unknown`. Omit it only when unknown. `encrypted` is rejected without acquisition. A Safe, strict-equivalent candidate with `unknown` may be submitted once by an administrator-enabled automatic route only when the provider validates the actual downloaded bytes before exposing an output; if protected, it must discard the artifact and fail the job. A provider must report only what its own metadata/index or inspection can establish; it must not guess that a release is DRM-free. |
+| `release.format` | no, but report it when known | Bare source-format token such as `epub`, `azw3`, or `mobi`. FL currently accepts `epub`, `azw3`, `mobi`, `azw` as Safe sources and `fb2`, `fbz`, `kepub`, `prc`, `docx` as review-required Possible sources. It rejects all other stated ebook formats (here or in the release name) before acquisition. Omit it rather than guess: a candidate with no stated format is judged on the file actually delivered. An ebook candidate still needs a `release` object. |
+| `release.drm` | required for unattended FL ebook acquisition | One of `none`, `encrypted`, or `unknown`. Omit it only when unknown. `encrypted` is rejected without acquisition. A strict-equivalent candidate with a Safe or unstated format and `unknown` DRM may be submitted once by an administrator-enabled automatic route only when the provider validates the actual downloaded bytes before exposing an output; if protected, it must discard the artifact and fail the job. A provider must report only what its own metadata/index or inspection can establish; it must not guess that a release is DRM-free. |
 | `acquisition` | no | What this candidate needs before it may be acquired (§8c). Omit it for a candidate that needs nothing: it then behaves exactly as before. |
 | `extensions` | no | Namespaced provider-specific data — see §11. |
 
@@ -410,6 +410,17 @@ windows provide additional evidence. A local typo needs strong author support.
 Very short titles require independent supporting author evidence and never use
 substring or fuzzy matches.
 
+Clearly unrelated release names mark a candidate as a different book. Unresolved
+spelling or word boundaries, other writing systems, series labels, explicit
+collection containment and independent metadata agreement remain reviewable.
+They do not establish automatic-download confidence. Put the book's real title
+in the name or in `work.title`.
+
+Any of the book's authors, alone or together, agrees with it. HTML character
+references such as `&amp;` in titles and names are decoded.
+The original release-name spelling is retained for compatibility with stored
+failed-release fingerprints.
+
 Title and author comparisons ignore accents on Latin letters, so `Cafe` and
 `Café` are the same word. Marks in other writing systems are kept. Family
 Librarian sends the requested title as its catalogue spells it; a provider
@@ -456,7 +467,10 @@ This is deliberately a conversation, not a provider-side verdict:
    equivalence against the canonical Work title or a title recorded on one of
    that Work's catalog editions, can be auto-acquired only when the administrator has
    explicitly enabled auto-acquisition and FL finds no language or release
-   concern. For ebooks, that means a Safe source format. `drm: "none"` is
+   concern. For ebooks, that means a Safe source format or none stated. The
+   delivered format is still checked: unsupported types are refused, and
+   Possible formats require an administrator's review before conversion and
+   publishing, including KEPUB files that pass embedded identity checks. `drm: "none"` is
    immediately eligible; `drm: "unknown"` may use one acquisition only when
    the provider's acquisition path inspects the bytes and fails without
    output if protected. Broad title/author matches, conflicting identifier

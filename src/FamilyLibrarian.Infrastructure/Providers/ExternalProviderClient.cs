@@ -415,20 +415,26 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
         if (workNode is null)
         {
             return new ExternalProviderWorkEvidence(
-                node["title"]?.GetValue<string>() ?? string.Empty,
+                ParseNameText(node["title"]) ?? string.Empty,
                 null,
-                node["author"]?.GetValue<string>() is { } legacyAuthor ? [new BookAuthor(legacyAuthor, "author")] : [],
+                ParseNameText(node["author"]) is { } legacyAuthor ? [new BookAuthor(legacyAuthor, "author")] : [],
                 [],
                 []);
         }
 
         return new ExternalProviderWorkEvidence(
-            workNode["title"]?.GetValue<string>() ?? string.Empty,
-            workNode["subtitle"]?.GetValue<string>(),
+            ParseNameText(workNode["title"]) ?? string.Empty,
+            ParseNameText(workNode["subtitle"]),
             ParseAuthors(workNode["authors"]),
             ParseSeries(workNode["series"]),
             ParseIdentifiers(workNode["identifiers"]));
     }
+
+    /// <summary>
+    /// A title or name from a provider. Sources often pass through HTML-escaped text ("A &amp;amp; B"), which would
+    /// otherwise be matched and shown with the escape in it. Markup is encoded again wherever it is displayed.
+    /// </summary>
+    private static string? ParseNameText(JsonNode? node) => System.Net.WebUtility.HtmlDecode(node?.GetValue<string>());
 
     private static ExternalProviderEditionEvidence? ParseEdition(JsonNode? editionNode) => editionNode is null
         ? null
@@ -441,7 +447,7 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
     private static ExternalProviderReleaseEvidence? ParseRelease(JsonNode? releaseNode) => releaseNode is null
         ? null
         : new ExternalProviderReleaseEvidence(
-            releaseNode["name"]?.GetValue<string>(),
+            ParseNameText(releaseNode["name"]),
             releaseNode["format"]?.GetValue<string>(),
             releaseNode["sizeBytes"]?.GetValue<long?>(),
             releaseNode["isCollection"]?.GetValue<bool?>(),
@@ -451,7 +457,10 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
             releaseNode["isUnabridged"]?.GetValue<bool?>(),
             releaseNode["qualityTags"]?.AsArray().Select(tag => tag?.GetValue<string>() ?? string.Empty).ToArray() ?? [],
             releaseNode["ageDays"]?.GetValue<int?>(),
-            ParseDrmStatus(releaseNode["drm"]?.GetValue<string>()));
+            ParseDrmStatus(releaseNode["drm"]?.GetValue<string>()))
+        {
+            OriginalName = releaseNode["name"]?.GetValue<string>()
+        };
 
     private static ExternalProviderDrmStatus ParseDrmStatus(string? value) => value?.Trim().ToLowerInvariant() switch
     {
@@ -533,11 +542,11 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
             // alongside the v2 {name, role} object shape.
             if (node is JsonValue value && value.TryGetValue(out string? name))
             {
-                results.Add(new BookAuthor(name, "author"));
+                results.Add(new BookAuthor(System.Net.WebUtility.HtmlDecode(name), "author"));
             }
             else if (node is not null)
             {
-                var authorName = node["name"]?.GetValue<string>();
+                var authorName = ParseNameText(node["name"]);
                 if (!string.IsNullOrWhiteSpace(authorName))
                 {
                     results.Add(new BookAuthor(authorName, node["role"]?.GetValue<string>()));
@@ -558,7 +567,7 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
         var results = new List<BookSeries>();
         foreach (var node in array)
         {
-            var name = node?["name"]?.GetValue<string>();
+            var name = ParseNameText(node?["name"]);
             if (!string.IsNullOrWhiteSpace(name))
             {
                 results.Add(new BookSeries(name, node!["position"]?.GetValue<string>()));
