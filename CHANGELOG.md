@@ -2,7 +2,7 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
-## [v1.0.0-alpha.7.7] — Pending release
+## [v1.0.0-alpha.7.7] — 2026-12-08
 
 Administrators can review a supervised copy, approve its terms and follow the same
 job through delivery or withdrawal. Compatible providers can report account
