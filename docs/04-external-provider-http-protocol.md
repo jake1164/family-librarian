@@ -1113,8 +1113,9 @@ that declares the feature, only when an administrator looks, and holds the
 answer in memory for at most 60 seconds. Nothing is stored. Answer from your own
 cache or database: the request must not cause a read of any upstream service.
 
-It is information only. No approval, confirmation or hold depends on it; those
-come from the job status (§8c).
+Family Librarian uses this response for display. A provider can use local
+account evidence for its own capacity checks and report the resulting decision
+in job status (§8c), where Family Librarian reads approvals and holds.
 
 ```json
 {
@@ -1152,13 +1153,15 @@ other facts and not `observation`. It is often older than your last read.
 - Send it only when you can establish it for a complete count and limit. Omit it
   when it is unknown, incomplete or in the future. Never substitute the time you
   read your cache.
-- Reading the same data again must not move it. After a failed read, keep the
-  last good values with their time.
+- Reading the same data again must not move it. Keep the last complete values
+  with their original time when a read fails or returns an older or incomplete
+  summary. The provider can report the reason in `facts.warnings`.
 
 Family Librarian shows the age and exact time beside the count and limit, and
 **Observation time unknown** when it is absent, unreadable or more than five
-minutes ahead of the viewer's clock. `observation.observedAt` is never used in
-its place. It is information: no approval or hold depends on it.
+minutes ahead of the viewer's clock. `observation.observedAt` never stands in
+for the count's timestamp. Family Librarian displays the provider's warning
+when one is available.
 
 A missing or invalid value is shown as unknown, never zero. Other keys are
 ignored. Never send usernames, credentials or addresses; text containing `://`,

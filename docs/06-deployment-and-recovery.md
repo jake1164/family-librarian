@@ -326,6 +326,31 @@ all EF Core migrations, do not downgrade a production database casually: a
 rollback executes migration `Down` operations and may lose data. See
 [Microsoft's migration deployment guidance](https://learn.microsoft.com/ef/core/managing-schemas/migrations/applying).
 
+### Upgrading to Alpha 7.7
+
+1. Record the current image tags and take matching backups of PostgreSQL and any
+   companion provider's database, configuration and staged files. Keep existing
+   downloader jobs and seeding data in place.
+2. Upgrade Family Librarian before or together with the reviewed companion
+   provider. Alpha 7.7 recognizes an explicit provider policy refusal during
+   acquisition submission. Verify each service's health and inspect existing
+   approvals and deliveries after migration.
+3. Before enabling persistent approvals, verify the provider's shared check
+   budget and account grouping. Check approval, withdrawal and recovery in both
+   applications. Automatic account capacity is a provider setting that starts
+   off for saved-session connections.
+4. Enable restricted candidate inspection links only after verifying the actual
+   browser ingress, trusted reverse proxy and client ranges. Test an allowed
+   network and a denied network. Native release actions and direct provider job
+   shortcuts are deferred for this release.
+
+The PostgreSQL migrations add publishing diagnostics and upload context, provider
+withdrawal and approval state, reviewed release and account information, and
+browser-link settings. If a rollback is needed, pause new acquisitions and
+publishing, reconcile any submissions or uploads made since the backup, and use
+the previous immutable images with the matching pre-upgrade backups. Restore
+PostgreSQL to an empty database using [Restore a backup](#restore-a-backup).
+
 ### Catalog evidence migration
 
 The catalog-evidence migration is additive: two new tables (`catalog.source_observations`, `catalog.metadata_claims`) and nullable
