@@ -280,7 +280,7 @@ public sealed class SupervisedSearchService(
         // Answers from before the request last went into the queue no longer count: whoever put it back wants the
         // sources asked again.
         var queuedAt = request.StatusHistory
-            .Where(entry => entry.ToStatus == RequestStatus.PendingAcquisition)
+            .Where(entry => !entry.IsNote && entry.ToStatus == RequestStatus.PendingAcquisition)
             .Select(entry => (DateTimeOffset?)entry.OccurredAtUtc)
             .Max() ?? request.RequestedAtUtc;
         var recorded = (await attempts.ListForRequestAsync(request.Id, cancellationToken))

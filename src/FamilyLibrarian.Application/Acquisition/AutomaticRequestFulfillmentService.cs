@@ -928,7 +928,7 @@ public sealed class AutomaticRequestFulfillmentService(
         request.ReviewCategory == RequestReviewCategory.PreferenceAmbiguity &&
         request.ReviewCandidates.Count == 1 &&
         string.Equals(
-            request.StatusHistory.LastOrDefault()?.Reason,
+            request.StatusHistory.LastOrDefault(entry => !entry.IsNote)?.Reason,
             "Multiple plausible editions were found.",
             StringComparison.Ordinal);
 

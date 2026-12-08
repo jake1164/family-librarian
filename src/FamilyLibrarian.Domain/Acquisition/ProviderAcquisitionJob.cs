@@ -376,7 +376,7 @@ public sealed class ProviderAcquisitionJob
     /// <summary>
     /// An approved hold lapses at its expiry, so an unreachable provider cannot hold a format for ever. An unconfirmed
     /// one does not: the download may have started. Nor does an approved one once its withdrawal is pending, because
-    /// time passing does not say whether the add happened; only the source's answer releases it.
+    /// time passing does not say whether the add happened; the withdrawal has to be settled first.
     /// </summary>
     public bool HoldsFormat(DateTimeOffset atUtc) =>
         !IsTerminal(LifecycleState) &&
@@ -651,6 +651,17 @@ public sealed class ProviderAcquisitionJob
         Cancel("This copy was withdrawn, but its source was removed before it could confirm.", atUtc, WithdrawnErrorCode);
     }
 
+    /// <summary>
+    /// Nothing the provider can say will settle the withdrawal, and the waiting period has passed: the job ends here and
+    /// its hold goes, without knowing whether the add happened.
+    /// </summary>
+    public void SettleWithdrawalReleased(string evidence, DateTimeOffset atUtc)
+    {
+        RequirePendingWithdrawal();
+        CloseWithdrawal(ProviderJobWithdrawalState.Released, evidence, atUtc);
+        Cancel("This copy was withdrawn and released without its source confirming what happened.", atUtc, WithdrawnErrorCode);
+    }
+
     public const string WithdrawnErrorCode = "WITHDRAWN";
 
     private void RequirePendingWithdrawal()
@@ -868,7 +879,10 @@ public enum ProviderJobWithdrawalState
     NotRecalled,
 
     /// <summary>The provider registration is gone, so the withdrawal could not be confirmed with anyone.</summary>
-    Abandoned
+    Abandoned,
+
+    /// <summary>No answer could settle it, so the hold was given up after the waiting period. The add may have happened.</summary>
+    Released
 }
 
 /// <summary>Why nothing needs a provider job any more.</summary>

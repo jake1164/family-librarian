@@ -4,8 +4,10 @@ using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Application.Integrations;
 using FamilyLibrarian.Application.Providers;
+using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Domain.Acquisition;
 using FamilyLibrarian.Domain.Providers;
+using FamilyLibrarian.Domain.Requests;
 
 namespace FamilyLibrarian.Infrastructure.Tests.Acquisition;
 
@@ -582,44 +584,6 @@ public sealed class ProviderJobWithdrawalServiceTests
     }
 
     [TestMethod]
-    public async Task AMatchingInstanceIsNotProofWhenTheSourcesHistoryIsMarkedPossiblyRestored()
-    {
-        var context = new Context { OnWithdraw = _ => new ExternalProviderAcquireWithdrawal(null) };
-        context.Provider.DoubtHistory("An administrator restored this source from a backup.", null, Now.AddHours(-1));
-        var job = UnsubmittedPendingJob(optIn: true, instanceId: "instance-a");
-
-        await context.Service.RecoverAsync(job, context.Provider, null, CancellationToken.None);
-
-        AssertStillPendingAndHeld(job);
-        StringAssert.Contains(job.WithdrawalEvidence, "restored");
-
-        // Once the administrator confirms the history was reconciled, the same answer settles it.
-        context.Provider.ConfirmHistoryIntact(null, Now);
-        await context.Service.RecoverAsync(job, context.Provider, null, CancellationToken.None);
-        Assert.AreEqual(ProviderJobWithdrawalState.Cancelled, job.WithdrawalState);
-    }
-
-    [TestMethod]
-    public void ASuccessfulTestOfADifferentInstanceDoubtsTheHistoryUntilAnAdministratorConfirmsIt()
-    {
-        var provider = new ExternalProvider("example-source", "Example", "https://example.test", Now);
-        provider.RecordTestResult(true, null, "2", "features:acquire-withdrawal", null, Now, instanceId: "instance-a", manifestReached: true);
-        provider.RecordTestResult(true, null, "2", "features:acquire-withdrawal", null, Now, instanceId: "instance-a", manifestReached: true);
-        Assert.IsNull(provider.HistoryDoubtedAtUtc, "The same instance is not a replacement.");
-
-        provider.RecordTestResult(true, null, "2", "features:acquire-withdrawal", null, Now, instanceId: "instance-z", manifestReached: true);
-        Assert.IsNotNull(provider.HistoryDoubtedAtUtc);
-        var first = provider.HistoryDoubtNote;
-
-        provider.DoubtHistory("another reason", null, Now.AddHours(1));
-        Assert.AreEqual(first, provider.HistoryDoubtNote, "The first reason is kept.");
-
-        Assert.IsTrue(provider.ConfirmHistoryIntact(null, Now));
-        Assert.IsNull(provider.HistoryDoubtedAtUtc);
-        Assert.IsFalse(provider.ConfirmHistoryIntact(null, Now), "Confirming again changes nothing.");
-    }
-
-    [TestMethod]
     public async Task ARecoveredCancelledJobIsReadForItsAuthorizationBeforeAnythingIsSettled()
     {
         // The answer names a job, but the job's own status still says the add may have happened.
@@ -743,6 +707,93 @@ public sealed class ProviderJobWithdrawalServiceTests
         Assert.IsEmpty(context.WithdrawRequests);
     }
 
+    // ---- a withdrawal that no answer can settle is released after the waiting period ----------------------------------------------
+
+    private static readonly TimeSpan AfterTheWait = ProviderJobWithdrawalService.UnconfirmableHoldPeriod;
+
+    [TestMethod]
+    [DataRow("unsupported")]
+    [DataRow("legacy")]
+    [DataRow("different-instance")]
+    [DataRow("unidentified-instance")]
+    [DataRow("not-found")]
+    [DataRow("removed")]
+    [DataRow("switched-off")]
+    public async Task AWithdrawalThatNoAnswerCanSettleKeepsItsHoldForTheWholePeriodAndThenReleasesItWithANote(string why)
+    {
+        var request = new BookRequest(Guid.NewGuid(), Guid.NewGuid(), [RequestMediaType.Ebook], null, Now.AddDays(-1));
+        var context = new Context(why == "unsupported" ? [] : null)
+        {
+            Request = request,
+            InstanceId = why switch { "different-instance" => "instance-b", "unidentified-instance" => null, _ => "instance-a" },
+            OnWithdraw = _ => new ExternalProviderAcquireWithdrawal(null),
+            OnStatus = _ => why == "switched-off"
+                ? throw new HttpRequestException("down")
+                : throw new HttpRequestException("gone", null, HttpStatusCode.NotFound)
+        };
+        var job = why switch
+        {
+            "not-found" => PendingJob(ProviderJobFormatHold.Unconfirmed),
+            "switched-off" => PendingJob(ProviderJobFormatHold.Approved),
+            _ => UnsubmittedPendingJob(optIn: why != "legacy", instanceId: "instance-a")
+        };
+        context.Provider.SetEnabled(why != "switched-off", null, Now);
+
+        Task PassAsync() => why switch
+        {
+            "removed" => context.Service.AbandonAsync(job, CancellationToken.None),
+            "not-found" or "switched-off" => context.Service.ProcessAsync(job, context.Provider, null, CancellationToken.None),
+            _ => context.Service.RecoverAsync(job, context.Provider, null, CancellationToken.None)
+        };
+
+        context.UtcNow = Now + AfterTheWait - TimeSpan.FromSeconds(5);
+        await PassAsync();
+
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
+        Assert.IsTrue(job.HoldsFormat(context.UtcNow));
+        Assert.AreEqual(Now + AfterTheWait, job.NextPollAtUtc, "Never due later than the release.");
+        StringAssert.Contains(job.WithdrawalEvidence, "released after 2026-12-08 12:00 UTC");
+        Assert.IsLessThanOrEqualTo(ProviderAcquisitionJob.MaximumWithdrawalEvidenceLength, job.WithdrawalEvidence!.Length);
+        Assert.IsFalse(request.StatusHistory.Any(entry => entry.IsNote));
+
+        context.UtcNow = Now + AfterTheWait;
+        await PassAsync();
+
+        Assert.AreEqual(ProviderJobWithdrawalState.Released, job.WithdrawalState);
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
+        Assert.IsFalse(job.HoldsFormat(context.UtcNow));
+        Assert.IsNull(job.NextPollAtUtc);
+        StringAssert.Contains(job.WithdrawalEvidence, "Released without confirmation");
+        var note = request.StatusHistory.Single(entry => entry.IsNote);
+        StringAssert.Contains(note.Reason, "example-source");
+        StringAssert.Contains(note.Reason, "may still have downloaded");
+        Assert.AreEqual(request.Status, note.ToStatus, "A note changes no status.");
+        Assert.AreEqual(1, context.Audits.Count(entry => entry == AuditSettled));
+        Assert.AreEqual(0, context.Deletes, "Nothing is deleted at a source that never confirmed.");
+    }
+
+    [TestMethod]
+    public async Task AnEnabledSourceThatCannotBeReachedReleasesNothingHoweverLongItTakes()
+    {
+        var context = new Context
+        {
+            OnStatus = _ => throw new HttpRequestException("down"),
+            OnManifest = () => throw new HttpRequestException("down")
+        };
+        context.Provider.SetEnabled(true, null, Now);
+        var known = PendingJob(ProviderJobFormatHold.Approved);
+        var lost = UnsubmittedPendingJob(optIn: true, instanceId: "instance-a");
+        context.UtcNow = Now.AddDays(30);
+
+        await context.Service.ProcessAsync(known, context.Provider, null, CancellationToken.None);
+        await context.Service.RecoverAsync(lost, context.Provider, null, CancellationToken.None);
+
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, known.WithdrawalState);
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, lost.WithdrawalState);
+        Assert.IsTrue(known.HoldsFormat(context.UtcNow));
+        Assert.IsTrue(lost.HoldsFormat(context.UtcNow));
+    }
+
     private static void AssertStillPendingAndHeld(ProviderAcquisitionJob job)
     {
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
@@ -782,14 +833,20 @@ public sealed class ProviderJobWithdrawalServiceTests
             var store = DispatchProxy.Create<IProviderAcquisitionJobStore, StoreProxy>();
             ((StoreProxy)(object)store).Owner = this;
             var providers = DispatchProxy.Create<IExternalProviderStore, ProviderStoreProxy>();
+            var requests = DispatchProxy.Create<IRequestRepository, RequestsProxy>();
+            ((RequestsProxy)(object)requests).Owner = this;
             var client = DispatchProxy.Create<IExternalProviderClient, ClientProxy>();
             ((ClientProxy)(object)client).Owner = this;
             Service = new ProviderJobWithdrawalService(
-                store, providers, client, DispatchProxy.Create<ICredentialProtector, UnusedProxy>(),
-                new RecordingAudit(this), new FixedClock());
+                store, requests, providers, client, DispatchProxy.Create<ICredentialProtector, UnusedProxy>(),
+                new RecordingAudit(this), new OwnerClock(this));
         }
 
         public ExternalProvider Provider { get; }
+
+        public DateTimeOffset UtcNow { get; set; } = Now;
+
+        public BookRequest? Request { get; init; }
 
         public ProviderJobWithdrawalService Service { get; }
 
@@ -870,6 +927,16 @@ public sealed class ProviderJobWithdrawalServiceTests
         }
     }
 
+    public class RequestsProxy : DispatchProxy
+    {
+        internal Context Owner { get; set; } = null!;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.Name == nameof(IRequestRepository.FindRequestForAdminAsync)
+                ? Task.FromResult(Owner.Request)
+                : throw new AssertFailedException($"{targetMethod?.Name} is not expected.");
+    }
+
     public class ProviderStoreProxy : DispatchProxy
     {
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
@@ -893,8 +960,8 @@ public sealed class ProviderJobWithdrawalServiceTests
         }
     }
 
-    private sealed class FixedClock : IClock
+    private sealed class OwnerClock(Context owner) : IClock
     {
-        public DateTimeOffset UtcNow => Now;
+        public DateTimeOffset UtcNow => owner.UtcNow;
     }
 }

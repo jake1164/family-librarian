@@ -260,6 +260,9 @@ public static class ProviderCopyCards
                 "Withdrawn", "Withdrawn", "The source confirmed the withdrawal. This copy was not downloaded."),
             ProviderJobWithdrawalState.Abandoned => Ended(
                 "Withdrawn", "Withdrawn", "The source was removed before it could confirm the withdrawal."),
+            ProviderJobWithdrawalState.Released => Ended(
+                "Withdrawn", "Released",
+                "The source never confirmed the withdrawal, so this format was released. The copy may still have downloaded there."),
             _ => Ended("Ended", "Ended", job.ErrorMessage ?? "This copy ended before anything was received.")
         };
     }

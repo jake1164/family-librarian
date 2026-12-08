@@ -4400,15 +4400,6 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("fallback_search_enabled");
 
-                    b.Property<string>("HistoryDoubtNote")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasColumnName("history_doubt_note");
-
-                    b.Property<DateTimeOffset?>("HistoryDoubtedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("history_doubted_at_utc");
-
                     b.Property<int>("InconclusiveSourceGraceMinutes")
                         .HasColumnType("integer")
                         .HasDefaultValue(60)
@@ -5413,6 +5404,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("from_status");
+
+                    b.Property<bool>("IsNote")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_note");
 
                     b.Property<DateTimeOffset>("OccurredAtUtc")
                         .HasColumnType("timestamp with time zone")

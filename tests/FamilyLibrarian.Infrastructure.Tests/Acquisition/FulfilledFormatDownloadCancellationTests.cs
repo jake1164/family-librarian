@@ -27,7 +27,8 @@ public sealed class FulfilledFormatDownloadCancellationTests
         var service = new FulfilledFormatDownloadCancellation(
             store,
             new ProviderJobWithdrawalService(
-                store, Unused<IExternalProviderStore>(), Unused<IExternalProviderClient>(), Unused<ICredentialProtector>(),
+                store, Unused<FamilyLibrarian.Application.Requests.IRequestRepository>(), Unused<IExternalProviderStore>(),
+                Unused<IExternalProviderClient>(), Unused<ICredentialProtector>(),
                 new NullAudit(), new FixedClock()));
 
         await service.CancelRemainingAsync(formatId, [deliveredAssetId], CancellationToken.None);

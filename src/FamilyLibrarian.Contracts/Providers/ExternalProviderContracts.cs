@@ -31,9 +31,7 @@ public sealed record ExternalProviderResponse(
     bool ConfidenceReviewed,
     bool SupportsFallbackSearch = false,
     bool FallbackSearchEnabled = false,
-    int InconclusiveSourceGraceMinutes = 60,
-    DateTimeOffset? HistoryDoubtedAtUtc = null,
-    string? HistoryDoubtNote = null);
+    int InconclusiveSourceGraceMinutes = 60);
 
 /// <summary>
 /// A provider-reported reason behind a degraded/unavailable result. Untrusted,
@@ -61,13 +59,6 @@ public sealed record SetExternalProviderRecheckScheduleRequest(string RecheckSch
 /// 1 for a source with a limited download allowance.
 /// </summary>
 public sealed record SetExternalProviderAutomaticAttemptLimitRequest(int Limit);
-
-/// <summary>
-/// States whether this source's job history can be relied on. <c>Intact: false</c> after restoring the source from a backup;
-/// <c>Intact: true</c> once the work since the snapshot has been reconciled. While doubted, a "no job exists" answer about a
-/// lost request is not accepted as proof that the request never arrived.
-/// </summary>
-public sealed record SetExternalProviderHistoryContinuityRequest(bool Intact);
 
 public sealed record SetExternalProviderFallbackSearchRequest(bool Enabled, int GraceMinutes);
 

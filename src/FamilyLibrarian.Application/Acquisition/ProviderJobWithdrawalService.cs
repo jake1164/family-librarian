@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Integrations;
 using FamilyLibrarian.Application.Providers;
+using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Domain.Acquisition;
 using FamilyLibrarian.Domain.Audit;
 
@@ -32,9 +34,16 @@ public enum ProviderWithdrawalRetryOutcome
 /// ordinary processing; one whose add cannot be ruled out stays pending, still holding its format so no competing
 /// acquisition starts. Requesting a cancellation, or a timeout, releases nothing.
 /// </para>
+/// <para>
+/// Some withdrawals can never be answered: the source cannot withdraw a lost request, its "no job" answer cannot be
+/// relied on, it no longer has a job it was given, or it has been switched off and cannot be reached. Those keep their
+/// hold for <see cref="UnconfirmableHoldPeriod"/> and then give it up, noting why in the request's history. An enabled
+/// source that is merely unreachable may still answer, so it releases nothing.
+/// </para>
 /// </remarks>
 public sealed class ProviderJobWithdrawalService(
     IProviderAcquisitionJobStore jobs,
+    IRequestRepository requests,
     IExternalProviderStore providers,
     IExternalProviderClient client,
     ICredentialProtector protector,
@@ -42,6 +51,9 @@ public sealed class ProviderJobWithdrawalService(
     IClock clock,
     ProviderInteractionClaimService? claims = null)
 {
+    /// <summary>How long, from the withdrawal, one that no answer can settle keeps its format held.</summary>
+    public static readonly TimeSpan UnconfirmableHoldPeriod = TimeSpan.FromHours(48);
+
     private const int SweepBatchSize = 50;
     private static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan LongestRetryDelay = TimeSpan.FromMinutes(15);
@@ -132,11 +144,10 @@ public sealed class ProviderJobWithdrawalService(
         {
             if (job.HoldsFormatDuringWithdrawal)
             {
-                // A job that cannot be found says nothing about whether the add it may have made happened. The intent and
-                // the format hold are kept until the source can say.
-                await RetryLaterAsync(
-                    job, "The source answered 404 for this job, which does not say whether the add happened; the " +
-                    "withdrawal and the format hold are kept.", BackOff(job.WithdrawalAttempts + 1), cancellationToken);
+                // A job that cannot be found says nothing about whether the add it may have made happened.
+                await WaitThenReleaseAsync(
+                    job, "The source answered 404 for this job, which does not say whether the add happened.",
+                    BackOff(job.WithdrawalAttempts + 1), cancellationToken);
                 return;
             }
 
@@ -146,11 +157,11 @@ public sealed class ProviderJobWithdrawalService(
         }
         catch (Exception exception) when (IsTransportFailure(exception, cancellationToken))
         {
-            await RetryLaterAsync(
-                job, cancelReachedProvider
+            await RetryUnansweredAsync(
+                job, provider, cancelReachedProvider
                     ? "The source could not be reached to confirm the cancellation."
                     : "The source could not be reached; the cancellation was not confirmed.",
-                BackOff(job.WithdrawalAttempts + 1), cancellationToken);
+                cancellationToken);
             return;
         }
 
@@ -224,10 +235,10 @@ public sealed class ProviderJobWithdrawalService(
 
         if (job.HoldsFormatDuringWithdrawal)
         {
-            // The source is needed to resolve either a lost submission response or a potentially sent add.
-            await RetryLaterAsync(
-                job, "The source was removed, so the earlier doubt about the add cannot be resolved; the withdrawal and " +
-                "the format hold are kept.", LongestRetryDelay, cancellationToken);
+            // The source was needed to resolve either a lost submission response or a potentially sent add.
+            await WaitThenReleaseAsync(
+                job, "The source was removed, so nothing can say whether the add happened.", LongestRetryDelay,
+                cancellationToken);
             return;
         }
 
@@ -267,15 +278,14 @@ public sealed class ProviderJobWithdrawalService(
         }
         catch (Exception exception) when (IsTransportFailure(exception, cancellationToken))
         {
-            await RetryLaterAsync(
-                job, "The source could not be reached to withdraw the lost request; it is kept and the format stays held.",
-                BackOff(job.WithdrawalAttempts + 1), cancellationToken);
+            await RetryUnansweredAsync(
+                job, provider, "The source could not be reached to withdraw the lost request.", cancellationToken);
             return;
         }
 
         if (!ProviderInteractionFeatures.SupportsAcquireWithdrawal(manifest.Capabilities.Features))
         {
-            await RetryLaterAsync(job, CannotWithdrawYet, LongestRetryDelay, cancellationToken);
+            await WaitThenReleaseAsync(job, CannotWithdrawYet, LongestRetryDelay, cancellationToken);
             return;
         }
 
@@ -286,15 +296,14 @@ public sealed class ProviderJobWithdrawalService(
         }
         catch (NotSupportedException)
         {
-            await RetryLaterAsync(job, CannotWithdrawYet, LongestRetryDelay, cancellationToken);
+            await WaitThenReleaseAsync(job, CannotWithdrawYet, LongestRetryDelay, cancellationToken);
             return;
         }
         catch (Exception exception) when (IsTransportFailure(exception, cancellationToken))
         {
             // Unreachable, timed out, an unexpected status, or an answer that cannot be read: nothing is concluded.
-            await RetryLaterAsync(
-                job, "The source gave no usable answer to withdraw the lost request; it is kept and the format stays held.",
-                BackOff(job.WithdrawalAttempts + 1), cancellationToken);
+            await RetryUnansweredAsync(
+                job, provider, "The source gave no usable answer to withdraw the lost request.", cancellationToken);
             return;
         }
 
@@ -309,14 +318,13 @@ public sealed class ProviderJobWithdrawalService(
         }
 
         // 204: the key is closed and the source holds no receipt of accepting it. That proves nothing was accepted only if
-        // the original request left a receipt (it announced acquire-withdrawal), the same instance answers, and the
-        // source's history is not in doubt. A matching instance id alone does not show a database was never restored.
-        var unresolved = ContinuityGap(job, provider, manifest);
+        // the original request left a receipt (it announced acquire-withdrawal) and the same instance answers.
+        var unresolved = ContinuityGap(job, manifest);
         if (unresolved is not null)
         {
-            await RetryLaterAsync(
-                job, "The source closed the key but reported no job, and that cannot be relied on: " + unresolved +
-                " The withdrawal and the format hold are kept.", LongestRetryDelay, cancellationToken);
+            await WaitThenReleaseAsync(
+                job, "The source closed the key but reported no job, and that cannot be relied on: " + unresolved,
+                LongestRetryDelay, cancellationToken);
             return;
         }
 
@@ -327,7 +335,7 @@ public sealed class ProviderJobWithdrawalService(
         {
             await RetryLaterAsync(
                 job, "The source registration changed during withdrawal. A fresh answer is needed to confirm that no job " +
-                "was accepted; the format stays held.", BackOff(job.WithdrawalAttempts + 1), cancellationToken);
+                "was accepted.", BackOff(job.WithdrawalAttempts + 1), cancellationToken);
             return;
         }
 
@@ -335,11 +343,10 @@ public sealed class ProviderJobWithdrawalService(
     }
 
     private const string CannotWithdrawYet =
-        "The source cannot yet withdraw a lost request without creating work. The saved request is kept and nothing is " +
-        "sent again; the format stays held.";
+        "The source cannot yet withdraw a lost request without creating work. Nothing is sent again.";
 
     /// <summary>Why a "no job" answer cannot prove the original request never arrived; null when it can.</summary>
-    private static string? ContinuityGap(ProviderAcquisitionJob job, Domain.Providers.ExternalProvider provider, ExternalProviderManifest manifest)
+    private static string? ContinuityGap(ProviderAcquisitionJob job, ExternalProviderManifest manifest)
     {
         if (!job.AcquireWithdrawalOptIn)
         {
@@ -354,11 +361,6 @@ public sealed class ProviderJobWithdrawalService(
         if (!string.Equals(job.ProviderInstanceId, manifest.InstanceId, StringComparison.Ordinal))
         {
             return "a different instance of the source answered than the one the request was sent to.";
-        }
-
-        if (provider.HistoryDoubtedAtUtc is not null)
-        {
-            return "the source's history is marked as possibly restored; confirm it was reconciled on the source's page.";
         }
 
         return null;
@@ -434,6 +436,52 @@ public sealed class ProviderJobWithdrawalService(
         var now = clock.UtcNow;
         job.RecordWithdrawalAttempt(evidence, now + delay, now);
         await jobs.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// No usable answer came. An enabled source may yet give one, so it is asked again for as long as it takes; one an
+    /// administrator has switched off is not coming back by itself.
+    /// </summary>
+    private Task RetryUnansweredAsync(
+        ProviderAcquisitionJob job, Domain.Providers.ExternalProvider provider, string why,
+        CancellationToken cancellationToken)
+    {
+        var delay = BackOff(job.WithdrawalAttempts + 1);
+        return provider.IsEnabled
+            ? RetryLaterAsync(job, why, delay, cancellationToken)
+            : WaitThenReleaseAsync(job, why + " It is switched off.", delay, cancellationToken);
+    }
+
+    /// <summary>
+    /// For a withdrawal that nothing the source says will settle. It is still asked until the waiting period ends, in case
+    /// that changes. Then the job ends and the reason goes into the request's history, saved together.
+    /// </summary>
+    private async Task WaitThenReleaseAsync(
+        ProviderAcquisitionJob job, string why, TimeSpan delay, CancellationToken cancellationToken)
+    {
+        var now = clock.UtcNow;
+        var releaseAt = (job.WithdrawalRequestedAtUtc ?? now) + UnconfirmableHoldPeriod;
+        if (now < releaseAt)
+        {
+            var remaining = releaseAt - now;
+            await RetryLaterAsync(
+                job, why + " The format is released after " +
+                releaseAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " UTC unless this changes.",
+                remaining < delay ? remaining : delay, cancellationToken);
+            return;
+        }
+
+        job.SettleWithdrawalReleased(why + " Released without confirmation.", now);
+        if (await requests.FindRequestForAdminAsync(job.RequestId, cancellationToken) is { } request)
+        {
+            var format = request.Formats.FirstOrDefault(candidate => candidate.Id == job.RequestFormatId);
+            request.AddNote(
+                $"Released the {format?.MediaType.ToString().ToLowerInvariant() ?? "format"} held for {job.ProviderId} " +
+                $"after {UnconfirmableHoldPeriod.TotalHours:0} hours without confirmation. {why} It may still have " +
+                "downloaded there.", now);
+        }
+
+        await FinishAsync(job, cancellationToken);
     }
 
     private async Task FinishAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)

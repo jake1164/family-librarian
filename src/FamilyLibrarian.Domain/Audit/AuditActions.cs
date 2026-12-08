@@ -118,7 +118,6 @@ public static class AuditActions
     public const string ProviderBrowserLinkRuleChanged = "provider.browser_link_rule_changed";
     public const string ExternalProviderRecheckScheduleChanged = "external_provider.recheck_schedule_changed";
     public const string ExternalProviderAutomaticAttemptLimitChanged = "external_provider.automatic_attempt_limit_changed";
-    public const string ExternalProviderHistoryContinuityChanged = "external_provider.history_continuity_changed";
     public const string ExternalProviderFallbackSearchChanged = "external_provider.fallback_search_changed";
     /// <summary>An administrator asked for a supervised search of a request format.</summary>
     public const string SupervisedSearchRequested = "supervised_search.requested";

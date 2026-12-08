@@ -630,6 +630,7 @@ public sealed class RequestRepository(
             .Select(request => new PreferenceReviewRow(
                 request.Id,
                 request.StatusHistory
+                    .Where(history => !history.IsNote)
                     .OrderByDescending(history => history.OccurredAtUtc)
                     .Select(history => history.Reason)
                     .FirstOrDefault(), request.QuestionKind, request.QuestionFormatId, request.QuestionAskedAtUtc))

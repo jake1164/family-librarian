@@ -444,7 +444,7 @@ public sealed class BookRequest
     {
         UpdatedAtUtc = atUtc;
         _statusHistory.Add(new RequestStatusHistory(
-            Id, Status, Status, actorUserId: null, CleanNote(note, MaxReasonLength, nameof(note)), atUtc));
+            Id, Status, Status, actorUserId: null, CleanNote(note, MaxReasonLength, nameof(note)), atUtc, isNote: true));
     }
 
     /// <summary>Adds a note to the history of a review that stays open, without changing its status or candidates.</summary>

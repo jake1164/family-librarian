@@ -79,12 +79,6 @@ public sealed class ExternalProviderApiClient(HttpClient httpClient, Antiforgery
             HttpMethod.Put, $"{ProvidersPath}/{id}/automatic-attempt-limit",
             new SetExternalProviderAutomaticAttemptLimitRequest(limit), cancellationToken);
 
-    public Task<ExternalProviderResult> SetProviderHistoryContinuityAsync(
-        Guid id, bool intact, CancellationToken cancellationToken = default) =>
-        SendProviderAsync(
-            HttpMethod.Put, $"{ProvidersPath}/{id}/history-continuity",
-            new SetExternalProviderHistoryContinuityRequest(intact), cancellationToken);
-
     public Task<ExternalProviderResult> SetProviderFallbackSearchAsync(
         Guid id, bool enabled, int graceMinutes, CancellationToken cancellationToken = default) =>
         SendProviderAsync(

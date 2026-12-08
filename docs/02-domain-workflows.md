@@ -729,12 +729,31 @@ requester's answer, an administrator's reviewed copy or a saved preference is
 refused or left aside, and the question or review stays open. An approved hold
 lapses at the approval's expiry, so an unreachable
 provider cannot hold a format for ever; an unconfirmed one lasts until the
-provider answers or the job is cancelled. An administrator may start another
+provider answers, or until its withdrawal is settled or released as described
+below. An administrator may start another
 copy anyway after acknowledging that, if it arrives first, the approved download
 is cancelled. This coordinates existing jobs rather than reserving anything, so
 some competing copies cannot be prevented: a manual import, a copy that reaches
 the library from outside, or an approval given in the provider's own interface
 while another download is already under way (recorded in the audit log).
+
+A cancelled or no longer wanted download is withdrawn at its provider, and its
+format stays held until the provider confirms what happened. Some withdrawals
+can never be confirmed:
+
+- the response to the original request was lost and the provider cannot withdraw
+  a request by its key;
+- it can, but reports no job for a request that left no record there, or that
+  was sent to a different instance (or one that cannot be identified);
+- the provider no longer has a job it had accepted and whose download may have
+  started;
+- the source has been switched off and cannot be reached.
+
+These stay held for 48 hours from the withdrawal and are then released, with the
+reason noted in the request's history. The download may still have happened at
+the provider, so a released format can end up with a duplicate or untracked copy.
+An enabled source that is only unreachable releases nothing. To give up on a
+source that is gone for good, switch it off.
 
 A candidate that requires approval is never chosen by automatic fulfillment,
 scheduled rechecks or upgrade scans, never offered to a requester as a question,

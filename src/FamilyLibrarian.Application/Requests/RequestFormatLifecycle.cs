@@ -157,7 +157,8 @@ public static class RequestFormatLifecycle
             var lastCheck = string.IsNullOrWhiteSpace(facts.WithdrawalEvidence)
                 ? string.Empty
                 : $" Last check: {facts.WithdrawalEvidence}";
-            const string reconcile = " To reconcile, check the source under Settings > Sources, then retry.";
+            const string reconcile = " To reconcile, check the source under Settings > Sources, then retry. If the " +
+                "source is gone for good, switch it off there to release this after 48 hours.";
             if (facts.WithdrawalUnconfirmed)
             {
                 return new FormatAttentionView(

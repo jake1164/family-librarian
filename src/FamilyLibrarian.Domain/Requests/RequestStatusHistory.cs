@@ -20,7 +20,8 @@ public sealed class RequestStatusHistory
         RequestStatus toStatus,
         Guid? actorUserId,
         string? reason,
-        DateTimeOffset occurredAtUtc)
+        DateTimeOffset occurredAtUtc,
+        bool isNote = false)
     {
         RequestId = requestId;
         FromStatus = fromStatus;
@@ -28,6 +29,7 @@ public sealed class RequestStatusHistory
         ActorUserId = actorUserId;
         Reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
         OccurredAtUtc = occurredAtUtc;
+        IsNote = isNote;
     }
 
     public Guid Id { get; private set; } = Guid.NewGuid();
@@ -46,4 +48,10 @@ public sealed class RequestStatusHistory
     public string? Reason { get; private set; }
 
     public DateTimeOffset OccurredAtUtc { get; private set; }
+
+    /// <summary>
+    /// A remark about something the system did, not a status change or the reason for a review. Readers that take the
+    /// newest reason, or the newest entry into a status, skip these.
+    /// </summary>
+    public bool IsNote { get; private set; }
 }

@@ -1027,50 +1027,24 @@ public sealed class ProviderJobWithdrawalEndpointTests
     }
 
     [TestMethod]
-    public async Task AnOptedInSubmissionToTheSameInstanceIsSettledByANoJobAnswerOnlyWhileTheHistoryIsNotDoubted()
+    public async Task AnOptedInSubmissionToTheSameInstanceIsSettledByANoJobAnswer()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         await using var harness = await WaitingHarness.CreateAsync(fixture);
         await EnableRecoveryAsync(harness);
         var seeded = await SeedRequestAsync(harness, Ebook);
         await SeedJobAsync(harness, seeded.RequestId, seeded.EbookFormatId, "unused", unsubmitted: true, optIn: true, instanceId: SourceInstance);
-        var providerId = await harness.ReadAsync(database => database.ExternalProviders.Select(provider => provider.Id).SingleAsync());
-        var route = $"/api/v1/admin/external-providers/{providerId}/history-continuity";
-
-        // The administrator restored the source from a backup: a matching instance id alone proves nothing now.
-        var doubted = await harness.Admin.PutAsJsonAsync(route, new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(false));
-        doubted.EnsureSuccessStatusCode();
-        var shown = await doubted.Content.ReadFromJsonAsync<FamilyLibrarian.Contracts.Providers.ExternalProviderResponse>();
-        Assert.IsNotNull(shown!.HistoryDoubtedAtUtc);
-        Assert.AreEqual(1, await AuditCountAsync(harness, AuditActions.ExternalProviderHistoryContinuityChanged));
 
         await CancelRequestAsync(harness.Admin, seeded.RequestId);
         await WorkAsync(harness);
 
-        var held = await UnsubmittedJobAsync(harness);
-        Assert.AreEqual(ProviderJobWithdrawalState.Pending, held.WithdrawalState);
-        Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
-        StringAssert.Contains(held.WithdrawalEvidence, "restored");
-
-        // Asking again changes nothing and is not audited twice.
-        (await harness.Admin.PutAsJsonAsync(route, new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(false)))
-            .EnsureSuccessStatusCode();
-        Assert.AreEqual(1, await AuditCountAsync(harness, AuditActions.ExternalProviderHistoryContinuityChanged));
-
-        // The work since the backup was reconciled on the source: the same answer now settles the intent.
-        (await harness.Admin.PutAsJsonAsync(route, new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(true)))
-            .EnsureSuccessStatusCode();
-        await MakeDueAsync(harness);
-        await harness.PollAsync();
         Assert.AreEqual(ProviderJobWithdrawalState.Cancelled, (await UnsubmittedJobAsync(harness)).WithdrawalState);
         Assert.IsFalse(await IsHeldAsync(harness, seeded.EbookFormatId));
         Assert.IsEmpty(harness.Client.SubmittedKeys);
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task AHistoryChangeDuringWithdrawalRequiresAFreshNoJobAnswer(bool alsoReconciled)
+    public async Task ARegistrationChangeDuringWithdrawalRequiresAFreshNoJobAnswer()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         await using var harness = await WaitingHarness.CreateAsync(fixture);
@@ -1078,21 +1052,13 @@ public sealed class ProviderJobWithdrawalEndpointTests
         var seeded = await SeedRequestAsync(harness, Ebook);
         await SeedJobAsync(harness, seeded.RequestId, seeded.EbookFormatId, "unused", unsubmitted: true, optIn: true, instanceId: SourceInstance);
         var providerId = await harness.ReadAsync(database => database.ExternalProviders.Select(provider => provider.Id).SingleAsync());
-        var route = $"/api/v1/admin/external-providers/{providerId}/history-continuity";
         await CancelRequestAsync(harness.Admin, seeded.RequestId);
 
         harness.Client.BeforeWithdrawalResponse = async cancellationToken =>
-        {
-            (await harness.Admin.PutAsJsonAsync(route,
-                new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(false), cancellationToken))
-                .EnsureSuccessStatusCode();
-            if (alsoReconciled)
-            {
-                (await harness.Admin.PutAsJsonAsync(route,
-                    new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(true), cancellationToken))
-                    .EnsureSuccessStatusCode();
-            }
-        };
+            (await harness.Admin.PutAsJsonAsync(
+                $"/api/v1/admin/external-providers/{providerId}/automatic-attempt-limit",
+                new FamilyLibrarian.Contracts.Providers.SetExternalProviderAutomaticAttemptLimitRequest(7), cancellationToken))
+            .EnsureSuccessStatusCode();
         await WorkAsync(harness);
 
         Assert.AreEqual(ProviderJobWithdrawalState.Pending, (await UnsubmittedJobAsync(harness)).WithdrawalState);
@@ -1100,44 +1066,69 @@ public sealed class ProviderJobWithdrawalEndpointTests
         Assert.AreEqual(0, await AuditCountAsync(harness, AuditActions.ProviderJobWithdrawalSettled));
 
         harness.Client.BeforeWithdrawalResponse = null;
-        if (!alsoReconciled)
-        {
-            (await harness.Admin.PutAsJsonAsync(route,
-                new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(true))).EnsureSuccessStatusCode();
-        }
         await MakeDueAsync(harness);
         await harness.PollAsync();
         Assert.AreEqual(ProviderJobWithdrawalState.Cancelled, (await UnsubmittedJobAsync(harness)).WithdrawalState);
         Assert.AreEqual(1, await AuditCountAsync(harness, AuditActions.ProviderJobWithdrawalSettled));
     }
 
+    // ---- a withdrawal that no answer can settle is released ---------------------------------------------------------------------
+
     [TestMethod]
-    public async Task OnlyAnAdministratorMayChangeAHistoryContinuityMarkAndOnlyForAKnownSource()
+    public async Task ALostRequestTheSourceCanNeverAnswerIsReleasedAfterTheWaitAndTheRequestHistorySaysWhy()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         await using var harness = await WaitingHarness.CreateAsync(fixture);
-        using var reader = await ReaderAsync(harness);
-        var providerId = await harness.ReadAsync(database => database.ExternalProviders.Select(provider => provider.Id).SingleAsync());
-        var body = new FamilyLibrarian.Contracts.Providers.SetExternalProviderHistoryContinuityRequest(false);
+        var seeded = await SeedRequestAsync(harness, Ebook);
+        await SeedJobAsync(harness, seeded.RequestId, seeded.EbookFormatId, "unused", unsubmitted: true);
+        await CancelRequestAsync(harness.Admin, seeded.RequestId);
+        await WorkAsync(harness);
+        Assert.IsTrue(await IsHeldAsync(harness, seeded.EbookFormatId));
 
-        Assert.AreEqual(HttpStatusCode.Forbidden,
-            (await reader.PutAsJsonAsync($"/api/v1/admin/external-providers/{providerId}/history-continuity", body)).StatusCode);
-        using var anonymous = harness.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        Assert.AreEqual(HttpStatusCode.Unauthorized,
-            (await anonymous.PutAsJsonAsync($"/api/v1/admin/external-providers/{providerId}/history-continuity", body)).StatusCode);
-        using var noToken = harness.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        await noToken.PostAsJsonAsync("/api/auth/login", new FamilyLibrarian.Contracts.Authentication.LoginRequest
+        await using (var scope = harness.Factory.Services.CreateAsyncScope())
         {
-            Email = FamilyLibrarianAppFactory.AdminEmail, Password = FamilyLibrarianAppFactory.AdminPassword
-        });
-        Assert.AreEqual(HttpStatusCode.BadRequest,
-            (await noToken.PutAsJsonAsync($"/api/v1/admin/external-providers/{providerId}/history-continuity", body)).StatusCode,
-            "A cookie-authenticated change without the anti-forgery token is refused.");
-        Assert.AreEqual(0, await AuditCountAsync(harness, AuditActions.ExternalProviderHistoryContinuityChanged));
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.ExecuteSqlRawAsync(
+                "UPDATE acquisition.provider_acquisition_jobs SET withdrawal_requested_at_utc = now() - interval '49 hours'");
+        }
 
-        var unknown = await harness.Admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{Guid.NewGuid()}/history-continuity", body);
-        Assert.IsGreaterThanOrEqualTo(400, (int)unknown.StatusCode);
-        Assert.IsLessThan(500, (int)unknown.StatusCode);
+        await MakeDueAsync(harness);
+        await harness.PollAsync();
+
+        var job = await UnsubmittedJobAsync(harness);
+        Assert.AreEqual(ProviderJobWithdrawalState.Released, job.WithdrawalState);
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
+        Assert.IsFalse(await IsHeldAsync(harness, seeded.EbookFormatId));
+        Assert.IsEmpty(harness.Client.SubmittedKeys, "Releasing sends nothing to the source.");
+        var view = await harness.Admin.GetFromJsonAsync<AdminBookRequestResponse>($"/api/v1/admin/requests/{seeded.RequestId}");
+        Assert.AreEqual(1, view!.StatusHistory.Count(entry =>
+            entry.Reason?.Contains("without confirmation", StringComparison.Ordinal) == true));
+    }
+
+    [TestMethod]
+    public async Task AHistoryNoteNeverReplacesTheReasonAReviewIsShownWith()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var harness = await WaitingHarness.CreateAsync(fixture);
+        var seeded = await SeedRequestAsync(harness, Ebook);
+        await using (var scope = harness.Factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var request = await database.BookRequests.Include(item => item.StatusHistory).Include(item => item.ReviewCandidates)
+                .SingleAsync(item => item.Id == seeded.RequestId);
+            request.MarkNeedsReview(
+                FamilyLibrarian.Domain.Requests.RequestReviewCategory.PreferenceAmbiguity, "Choose between copies.",
+                DateTimeOffset.UtcNow,
+                [new FamilyLibrarian.Domain.Requests.RequestReviewCandidateInput(
+                    seeded.EbookFormatId, "gutendex", "record", "The Hobbit", "J. R. R. Tolkien", "en", null, null, null, false)]);
+            request.AddNote("Something the system did on its own.", DateTimeOffset.UtcNow.AddSeconds(1));
+            await database.SaveChangesAsync();
+        }
+
+        var mine = await harness.Admin.GetFromJsonAsync<BookRequestListResponse>("/api/v1/me/requests");
+
+        Assert.AreEqual(
+            "Choose between copies.",
+            mine!.Active.Single(item => item.Id == seeded.RequestId).NeedsReview!.Reason);
     }
 
     // ---- inconclusive evidence never clears a known uncertain hold ---------------------------------------------------------------
@@ -1299,7 +1290,7 @@ public sealed class ProviderJobWithdrawalEndpointTests
 
     [TestMethod]
     [TestCategory("Migration")]
-    public async Task TheContinuityMigrationDefaultsExistingRowsToLegacyAndNotDoubtedAndReverses()
+    public async Task TheContinuityMigrationDefaultsExistingRowsToLegacyAndReverses()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         await using var harness = await WaitingHarness.CreateAsync(fixture);
@@ -1326,9 +1317,31 @@ public sealed class ProviderJobWithdrawalEndpointTests
         Assert.IsFalse(after.WithdrawalReceiptRecovered, "An existing provider job ID does not establish receipt recovery.");
         Assert.AreEqual(before.ProviderJobId, after.ProviderJobId);
         Assert.AreEqual(before.FormatHold, after.FormatHold);
-        var provider = await database.ExternalProviders.AsNoTracking().SingleAsync();
-        Assert.IsNull(provider.HistoryDoubtedAtUtc);
-        Assert.IsNull(provider.HistoryDoubtNote);
+        Assert.IsFalse(database.Database.HasPendingModelChanges());
+    }
+
+    [TestMethod]
+    [TestCategory("Migration")]
+    public async Task TheHoldReleaseMigrationKeepsExistingHistoryAsStatusChangesAndReverses()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var harness = await WaitingHarness.CreateAsync(fixture);
+        var seeded = await SeedRequestAsync(harness, Ebook);
+
+        await using var scope = harness.Factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var migrations = database.Database.GetMigrations().ToList();
+        var index = migrations.FindIndex(name => name.EndsWith("_ProviderHoldRelease", StringComparison.Ordinal));
+        Assert.IsTrue(index > 0, "The hold-release migration is part of the model.");
+
+        await database.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
+        database.ChangeTracker.Clear();
+        await database.Database.MigrateAsync();
+
+        var history = await database.RequestStatusHistory.AsNoTracking()
+            .Where(entry => entry.RequestId == seeded.RequestId).ToListAsync();
+        Assert.IsNotEmpty(history);
+        Assert.IsFalse(history.Any(entry => entry.IsNote));
         Assert.IsFalse(database.Database.HasPendingModelChanges());
     }
 

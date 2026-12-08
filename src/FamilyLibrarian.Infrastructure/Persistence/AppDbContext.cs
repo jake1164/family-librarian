@@ -1049,6 +1049,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(history => history.ActorUserId).HasColumnName("actor_user_id");
             entity.Property(history => history.Reason).HasColumnName("reason").HasMaxLength(BookRequest.MaxReasonLength);
             entity.Property(history => history.OccurredAtUtc).HasColumnName("occurred_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(history => history.IsNote).HasColumnName("is_note");
 
             entity.HasIndex(history => new { history.RequestId, history.OccurredAtUtc });
         });
@@ -1184,10 +1185,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(provider => provider.CachedCapabilities).HasColumnName("cached_capabilities").HasMaxLength(512);
             entity.Property(provider => provider.CachedInstanceId).HasColumnName("cached_instance_id").HasMaxLength(256);
             entity.Property(provider => provider.InstanceReplacedSincePreviousTest).HasColumnName("instance_replaced_since_previous_test");
-            entity.Property(provider => provider.HistoryDoubtedAtUtc).HasColumnName("history_doubted_at_utc")
-                .HasColumnType("timestamp with time zone");
-            entity.Property(provider => provider.HistoryDoubtNote).HasColumnName("history_doubt_note")
-                .HasMaxLength(ExternalProvider.MaximumHistoryDoubtNoteLength);
             entity.Property(provider => provider.CachedHealthStatus).HasColumnName("cached_health_status").HasMaxLength(32);
             entity.Property(provider => provider.CachedSearchOperationStatus).HasColumnName("cached_search_operation_status").HasMaxLength(32);
             entity.Property(provider => provider.CachedAcquireOperationStatus).HasColumnName("cached_acquire_operation_status").HasMaxLength(32);
