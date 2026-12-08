@@ -111,7 +111,7 @@ public sealed class ProviderWithdrawalBrowserTests
         await page.GotoAsync(new Uri(baseAddress, $"/admin/requests/{request.Id}").ToString());
         var line = page.Locator(".format-withdrawal-line");
         await Assertions.Expect(line).ToBeVisibleAsync();
-        await Assertions.Expect(line.GetByText("A copy nobody needs any more", new() { Exact = false })).ToBeVisibleAsync();
+        await Assertions.Expect(line.GetByText("A copy is being withdrawn", new() { Exact = false })).ToBeVisibleAsync();
         await Assertions.Expect(line.GetByRole(AriaRole.Button, new() { Name = "Retry withdrawal now" })).ToBeVisibleAsync();
         await Assertions.Expect(page.Locator("[data-attention-reason]")).ToHaveCountAsync(0);
         await ShotAsync("withdrawal");
