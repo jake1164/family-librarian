@@ -38,7 +38,8 @@ public sealed record CandidateIdentityAssessment(
         var marker = SourceMetadata.Title.LastIndexOf(" by ", StringComparison.OrdinalIgnoreCase);
         return marker > 0 && TitleEvidence.Start == 0 &&
             ReleaseTitleMatcher.Tokens(SourceMetadata.Title[..marker]).Length == TitleEvidence.Length &&
-            AuthorAffinity.Evaluate(RequestedMetadata.Author, SourceMetadata.Title[(marker + 4)..]).HasStrongSupport;
+            AuthorAffinity.EvaluateCredited(CreditedAuthors.Names(RequestedMetadata.Author, RequestedMetadata.Authors),
+                SourceMetadata.Title[(marker + 4)..]).HasStrongSupport;
     }
 }
 
@@ -50,7 +51,8 @@ public static class DeterministicCandidateIdentityResolver
         var requestedTitles = new[] { requested.Title }.Concat(requested.AlternateTitles ?? []).ToArray();
         var titles = requestedTitles.Concat(requestedTitles.Select(value => WorkTitleCore.Reduce(value, requested.Author)))
             .Distinct(StringComparer.Ordinal).ToArray();
-        var release = ExternalReleaseNameEvidence.Evaluate(source.Release?.Name, titles, requested.Author, requested.Series);
+        var credited = CreditedAuthors.Names(requested.Author, requested.Authors);
+        var release = ExternalReleaseNameEvidence.Evaluate(source.Release?.Name, titles, requested.Author, requested.Series, credited);
         var title = string.IsNullOrWhiteSpace(source.Title) ? release.TitleEvidence : titles
             .Select(expected => ReleaseTitleMatcher.Evaluate(expected, ReleaseTitleMatcher.Tokens(source.Title)))
             .OrderBy(evidence => evidence.State switch { IdentityEvidenceState.Exact => 0, IdentityEvidenceState.Compatible => 1, IdentityEvidenceState.Fuzzy => 2, _ => 3 }).FirstOrDefault();
@@ -58,12 +60,11 @@ public static class DeterministicCandidateIdentityResolver
         if (!string.IsNullOrWhiteSpace(source.Title) && !title.IsPositive)
             title = title with { State = IdentityEvidenceState.Conflicting, Observed = source.Title, Reason = "Structured source title does not identify the requested work." };
         var structuredName = string.IsNullOrWhiteSpace(source.Title) ? ReleaseNameVerdict.None :
-            ExternalReleaseNameEvidence.Evaluate(source.Title, titles, requested.Author, requested.Series);
-        var structuredAuthors = source.Work.Authors.Where(person => person.Role is null ||
-            person.Role.Equals("author", StringComparison.OrdinalIgnoreCase) || person.Role.Equals("coauthor", StringComparison.OrdinalIgnoreCase)).ToArray();
+            ExternalReleaseNameEvidence.Evaluate(source.Title, titles, requested.Author, requested.Series, credited);
+        var structuredAuthors = source.Work.Authors.Where(person => CreditedAuthors.IsAuthorRole(person.Role)).ToArray();
         var affinity = structuredAuthors.Length > 0
-            ? structuredAuthors.Select(person => AuthorAffinity.Evaluate(requested.Author, person.Name)).OrderByDescending(value => value.Score).First()
-            : release.AuthorAffinity ?? AuthorAffinity.Evaluate(requested.Author, null);
+            ? structuredAuthors.Select(person => AuthorAffinity.EvaluateCredited(credited, person.Name)).OrderByDescending(value => value.Score).First()
+            : release.AuthorAffinity ?? AuthorAffinity.EvaluateCredited(credited, null);
         if (affinity.Kind != AuthorAffinityKind.Conflict && structuredName.AuthorAffinity is { } titleAffinity && titleAffinity.Score > affinity.Score)
             affinity = titleAffinity;
         if (structuredName.AuthorAffinity?.Kind == AuthorAffinityKind.Conflict) affinity = structuredName.AuthorAffinity;
@@ -83,6 +84,13 @@ public static class DeterministicCandidateIdentityResolver
             seriesEvidence.Add(new(state, candidateSeries.Name, expected?.Position, candidateSeries.Position,
                 comparable ? "Structured series positions compared within the same series." : "Series or position unknown; no contradiction."));
         }
+        // Discard clearly unrelated names, but keep unresolved spellings, series labels and
+        // collections for review. Failure to recognize those is not evidence of another work.
+        if (string.IsNullOrWhiteSpace(source.Title) && title.State == IdentityEvidenceState.Unknown &&
+            !string.IsNullOrWhiteSpace(source.Release?.Name) && ReleaseTitleMatcher.Tokens(requested.Title).Length > 0 &&
+            !CandidateConfidence.HasIndependentAgreement(requested, source.Edition, seriesEvidence) &&
+            !HasUnresolvedTitleEvidence(titles, release, requested, source, seriesEvidence))
+            title = title with { State = IdentityEvidenceState.Conflicting, Observed = source.Release.Name, Reason = "The release name does not contain the requested title." };
         if (affinity.Kind == AuthorAffinityKind.Conflict && structuredAuthors.Length > 0 &&
             release.AuthorAffinity?.Kind != AuthorAffinityKind.Conflict &&
             structuredName.AuthorAffinity?.Kind != AuthorAffinityKind.Conflict &&
@@ -112,5 +120,41 @@ public static class DeterministicCandidateIdentityResolver
             ? WorkIdentityDecision.Ambiguous : conditions.Count > 0 ? WorkIdentityDecision.MatchWithConditions : WorkIdentityDecision.Match;
         var decided = assessment with { Decision = decision };
         return decided with { Findings = CandidateEvidenceFindings.Build(decided) };
+    }
+
+    private static bool HasUnresolvedTitleEvidence(IReadOnlyList<string> titles, ReleaseNameVerdict release,
+        BookIdentity requested, ExternalProviderCandidate source, List<SeriesIdentityEvidence> series)
+    {
+        var matchingSeries = series.Any(item => requested.Series?.Any(expected =>
+            ReleaseTitleMatcher.Tokens(DeterministicBookMatcher.RemoveArticleVariants(expected.Name)).SequenceEqual(
+                ReleaseTitleMatcher.Tokens(DeterministicBookMatcher.RemoveArticleVariants(item.Name)))) == true);
+        if (matchingSeries || CollectionContainment.Evaluate(requested, source) == ContainmentVerdict.Contains) return true;
+        var observed = release.IdentityTokens ?? [];
+        var compact = string.Concat(observed);
+        foreach (var title in titles.Concat(titles.Select(DeterministicBookMatcher.RemoveArticleVariants)))
+        {
+            var expected = ReleaseTitleMatcher.Tokens(title);
+            // Word boundaries in names from other writing systems are not reliably comparable.
+            if (expected.Any(token => token.Any(character => char.IsLetter(character) && !char.IsAscii(character))) &&
+                observed.Any(token => token.Any(character => char.IsLetter(character) && !char.IsAscii(character)))) return true;
+            if (release.TitleEvidence?.Length > 0) continue;
+            var joined = string.Concat(expected);
+            if (joined.Length >= 4 && compact.Contains(joined, StringComparison.Ordinal)) return true;
+            // More than one local edit remains unresolved, never an automatic match.
+            for (var start = 0; expected.Length > 1 && start + expected.Length <= observed.Count; start++)
+            {
+                var edits = 0;
+                var anchored = release.AssertsExpectedAuthor;
+                for (var offset = 0; offset < expected.Length && edits <= 2; offset++)
+                {
+                    var word = observed[start + offset];
+                    if (expected[offset] == word) anchored |= word.Length >= 4;
+                    else if (Math.Max(expected[offset].Length, word.Length) > 64) edits = 3;
+                    else edits += AuthorAffinity.EditDistance(expected[offset], word);
+                }
+                if (anchored && edits <= 2) return true;
+            }
+        }
+        return false;
     }
 }

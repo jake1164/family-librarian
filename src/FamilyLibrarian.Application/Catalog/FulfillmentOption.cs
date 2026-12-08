@@ -146,7 +146,12 @@ public sealed record FulfillmentOption(
     // concern). Only such fragments can join an automatic complete set.
     bool FragmentOnlyConcern = false,
     CandidateIdentityAssessment? IdentityAssessment = null,
-    CandidateAcquisitionAssessment? AcquisitionAssessment = null);
+    CandidateAcquisitionAssessment? AcquisitionAssessment = null)
+{
+    /// <summary>Hash the original provider text so decoding for matching/display cannot re-admit a failed copy.</summary>
+    public string? ReleaseFingerprint => ExternalReleaseFingerprint.Compute(
+        IdentityAssessment?.SourceMetadata.Release?.OriginalName ?? ReleaseName, SizeBytes);
+}
 
 /// <summary>
 /// Deterministic classification of an audiobook candidate's narration, as

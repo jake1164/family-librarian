@@ -164,6 +164,7 @@ public sealed class CandidateIdentityAssessmentTests
     [TestMethod]
     [DataRow("Fourth.Wng.by.Rebecca.Yarros", WorkIdentityDecision.Match)]
     [DataRow("Fourth.Wng.Fantasy.Romance.M4B", WorkIdentityDecision.Ambiguous)]
+    // More than one local edit is unresolved evidence, not proof of another title.
     [DataRow("Fourth.Wrong.by.Rebecca.Yarros", WorkIdentityDecision.Ambiguous)]
     public void FuzzyTitleUsesOneLocalEditAndRequiresSupportingAuthor(string name, WorkIdentityDecision decision)
     {
@@ -262,13 +263,13 @@ public sealed class CandidateIdentityAssessmentTests
     }
 
     [TestMethod]
-    public void MissingTitleAndUnknownMetadataRemainAmbiguous()
+    public void AReleaseNameWithoutTheTitleIsAMismatchWithoutInventingAnAuthorConflict()
     {
         var assessment = Assess("Unidentified.Record.m4b");
-        Assert.AreEqual(WorkIdentityDecision.Ambiguous, assessment.Decision);
-        Assert.AreEqual(IdentityEvidenceState.Unknown, assessment.TitleEvidence.State);
+        Assert.AreEqual(WorkIdentityDecision.Mismatch, assessment.Decision);
+        Assert.AreEqual(IdentityEvidenceState.Conflicting, assessment.TitleEvidence.State);
         Assert.AreEqual(AuthorAffinityKind.Unknown, assessment.AuthorEvidence.Kind);
-        Assert.HasCount(0, assessment.Contradictions);
+        Assert.HasCount(1, assessment.Contradictions);
     }
 
     [TestMethod]

@@ -91,6 +91,27 @@ public sealed class ExternalReleaseFingerprintAndExclusionsTests
     }
 
     [TestMethod]
+    [DataRow("Mara Quill &amp; Ines Harrow - The Salt Road")]
+    [DataRow("Mara Quill &#38; Ines Harrow - The Salt Road")]
+    public void DecodingAReleaseNameDoesNotInvalidateItsPersistedFailureFingerprint(string originalName)
+    {
+        var request = NewRequest(out var formatId);
+        var fingerprint = ExternalReleaseFingerprint.Compute(originalName, 12345);
+        request.RecordAutomaticCandidateFailure(formatId, "example-indexer", "old-id", "Wrong copy.", Now, fingerprint);
+        var decoded = System.Net.WebUtility.HtmlDecode(originalName);
+        var release = new ExternalProviderReleaseEvidence(decoded, null, 12345, null, null, null, null, null, [], null)
+            { OriginalName = originalName };
+        var assessment = DeterministicCandidateIdentityResolver.Assess(new("The Salt Road", "Mara Quill", []),
+            new ExternalProviderCandidate("new-id", ExternalProviderWorkEvidence.Empty, Release: release));
+        var option = Option("new-id", decoded, 12345) with { IdentityAssessment = assessment };
+        var exclusions = ExternalCandidateExclusions.From(request.DeclinedCandidates, "example-indexer", formatId);
+
+        Assert.AreEqual(fingerprint, option.ReleaseFingerprint);
+        Assert.IsTrue(exclusions.Excludes(option));
+        Assert.IsFalse(exclusions.Excludes(option with { SizeBytes = 12346 }));
+    }
+
+    [TestMethod]
     public void ARequestersKeepLookingExcludesThatRecordButNotItsLookalikes()
     {
         // A requester setting an edition aside says nothing about whether other

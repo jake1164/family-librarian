@@ -42,7 +42,11 @@ public sealed record ExternalProviderReleaseEvidence(
     bool? IsUnabridged,
     IReadOnlyList<string> QualityTags,
     int? AgeDays,
-    ExternalProviderDrmStatus DrmStatus = ExternalProviderDrmStatus.Unknown);
+    ExternalProviderDrmStatus DrmStatus = ExternalProviderDrmStatus.Unknown)
+{
+    /// <summary>Original provider spelling, retained for compatibility with persisted release fingerprints.</summary>
+    public string? OriginalName { get; init; }
+}
 
 /// <summary>
 /// Provider evidence about whether a release can be opened and converted.

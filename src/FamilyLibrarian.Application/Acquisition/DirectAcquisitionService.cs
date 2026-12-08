@@ -482,7 +482,7 @@ public sealed class DirectAcquisitionService(
         // request scopes before creating a new idempotency key or submitting.
         using var reservation = await ExternalSubmissionLock.AcquireAsync(format.Id, cancellationToken);
         var activeJobs = await providerAcquisitionJobs.ListActiveForFormatSnapshotAsync(format.Id, cancellationToken);
-        var fingerprint = ExternalReleaseFingerprint.Compute(externalOption.ReleaseName, externalOption.SizeBytes);
+        var fingerprint = externalOption.ReleaseFingerprint;
         var existingJob = activeJobs.FirstOrDefault(active =>
             active.ExternalProviderId == externalProvider.Id &&
             active.CandidateReference == externalOption.ProviderResultId &&

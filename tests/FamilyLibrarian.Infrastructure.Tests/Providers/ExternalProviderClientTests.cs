@@ -334,6 +334,30 @@ public sealed class ExternalProviderClientTests
     }
 
     [TestMethod]
+    public async Task SearchDecodesHtmlEscapedTitlesAndNames()
+    {
+        var client = new ExternalProviderClient(new RecordingHttpClientFactory(new StaticSearchHandler("""
+            { "candidates": [ {
+              "providerReference": "escaped",
+              "work": { "title": "Salt &amp; Smoke", "authors": [ { "name": "Mara O&#39;Quill" }, "Ines &amp; Co" ],
+                        "series": [ { "name": "Ember &amp; Ash" } ] },
+              "release": { "name": "Mara Quill &amp; Ines Harrow - Salt &amp; Smoke" }
+            } ] }
+            """)));
+
+        var candidate = (await client.SearchAsync("http://provider.test", null,
+            new ExternalProviderSearchRequest(Guid.NewGuid(), RequestMediaType.Ebook,
+                new ExternalProviderWorkEvidence("Any", null, [], [], [])), CancellationToken.None)).Single();
+
+        Assert.AreEqual("Salt & Smoke", candidate.Work.Title);
+        Assert.AreEqual("Mara O'Quill", candidate.Work.Authors[0].Name);
+        Assert.AreEqual("Ines & Co", candidate.Work.Authors[1].Name);
+        Assert.AreEqual("Ember & Ash", candidate.Work.Series.Single().Name);
+        Assert.AreEqual("Mara Quill & Ines Harrow - Salt & Smoke", candidate.Release!.Name);
+        Assert.AreEqual("Mara Quill &amp; Ines Harrow - Salt &amp; Smoke", candidate.Release.OriginalName);
+    }
+
+    [TestMethod]
     public async Task SearchTruncatesAdministratorSourceSummary()
     {
         var client = new ExternalProviderClient(new RecordingHttpClientFactory(new StaticSearchHandler(

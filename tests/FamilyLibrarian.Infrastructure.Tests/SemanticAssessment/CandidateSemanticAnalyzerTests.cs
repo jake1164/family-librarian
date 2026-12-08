@@ -57,7 +57,7 @@ public sealed class CandidateSemanticAnalyzerTests
     private static CandidateIdentityAssessment Ambiguous() =>
         DeterministicCandidateIdentityResolver.Assess(Requested, new ExternalProviderCandidate(
             "ref-ambiguous", new ExternalProviderWorkEvidence(string.Empty, null, [], [], []), null,
-            new ExternalProviderReleaseEvidence("Mara Quill complete collection epub", null, null, null, null, null, null, null, [], null)));
+            new ExternalProviderReleaseEvidence("The Lantern Rod complete collection epub", null, null, null, null, null, null, null, [], null)));
 
     private static CandidateIdentityAssessment WithConditions() =>
         DeterministicCandidateIdentityResolver.Assess(Requested, Candidate("ref-sample", "The Lantern Road", "Mara Quill",

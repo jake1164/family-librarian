@@ -85,7 +85,9 @@ internal static class AudioTagIdentity
         }
 
         var authorChecked = authors.Length > 0 && !string.IsNullOrWhiteSpace(expected.PrimaryAuthor);
-        var authorMatches = authorChecked && authors.Any(author => bookMatcher.AuthorMatches(expected.PrimaryAuthor, author));
+        // A co-authored book may name any of its authors in the tags.
+        var credited = CreditedAuthors.Names(expected.PrimaryAuthor, expected.Authors);
+        var authorMatches = authorChecked && authors.Any(author => credited.Any(name => bookMatcher.AuthorMatches(name, author)));
         var spellingVariant = authorChecked && !authorMatches && albumTitle is not null &&
             expectedTitles.Any(title => bookMatcher.StrictTitleAuthorMatches(title, titleAuthor, edition.CoreTitle, titleAuthor)) &&
             ArtifactProfileComparer.HasCorroboration(facts, expected.Series ?? [], expected.Isbn13s) &&

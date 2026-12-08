@@ -35,7 +35,8 @@ public static class ExternalProviderOutputSelector
             if (IsSidecarRole(role))
                 return false;
             var extension = Path.GetExtension(NormalizeFilename(output.Filename));
-            return !string.IsNullOrEmpty(extension) && importPolicy.IsExtensionAllowed(mediaType, extension);
+            return !string.IsNullOrEmpty(extension) && importPolicy.IsExtensionAllowed(mediaType, extension) &&
+                (mediaType != RequestMediaType.Ebook || ExternalEbookFormatPolicy.Classify(extension) != ExternalEbookFormatTier.Reject);
         }).ToArray();
 
         if (possibleMedia.Length == 0)

@@ -1,3 +1,4 @@
+using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Domain.Requests;
 
@@ -12,6 +13,35 @@ public sealed class ExternalReleasePolicyTests
         var verdict = ExternalReleasePolicy.Evaluate(release: null, RequestMediaType.Ebook);
 
         Assert.IsTrue(verdict.IsRejected);
+    }
+
+    [TestMethod]
+    public void AnEbookWithNoStatedFormatIsOnlyMissingADrmStatement()
+    {
+        var release = new ExternalProviderReleaseEvidence(
+            "The Salt Road - Mara Quill", null, 1_846_000, null, null, null, null, null, [], null);
+
+        var verdict = ExternalReleasePolicy.Evaluate(release, RequestMediaType.Ebook);
+
+        Assert.IsFalse(verdict.IsRejected);
+        Assert.AreEqual(ExternalReleasePolicy.UnknownDrmConfirmationReason, verdict.Reason);
+    }
+
+    [TestMethod]
+    [DataRow("Mara Quill - The Salt Road (pdf)", true)]
+    [DataRow("Mara Quill - The Salt Road (fb2)", false)]
+    public void AFormatWrittenOnlyInTheReleaseNameIsStillHeldToTheAcceptedList(string name, bool rejected)
+    {
+        var release = new ExternalProviderReleaseEvidence(
+            name, null, null, null, null, null, null, null, [], null, ExternalProviderDrmStatus.None);
+        var assessment = DeterministicCandidateIdentityResolver.Assess(
+            new BookIdentity("The Salt Road", "Mara Quill", []),
+            new ExternalProviderCandidate("named-format", ExternalProviderWorkEvidence.Empty, Release: release));
+
+        var verdict = ExternalReleasePolicy.Evaluate(release, RequestMediaType.Ebook, identityAssessment: assessment);
+
+        Assert.AreEqual(rejected, verdict.IsRejected);
+        Assert.AreEqual(!rejected, verdict.RequiresConfirmation);
     }
 
     [TestMethod]

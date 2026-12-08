@@ -110,6 +110,7 @@ public static class EvidenceReasonCodes
 
         /// <summary>No content verifier exists for the format and the only vouching came from an external provider (M1-5b, P1).</summary>
         public const string AttestedOnlyExternal = "identity.hold.attested_only_external";
+        public const string EbookSourceFormatReview = "identity.hold.ebook_source_format_review";
 
         /// <summary>No content verifier exists and the asset has no trustworthy origin to rest an attestation on (M1-5b).</summary>
         public const string AttestedOnlyUnknownOrigin = "identity.hold.attested_only_unknown_origin";

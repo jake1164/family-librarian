@@ -1072,7 +1072,8 @@ internal static class AdminRequestEndpoints
                 candidate.Title) ||
             ExternalReleaseNameEvidence.Evaluate(candidate.ReleaseName,
                 [request.Request.WorkTitle],
-                request.Request.Authors is { Count: > 0 } releaseAuthors ? releaseAuthors[0] : null)
+                request.Request.Authors is { Count: > 0 } releaseAuthors ? releaseAuthors[0] : null,
+                creditedAuthors: request.Request.Authors)
                 .AssertsExpectedTitle,
             links.Text(candidate.ProviderId, candidate.SourceSummary),
             candidate.InspectionUri is not null && links.IsRestricted(candidate.ProviderId))).ToArray(),

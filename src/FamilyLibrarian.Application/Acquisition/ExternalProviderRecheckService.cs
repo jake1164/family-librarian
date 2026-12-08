@@ -1141,7 +1141,7 @@ public sealed partial class ExternalProviderRecheckService(
         format.MarkAcquisitionFailed(clock.UtcNow);
         request.RecordAutomaticCandidateFailure(
             format.Id, provider.ProviderId, option.ProviderResultId, reason, clock.UtcNow,
-            ExternalReleaseFingerprint.Compute(option.ReleaseName, option.SizeBytes));
+            option.ReleaseFingerprint);
         var failures = request.CountAutomaticCandidateFailures(format.Id, provider.ProviderId);
         await outcomes.ReportAsync(DecisionOutcomeKind.VerificationFailed, "automatic-verification", DecisionOutcomeStrength.Strong,
             DecisionOutcomeTarget.Candidate(request.Id, provider.ProviderId, option.ProviderResultId), cancellationToken);
@@ -1220,7 +1220,7 @@ public sealed partial class ExternalProviderRecheckService(
         format.MarkAcquisitionFailed(clock.UtcNow);
         request.RecordAutomaticCandidateFailure(
             format.Id, provider.ProviderId, option.ProviderResultId, reason, clock.UtcNow,
-            ExternalReleaseFingerprint.Compute(option.ReleaseName, option.SizeBytes));
+            option.ReleaseFingerprint);
         await outcomes.ReportAsync(DecisionOutcomeKind.VerificationFailed, "automatic-verification", DecisionOutcomeStrength.Strong,
             DecisionOutcomeTarget.Candidate(request.Id, provider.ProviderId, option.ProviderResultId), cancellationToken);
         request.AddReviewNote($"A newer copy was tried once after the attempt limit and also failed: {reason}", clock.UtcNow);
