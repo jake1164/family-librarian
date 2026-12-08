@@ -376,7 +376,8 @@ internal static class CatalogEndpoints
         var (isComplete, options) = run.Read();
         var facts = options
             .GroupBy(option => (option.OptionKind.ToString(), MediaType: option.MediaType.ToString()))
-            .Select(group => new AvailabilityFactResponse(group.Key.Item1, group.Key.MediaType))
+            .Select(group => new AvailabilityFactResponse(
+                group.Key.Item1, group.Key.MediaType, group.Any(option => option.IsPublicDomain)))
             .ToArray();
         return Results.Ok(new CandidateAvailabilityRunResponse(isComplete, facts));
     }
@@ -430,7 +431,8 @@ internal static class CatalogEndpoints
         option.AcquisitionMethod.ToString(),
         option.ExternalActionUri?.ToString(),
         option.MatchBasis?.ToString(),
-        option.RequiresLanguageConfirmation);
+        option.RequiresLanguageConfirmation,
+        option.IsPublicDomain);
 
     private static RecommendationResponse? ToRecommendationResponse(FulfillmentRecommendation? recommendation) =>
         recommendation is null

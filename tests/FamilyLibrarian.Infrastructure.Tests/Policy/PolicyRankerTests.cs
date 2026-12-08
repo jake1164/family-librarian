@@ -66,6 +66,17 @@ public sealed class PolicyRankerTests
     }
 
     [TestMethod]
+    public void AZeroCostCopyThatIsNotPublicDomainIsNeverDescribedAsFree()
+    {
+        var unpriced = DirectAcquisition(0m) with { ProviderId = "example-source", LicenseOrUsageStatus = null };
+
+        var recommendation = ranker.Recommend([unpriced], PolicyProfileIds.FreeFirst);
+
+        Assert.IsNotNull(recommendation);
+        Assert.AreEqual("Copy found", recommendation.Reason);
+    }
+
+    [TestMethod]
     public void LowestCostPicksTheCheapestOfSeveralCostedOptions()
     {
         var cheapest = StoreOffer(3.99m);

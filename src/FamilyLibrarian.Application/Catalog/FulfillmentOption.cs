@@ -146,7 +146,16 @@ public sealed record FulfillmentOption(
     // concern). Only such fragments can join an automatic complete set.
     bool FragmentOnlyConcern = false,
     CandidateIdentityAssessment? IdentityAssessment = null,
-    CandidateAcquisitionAssessment? AcquisitionAssessment = null);
+    CandidateAcquisitionAssessment? AcquisitionAssessment = null)
+{
+    public const string PublicDomainStatus = "Public domain";
+
+    /// <summary>
+    /// The only basis for telling anyone a copy is free. A zero <see cref="Cost"/> is not enough: it only says the
+    /// source quoted no price.
+    /// </summary>
+    public bool IsPublicDomain => LicenseOrUsageStatus == PublicDomainStatus;
+}
 
 /// <summary>
 /// Deterministic classification of an audiobook candidate's narration, as

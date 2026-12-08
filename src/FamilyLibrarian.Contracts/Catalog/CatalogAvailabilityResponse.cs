@@ -15,7 +15,7 @@ public sealed record CandidateAvailabilityResponse(
     IReadOnlyList<FulfillmentOptionResponse> Audiobook);
 
 /// <summary>Requester-safe availability fact; it intentionally has no provider identity.</summary>
-public sealed record AvailabilityFactResponse(string OptionKind, string MediaType);
+public sealed record AvailabilityFactResponse(string OptionKind, string MediaType, bool IsPublicDomain = false);
 
 public sealed record CandidateAvailabilityRunStartedResponse(Guid RunId);
 

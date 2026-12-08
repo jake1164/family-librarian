@@ -37,7 +37,8 @@ public sealed record FulfillmentOptionResponse(
     string AcquisitionMethod,
     string? ExternalActionUri,
     string? MatchBasis = null,
-    bool RequiresLanguageConfirmation = false);
+    bool RequiresLanguageConfirmation = false,
+    bool IsPublicDomain = false);
 
 public sealed record WorkFulfillmentOptionsResponse(
     IReadOnlyList<FulfillmentOptionResponse> Ebook,
