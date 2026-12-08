@@ -1,4 +1,5 @@
 using FamilyLibrarian.Contracts.Catalog;
+using FamilyLibrarian.Contracts.Requests;
 using FamilyLibrarian.Web.Client.Catalog;
 using FamilyLibrarian.Web.Client.Requests;
 using Microsoft.AspNetCore.Components;
@@ -60,6 +61,25 @@ public sealed class BookPageExtrasRenderTests
 
         StringAssert.Contains(html, "2 known editions");
         Assert.IsFalse(html.Contains("9781111111111", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task AnExistingRequestLinksToItselfAndOffersOnlyTheOtherFormat()
+    {
+        var request = new BookRequestResponse(
+            Guid.Parse("11111111-1111-1111-1111-111111111111"), Guid.NewGuid(), "A Quiet Harbour", [], null,
+            "PendingAcquisition", "Waiting", true, [new BookRequestFormatResponse(Guid.NewGuid(), "Ebook", "Pending")],
+            null, null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, [], 1);
+
+        var html = await RenderAsync<ExistingRequestPanel>(new()
+        {
+            [nameof(ExistingRequestPanel.Requests)] = new[] { request },
+            [nameof(ExistingRequestPanel.OtherFormat)] = "Audiobook"
+        });
+
+        StringAssert.Contains(html, "requests?request=11111111-1111-1111-1111-111111111111");
+        StringAssert.Contains(html, "Also request the audiobook");
+        Assert.IsFalse(html.Contains("Request this book", StringComparison.Ordinal));
     }
 
     private static async Task<string> RenderAsync<TComponent>(Dictionary<string, object?> parameters)

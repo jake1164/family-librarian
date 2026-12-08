@@ -55,7 +55,7 @@
                                 }
                                 @if (entry.Href is { } href)
                                 {
-                                    <MudLink Href="@href" Typo="Typo.body2">Go fix it</MudLink>
+                                    <MudLink Href="@href" Typo="Typo.body2">@LinkLabel(entry.Category)</MudLink>
                                 }
                             </MudStack>
                             @if (entry.Id is { } id)
@@ -262,6 +262,8 @@
     private const string KindleDeliveryConfirmationRequestedCategory = "delivery.kindle_confirmation_requested";
     // Matches FamilyLibrarian.Domain.Notifications.NotificationCategories.DeliveryNeedsAttention.
     private const string DeliveryNeedsAttentionCategory = "delivery.needs_attention";
+    // Matches FamilyLibrarian.Domain.Notifications.NotificationCategories.AcquisitionQuestion.
+    private const string AcquisitionQuestionCategory = "request.acquisition_question";
     // Matches FamilyLibrarian.Domain.Notifications.NotificationCategories.RequestPreferenceAmbiguity.
     private const string RequestPreferenceAmbiguityCategory = "request.preference_ambiguity";
     // Matches FamilyLibrarian.Domain.Notifications.NotificationCategories.SeriesNewEntryDetected.
@@ -293,10 +295,8 @@
         // Keyed on the stable DeliveryId, not one attempt row, and the admin
         // queue has no per-row route -- just get the admin to the queue.
         (DeliveryNeedsAttentionCategory, "delivery_attempt", not null) => "admin/publishing",
-        // SELFSERV-1: same reasoning as Kindle's confirm/report buttons above --
-        // the accept/decline actions live inline on the request card in My
-        // Requests, not on their own per-request route.
-        (RequestPreferenceAmbiguityCategory, "book_request", not null) => "requests",
+        // The answer buttons are on the request's card in My requests, which puts the named request first.
+        (AcquisitionQuestionCategory or RequestPreferenceAmbiguityCategory, "book_request", { } id) => $"requests?request={id}",
         // Both are keyed on the newly-detected Work itself -- go straight to
         // it rather than the Following list it was found through.
         (SeriesNewEntryDetectedCategory, "work", { } id) => $"works/{id}",
@@ -314,6 +314,13 @@
         (ApprovalEndedCategory, "book_request", { } id) => $"admin/requests/{id}",
         (ApprovalConflictCategory, "book_request", { } id) => $"admin/requests/{id}",
         _ => null
+    };
+
+    private static string LinkLabel(string category) => category switch
+    {
+        AcquisitionQuestionCategory or RequestPreferenceAmbiguityCategory or KindleDeliveryConfirmationRequestedCategory => "Answer",
+        SeriesNewEntryDetectedCategory or AuthorNewWorkDetectedCategory => "View book",
+        _ => "Go fix it"
     };
 
     private static string CategoryIcon(TrayEntry entry) => entry.Category switch

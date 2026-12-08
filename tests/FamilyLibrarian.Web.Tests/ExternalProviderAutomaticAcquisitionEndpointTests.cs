@@ -608,7 +608,7 @@ public sealed class ExternalProviderReviewCandidatePresentationEndpointTests
     }
 
     [TestMethod]
-    public async Task AnExternalSearchCollapsesDuplicateReviewCandidatesAndKeepsNeutralEditionFactsPrivateToTheRequester()
+    public async Task AnExternalSearchCollapsesDuplicateReviewCandidatesAndLeavesThemToTheLibrarian()
     {
         var fixture = WebTestFixture.Require(_fixture);
         var providerClient = new PresentationExternalProviderClient();
@@ -666,10 +666,8 @@ public sealed class ExternalProviderReviewCandidatePresentationEndpointTests
         var review = listed.Active.Single(item => item.Id == request.Id);
         Assert.IsNotNull(review.NeedsReview);
         Assert.AreEqual("PreferenceAmbiguity", review.NeedsReview.Category);
-        Assert.HasCount(2, review.NeedsReview.Candidates);
-        CollectionAssert.AreEquivalent(
-            ExpectedPreferenceCandidateDetails,
-            review.NeedsReview.Candidates.Select(candidate => candidate.Details).ToArray());
+        Assert.IsEmpty(review.NeedsReview.Candidates, "Comparing a source's copies is the librarian's job.");
+        Assert.IsFalse(review.NeedsReview.CanAnswer);
         Assert.IsFalse(rawResponse.Contains("presentation-external", StringComparison.OrdinalIgnoreCase));
         Assert.IsFalse(rawResponse.Contains("opaque-duplicate", StringComparison.OrdinalIgnoreCase));
         Assert.IsFalse(rawResponse.Contains("source.example.test", StringComparison.OrdinalIgnoreCase),
@@ -705,6 +703,9 @@ public sealed class ExternalProviderReviewCandidatePresentationEndpointTests
         Assert.IsNotNull(adminView);
         Assert.IsNotNull(adminView.ReviewCandidates);
         Assert.HasCount(2, adminView.ReviewCandidates);
+        CollectionAssert.AreEquivalent(
+            ExpectedPreferenceCandidateDetails,
+            adminView.ReviewCandidates.Select(candidate => candidate.Details).ToArray());
         Assert.AreEqual("presentation-external", adminView.ReviewCandidates[0].ProviderId);
         Assert.AreEqual("https://source.example.test/md5/opaque-duplicate-a", adminView.ReviewCandidates[0].InspectionUri);
         Assert.AreEqual("Example indexer · usenet · 679 grabs", persisted[0].AdminSourceSummary);

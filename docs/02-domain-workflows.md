@@ -1470,11 +1470,14 @@ copy; a weaker candidate, or a copy that fails its checks, changes nothing.
 Failed copies and reposts remain excluded. Requests requiring manual fulfillment are excluded,
 and batches consider the least recently searched requests first.
 
-Search proposals do not resolve a source's identity review. Ordinary saved
-release-only candidates whose labels fall back to catalog context require
-librarian verification; they are omitted from requester choices and the requester
-acceptance endpoint refuses those selections. Explicit product questions
-retain their separately verified identity and existing consent flow.
+Search proposals do not resolve a source's identity review. Outside an explicit
+product question, a review of copies from an added source, or of release-only
+candidates whose labels fall back to catalog context, is the librarian's: the
+requester is shown no copies and sent no notification, and the requester
+endpoint refuses to accept or dismiss them. Their request simply reads as being
+reviewed. A requester is notified only when there is one copy to take or leave.
+Explicit product questions retain their separately verified identity and
+existing consent flow.
 
 **Optional AI search guidance:** the `SearchGuidance` role is off by default.
 It is considered only after deterministic variants finish for every scheduled

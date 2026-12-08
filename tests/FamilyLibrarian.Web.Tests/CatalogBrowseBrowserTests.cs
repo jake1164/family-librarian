@@ -186,6 +186,34 @@ public sealed class CatalogBrowseBrowserTests
         AssertNoClientErrors(app);
     }
 
+    [TestMethod]
+    public async Task ABookAlreadyAskedForShowsThatRequestInsteadOfAskingAgain()
+    {
+        await using var app = await StartAsync(withProviders: false, configure: services =>
+        {
+            services.RemoveAll<IFormatReadinessService>();
+            services.AddSingleton<IFormatReadinessService>(new EveryFormatReady());
+        });
+        var suffix = $" {Guid.NewGuid():N}"[..9];
+        var saved = await SeedAsync(app.Factory, suffix);
+        var page = app.Page;
+
+        await page.GotoAsync(app.Url($"/works/{saved.Dawn}").ToString());
+        await page.GetByRole(AriaRole.Button, new() { Name = "Request this book", Exact = true }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Your interest is saved.")).ToBeVisibleAsync();
+
+        await page.ReloadAsync();
+        await Assertions.Expect(page.GetByText("You've asked for this book")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByText("Ask for this book")).ToHaveCountAsync(0);
+        await ScreenshotAsync(page, "already-asked");
+
+        await Link(page, "View my request").ClickAsync();
+        await ExpectUrlAsync(page, @"/requests\?request=");
+        await Assertions.Expect(page.Locator(".request-focused")).ToContainTextAsync($"Saved Dawn{suffix}");
+        await ScreenshotAsync(page, "my-requests-focused");
+        AssertNoClientErrors(app);
+    }
+
     private static async Task ScreenshotAsync(IPage page, string name)
     {
         if (Environment.GetEnvironmentVariable("FAMILY_LIBRARIAN_E2E_SCREENSHOTS") is { Length: > 0 } folder)

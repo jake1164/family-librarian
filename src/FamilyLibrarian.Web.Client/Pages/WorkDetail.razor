@@ -119,6 +119,12 @@
                                   OnWrongCopy="OpenReplacementForm"
                                   OnRequestMissingFormat="OpenMissingFormatForm" />
             }
+            @if (AlreadyAsked && !requestFormOpened)
+            {
+                <ExistingRequestPanel Requests="@openRequests"
+                                      OtherFormat="@(InLibrary ? null : MissingFormat)"
+                                      OnRequestOtherFormat="OpenMissingFormatForm" />
+            }
             @if (ShowRequestForm)
             {
                 @RequestForm
@@ -181,15 +187,27 @@
     private bool EbookOwned => LibraryCopy.Find(libraryCopies?.Ebook) is not null;
     private bool AudiobookOwned => LibraryCopy.Find(libraryCopies?.Audiobook) is not null;
     private bool InLibrary => EbookOwned || AudiobookOwned;
-    private bool ShowRequestForm => createdRequest is not null || (libraryCopies is not null && (!InLibrary || requestFormOpened));
+    // The reader's own open requests for this book.
+    private IReadOnlyList<BookRequestResponse> openRequests = [];
+
+    private bool AlreadyAsked => openRequests.Count > 0 && createdRequest is null;
+    private bool EbookRequested => IsRequested("Ebook");
+    private bool AudiobookRequested => IsRequested("Audiobook");
+    private bool IsRequested(string mediaType) =>
+        openRequests.Any(request => request.Formats.Any(format => format.MediaType == mediaType));
+
+    private bool ShowRequestForm => createdRequest is not null ||
+        (libraryCopies is not null && ((!InLibrary && !AlreadyAsked) || requestFormOpened));
     private bool IsVersionRequest => !string.IsNullOrWhiteSpace(versionKind);
 
-    // A format already held can only be asked for again as a specific version.
-    private bool ShowEbookChoice => EbookOffered && (!EbookOwned || IsVersionRequest);
-    private bool ShowAudiobookChoice => AudiobookOffered && (!AudiobookOwned || IsVersionRequest);
+    // A format already held or already asked for can only be asked for again as a specific version.
+    private bool ShowEbookChoice => EbookOffered && (IsVersionRequest || (!EbookOwned && !EbookRequested));
+    private bool ShowAudiobookChoice => AudiobookOffered && (IsVersionRequest || (!AudiobookOwned && !AudiobookRequested));
 
     private string? MissingFormat =>
-        EbookOffered && !EbookOwned ? "Ebook" : AudiobookOffered && !AudiobookOwned ? "Audiobook" : null;
+        EbookOffered && !EbookOwned && !EbookRequested ? "Ebook"
+        : AudiobookOffered && !AudiobookOwned && !AudiobookRequested ? "Audiobook"
+        : null;
 
     private bool HasFormatSelected => (wantsEbook && ShowEbookChoice) || (wantsAudiobook && ShowAudiobookChoice);
 
@@ -338,7 +356,7 @@
                                        Disabled="@(isSubmitting || !HasFormatSelected)">
                                 @(isSubmitting ? "Sending…" : !string.IsNullOrWhiteSpace(versionKind) ? "Send version request for review" : "Request this book")
                             </MudButton>
-                            @if (InLibrary)
+                            @if (InLibrary || AlreadyAsked)
                             {
                                 <MudButton Variant="Variant.Text" OnClick="CloseRequestForm" Disabled="@isSubmitting">Never mind</MudButton>
                             }
@@ -364,8 +382,8 @@
         replacingCopy = false;
         versionKind = string.Empty;
         versionDetails = null;
-        wantsEbook = !EbookOwned && EbookOffered && IsEbookReady;
-        wantsAudiobook = !AudiobookOwned && AudiobookOffered && IsAudiobookReady;
+        wantsEbook = !EbookOwned && !EbookRequested && EbookOffered && IsEbookReady;
+        wantsAudiobook = !AudiobookOwned && !AudiobookRequested && AudiobookOffered && IsAudiobookReady;
     }
 
     private void CloseRequestForm()
@@ -530,10 +548,12 @@
         sendExistingMessage = null;
         sendExistingRequiresConfirmation = false;
         sentAttemptId = null;
+        openRequests = [];
 
         try
         {
             work = await Catalog.GetWorkAsync(WorkId);
+            await LoadOpenRequestsAsync();
         }
         catch (HttpRequestException)
         {
@@ -547,6 +567,19 @@
         if (work is not null)
         {
             StartLibraryCopyLoad();
+        }
+    }
+
+    private async Task LoadOpenRequestsAsync()
+    {
+        try
+        {
+            openRequests = (await Requests.GetMineAsync()).Active.Where(request => request.WorkId == WorkId).ToArray();
+        }
+        catch (HttpRequestException)
+        {
+            // Informational only -- the server still recognises a repeat request.
+            openRequests = [];
         }
     }
 
