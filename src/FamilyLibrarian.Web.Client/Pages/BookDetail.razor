@@ -56,7 +56,8 @@
         }
 
         <MudPaper Class="pa-4" Elevation="1">
-            <MudStack Row="true" Spacing="3" AlignItems="AlignItems.Start">
+            @* The cover sits above the details on a phone, where beside them it leaves too little room for the title. *@
+            <div class="d-flex flex-column flex-sm-row align-start gap-3">
                 @if (!string.IsNullOrWhiteSpace(book.CoverUrl) && !coverFailed)
                 {
                     <img src="@book.CoverUrl"
@@ -73,7 +74,7 @@
                         <MudIcon Icon="@Icons.Material.Filled.MenuBook" Size="Size.Large" Color="Color.Default" />
                     </MudPaper>
                 }
-                <MudStack Spacing="2" Class="flex-grow-1" Style="min-width: 0;">
+                <MudStack Spacing="2" Class="flex-grow-1 align-self-stretch" Style="min-width: 0;">
                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
                         <MudText Typo="Typo.overline">Catalog record</MudText>
                         <ProviderChip ProviderName="@book.ProviderName" SourceUrl="@book.SourceUrl" />
@@ -118,6 +119,39 @@
                         <CandidateVersionSummary Candidate="@book" />
                     </div>
 
+                    @if (book.Series.Count > 0)
+                    {
+                        <div>
+                            @for (var seriesIndex = 0; seriesIndex < book.Series.Count; seriesIndex++)
+                            {
+                                var series = book.Series[seriesIndex];
+                                var seriesLink = CatalogBrowseLinks.SeriesReference(book, seriesIndex);
+                                <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                                    <MudText Typo="Typo.body2" Class="book-series-entry">
+                                        @if (seriesLink is not null)
+                                        {
+                                            <MudLink Href="@CatalogBrowseLinks.ReturnHref(seriesLink)" Class="book-series-link">@series.Name</MudLink>
+                                        }
+                                        else
+                                        {
+                                            <text>@series.Name</text>
+                                        }@(string.IsNullOrWhiteSpace(series.PositionLabel) ? string.Empty : $" · position {series.PositionLabel}{(series.PositionState == "Conflicted" ? " (sources disagree)" : string.Empty)}")
+                                    </MudText>
+                                    @if (!isPreview)
+                                    {
+                                        <MudButton Variant="Variant.Text"
+                                                   Size="Size.Small"
+                                                   Color="@(IsFollowingSeriesNamed(series.Name) ? Color.Primary : Color.Default)"
+                                                   Disabled="@isTogglingSeriesFollow"
+                                                   OnClick="() => ToggleSeriesFollowAsync(series.Name)">
+                                            @(IsFollowingSeriesNamed(series.Name) ? "Following" : "Follow this series")
+                                        </MudButton>
+                                    }
+                                </MudStack>
+                            }
+                        </div>
+                    }
+
                     <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
                         @if (book.PublicationDate is { } publicationDate)
                         {
@@ -137,11 +171,9 @@
                                 @pageCount pages
                             </MudChip>
                         }
-                        @if (book.Editions.Count > 0)
+                        @if (!isPreview && book.Editions.Count > 0)
                         {
-                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">
-                                @EditionCountLabel(book.Editions.Count)
-                            </MudChip>
+                            <EditionsButton Editions="@book.Editions" />
                         }
                     </MudStack>
                     @if (book.Subjects.Count > 0)
@@ -156,7 +188,21 @@
                         </MudStack>
                     }
                 </MudStack>
-            </MudStack>
+            </div>
+
+            @if (!isPreview && !string.IsNullOrWhiteSpace(book.Description))
+            {
+                <div class="mud-typography mud-typography-body2 mt-4 book-description">@CatalogDescriptionMarkup.ToMarkup(book.Description)</div>
+            }
+
+            @if (!isPreview && book.Navigation is { ContextId: { } lookupContext, BookSubjectId: { } lookupSubject })
+            {
+                @* Explicit: nothing here asks the source until a button is pressed. *@
+                <div class="book-source-lookup d-flex justify-end mt-2">
+                    <SourceLookupActions ContextId="@lookupContext" SubjectId="@lookupSubject" Describe="@book.Title"
+                                         Hint="@($"Ask {book.ProviderName} what series it lists this book in. This contacts the source only when you press a button, shows what it answers for this one question, and saves nothing.")" />
+                </div>
+            }
         </MudPaper>
 
         @if (!isPreview)
@@ -168,152 +214,29 @@
                     <MudText Typo="Typo.body2">Checking your library…</MudText>
                 </MudStack>
             }
-            else if (InLibrary)
+            else
             {
-                <LibraryCopyPanel Copies="@libraryCopies"
-                              CanSendToKindle="@(kindleTarget is { IsEnabled: true })"
-                              KindleAvailable="@kindleAvailable"
-                              IsSending="@isSendingExisting"
-                              SendMessage="@sendExistingMessage"
-                              SendSucceeded="@sendExistingSucceeded"
-                              SendRequiresConfirmation="@sendExistingRequiresConfirmation"
-                              SentAttemptId="@sentAttemptId"
-                              OnSendToKindle="@(confirmed => SendExistingToKindleAsync(confirmed))"
-                              ShowRequestActions="@(!requestFormOpened && createdRequest is null && (EbookOffered || AudiobookOffered))"
-                              MissingFormat="@MissingFormat"
-                              OnWrongCopy="OpenReplacementForm"
-                              OnRequestMissingFormat="OpenMissingFormatForm" />
+                @if (InLibrary)
+                {
+                    <LibraryCopyPanel Copies="@libraryCopies"
+                                      CanSendToKindle="@(kindleTarget is { IsEnabled: true })"
+                                      KindleAvailable="@kindleAvailable"
+                                      IsSending="@isSendingExisting"
+                                      SendMessage="@sendExistingMessage"
+                                      SendSucceeded="@sendExistingSucceeded"
+                                      SendRequiresConfirmation="@sendExistingRequiresConfirmation"
+                                      SentAttemptId="@sentAttemptId"
+                                      OnSendToKindle="@(confirmed => SendExistingToKindleAsync(confirmed))"
+                                      ShowRequestActions="@(!requestFormOpened && createdRequest is null && (EbookOffered || AudiobookOffered))"
+                                      MissingFormat="@MissingFormat"
+                                      OnWrongCopy="OpenReplacementForm"
+                                      OnRequestMissingFormat="OpenMissingFormatForm" />
+                }
                 @if (ShowRequestForm)
                 {
                     @RequestForm
                 }
             }
-        }
-
-        @if (isPreview)
-        {
-            @* A saved preview has no description or editions; saying "none reported" would claim more than is known. *@
-        }
-        else if (!string.IsNullOrWhiteSpace(book.Description))
-        {
-            <MudPaper Class="pa-4" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-2">About this record</MudText>
-                <div class="mud-typography mud-typography-body1">@CatalogDescriptionMarkup.ToMarkup(book.Description)</div>
-            </MudPaper>
-        }
-        else
-        {
-            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
-                This source did not provide a description for this record. The edition details below
-                can still help you decide whether it is the one you want.
-            </MudAlert>
-        }
-
-        @if (book.Series.Count > 0)
-        {
-            <MudPaper Class="pa-4" Outlined="true">
-                <MudText Typo="Typo.h6">Known series context</MudText>
-                @for (var seriesIndex = 0; seriesIndex < book.Series.Count; seriesIndex++)
-                {
-                    var series = book.Series[seriesIndex];
-                    var seriesLink = CatalogBrowseLinks.SeriesReference(book, seriesIndex);
-                    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
-                        <MudText Typo="Typo.body2" Class="book-series-entry">
-                            @if (seriesLink is not null)
-                            {
-                                <MudLink Href="@CatalogBrowseLinks.ReturnHref(seriesLink)" Class="book-series-link">@series.Name</MudLink>
-                            }
-                            else
-                            {
-                                <text>@series.Name</text>
-                            }@(string.IsNullOrWhiteSpace(series.PositionLabel) ? string.Empty : $" · position {series.PositionLabel}{(series.PositionState == "Conflicted" ? " (sources disagree)" : string.Empty)}")
-                        </MudText>
-                        @if (!isPreview)
-                        {
-                            <MudButton Variant="Variant.Text"
-                                       Size="Size.Small"
-                                       Color="@(IsFollowingSeriesNamed(series.Name) ? Color.Primary : Color.Default)"
-                                       Disabled="@isTogglingSeriesFollow"
-                                       OnClick="() => ToggleSeriesFollowAsync(series.Name)">
-                                @(IsFollowingSeriesNamed(series.Name) ? "Following" : "Follow this series")
-                            </MudButton>
-                        }
-                    </MudStack>
-                }
-            </MudPaper>
-        }
-
-        @if (!isPreview && book.Navigation is { ContextId: { } lookupContext, BookSubjectId: { } lookupSubject })
-        {
-            @* Explicit: nothing here asks the source until a button is pressed. *@
-            <MudPaper Class="pa-4 book-source-lookup" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-1">Ask the source</MudText>
-                <MudText Typo="Typo.body2" Class="mb-2">
-                    Ask @book.ProviderName what series it lists this book in. This contacts the source only when you press a
-                    button, shows what it answers for this one question, and saves nothing.
-                </MudText>
-                <SourceLookupActions ContextId="@lookupContext" SubjectId="@lookupSubject" Describe="@book.Title" />
-            </MudPaper>
-        }
-
-        @if (!isPreview)
-        {
-        <MudPaper Class="pa-4" Outlined="true">
-            <MudText Typo="Typo.h6" Class="mb-1">Known editions</MudText>
-            <MudText Typo="Typo.body2" Class="mb-3">
-                Compare the title, language, publisher, and ISBN to identify the edition you want.
-            </MudText>
-
-            @if (book.Editions.Count == 0)
-            {
-                <MudText Typo="Typo.body2">No edition details were reported.</MudText>
-            }
-            else
-            {
-                <MudStack Spacing="2">
-                    @foreach (var edition in book.Editions)
-                    {
-                        <MudPaper Outlined="true" Class="pa-3">
-                            <MudStack Spacing="1">
-                                <MudText Typo="Typo.subtitle1">@edition.Title</MudText>
-                                @if (!string.IsNullOrWhiteSpace(edition.Language) || !string.IsNullOrWhiteSpace(edition.Publisher))
-                                {
-                                    <MudText Typo="Typo.caption">@edition.Language · @edition.Publisher</MudText>
-                                }
-                                <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
-                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">
-                                        @FormatLabel(edition.Format)
-                                    </MudChip>
-                                    @if (edition.PublicationDate is { } editionDate)
-                                    {
-                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">
-                                            Published: @editionDate.ToString("yyyy")
-                                        </MudChip>
-                                    }
-                                    @if (!string.IsNullOrWhiteSpace(edition.Isbn13))
-                                    {
-                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">
-                                            ISBN: @edition.Isbn13
-                                        </MudChip>
-                                    }
-                                </MudStack>
-                            </MudStack>
-                        </MudPaper>
-                    }
-                </MudStack>
-            }
-        </MudPaper>
-
-        }
-
-        @if (!isPreview && !InLibrary && ShowRequestForm)
-        {
-            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
-                Choose the book and version you want, then choose Ebook or Audiobook below.
-                Study guides, adaptations, shortened versions, and combined volumes are separate choices.
-                “Version unknown” means the source has not provided enough information to identify the version.
-            </MudAlert>
-            @RequestForm
         }
     }
 </MudStack>
@@ -468,20 +391,10 @@
             <MudPaper Class="pa-4" Elevation="1">
                 <MudStack Spacing="3">
                     <MudText Typo="Typo.h6">@(replacingCopy ? "Ask for a different copy" : "Ask for this book")</MudText>
-                    <MudText Typo="Typo.body2">
-                        @if (replacingCopy)
-                        {
-                            <text>Tell us what is wrong or what you need. A librarian reviews it before anything is fetched.</text>
-                        }
-                        else
-                        {
-                            <text>
-                                This saves the record to the family catalog and asks for it in one step. When a
-                                trusted source has one clear match, we fetch it automatically, scan and
-                                verify it, then publish it to the family library.
-                            </text>
-                        }
-                    </MudText>
+                    @if (replacingCopy)
+                    {
+                        <MudText Typo="Typo.body2">Tell us what is wrong or what you need. A librarian reviews it before anything is fetched.</MudText>
+                    }
 
                     @if (createdRequest is not null)
                     {
@@ -514,30 +427,32 @@
                     {
                         <fieldset class="pa-0" style="border: 0;">
                             <legend class="mud-typography mud-typography-body2">Which format would you like?</legend>
-                            @if (ShowEbookChoice)
-                            {
-                                <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
-                                    <MudCheckBox @bind-Value="wantsEbook" Label="Ebook" Disabled="@(isSubmitting || !IsEbookReady)" />
-                                    @if (wantsEbook)
-                                    {
-                                        @if (kindleTarget is { IsEnabled: true })
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="4">
+                                @if (ShowEbookChoice)
+                                {
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
+                                        <MudCheckBox @bind-Value="wantsEbook" Label="Ebook" Disabled="@(isSubmitting || !IsEbookReady)" />
+                                        @if (wantsEbook)
                                         {
-                                            <MudCheckBox @bind-Value="sendToKindle" Label="Send to my Kindle when ready" Disabled="@isSubmitting" />
+                                            @if (kindleTarget is { IsEnabled: true })
+                                            {
+                                                <MudCheckBox @bind-Value="sendToKindle" Label="Send to my Kindle when ready" Disabled="@isSubmitting" />
+                                            }
+                                            else if (kindleAvailable)
+                                            {
+                                                <MudText Typo="Typo.caption">
+                                                    Kindle delivery is not configured.
+                                                    <MudLink Href="settings/ebook-delivery">Configure Kindle</MudLink>
+                                                </MudText>
+                                            }
                                         }
-                                        else if (kindleAvailable)
-                                        {
-                                            <MudText Typo="Typo.caption">
-                                                Kindle delivery is not configured.
-                                                <MudLink Href="settings/ebook-delivery">Configure Kindle</MudLink>
-                                            </MudText>
-                                        }
-                                    }
-                                </MudStack>
-                            }
-                            @if (ShowAudiobookChoice)
-                            {
-                                <MudCheckBox @bind-Value="wantsAudiobook" Label="Audiobook" Disabled="@(isSubmitting || !IsAudiobookReady)" />
-                            }
+                                    </MudStack>
+                                }
+                                @if (ShowAudiobookChoice)
+                                {
+                                    <MudCheckBox @bind-Value="wantsAudiobook" Label="Audiobook" Disabled="@(isSubmitting || !IsAudiobookReady)" />
+                                }
+                            </MudStack>
                         </fieldset>
 
                         @* Enabled but not ready (unhealthy/untested/scanner down) is temporary, so say why. *@
@@ -549,13 +464,6 @@
                         {
                             <MudText Typo="Typo.caption" Color="Color.Error">Audiobook: @audiobookReadiness.Reason</MudText>
                         }
-
-                        <MudTextField @bind-Value="note"
-                                      Label="Anything we should know? (optional)"
-                                      Variant="Variant.Outlined"
-                                      Lines="2"
-                                      MaxLength="1000"
-                                      Disabled="@isSubmitting" />
 
                         @if (duplicate is not null)
                         {
@@ -620,18 +528,16 @@
 
                         <MyAcquisitionAllowance />
 
-                        <RequestVersionFields @bind-Kind="versionKind" @bind-Details="versionDetails" RequireSpecificVersion="@replacingCopy" />
-                        @if (!replacingCopy)
-                        {
-                            <MudText Typo="Typo.body2">An ordinary request joins any matching family request. A specific version goes to the librarian.</MudText>
-                        }
-
                         @if (!string.IsNullOrWhiteSpace(errorMessage))
                         {
                             <MudAlert Severity="Severity.Error">@errorMessage</MudAlert>
                         }
 
-                        <MudStack Row="true" Spacing="2">
+                        <RequestExtras @bind-Note="note"
+                                       @bind-VersionKind="versionKind"
+                                       @bind-VersionDetails="versionDetails"
+                                       RequireSpecificVersion="@replacingCopy"
+                                       Disabled="@isSubmitting">
                             <MudButton Variant="Variant.Filled"
                                        Color="Color.Primary"
                                        OnClick="SubmitAsync"
@@ -642,8 +548,7 @@
                             {
                                 <MudButton Variant="Variant.Text" OnClick="CloseRequestForm" Disabled="@isSubmitting">Never mind</MudButton>
                             }
-
-                        </MudStack>
+                        </RequestExtras>
                     }
                 </MudStack>
             </MudPaper>
@@ -993,12 +898,6 @@
         "Available" => Severity.Success,
         _ => Severity.Info
     };
-
-    private static string EditionCountLabel(int count) =>
-        count == 1 ? "1 known edition" : $"{count} known editions";
-
-    private static string FormatLabel(string format) =>
-        string.IsNullOrWhiteSpace(format) ? "Format not reported" : format;
 
     // A source that stated only a year or a month is shown as exactly that: a year alone is stored as 1 January, which is never
     // displayed as if it were the publication day.

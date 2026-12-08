@@ -205,7 +205,8 @@ public sealed class SourceLookupBrowserTests
 
         await page.GotoAsync(app.Url("/search/demo/b1").ToString());
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "The Spice Chronicle" })).ToBeVisibleAsync();
-        await Assertions.Expect(page.Locator(".book-source-lookup")).ToContainTextAsync("only when you press a button");
+        await page.Locator(".book-source-lookup button").HoverAsync();
+        await Assertions.Expect(page.GetByText("only when you press a button")).ToBeVisibleAsync();
         Assert.AreEqual(0, app.Provider.DiscoveryCalls, "Opening the book makes no discovery call.");
 
         await Button(page, "Look up more about The Spice Chronicle from its source").ClickAsync();

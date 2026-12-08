@@ -1,0 +1,46 @@
+@using FamilyLibrarian.Contracts.Catalog
+
+@* Edition records are reference detail: nothing is chosen from them, so they stay out of the way until asked for. *@
+<MudButton Variant="Variant.Text" Size="Size.Small" Class="editions-button" OnClick="() => visible = true">
+    @Label
+</MudButton>
+
+<MudDialog @bind-Visible="visible" Options="DialogSettings">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Known editions</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="2">
+            @foreach (var edition in Editions)
+            {
+                <MudPaper Outlined="true" Class="pa-3">
+                    <MudText Typo="Typo.subtitle2">@edition.Title</MudText>
+                    <MudText Typo="Typo.caption">@Describe(edition)</MudText>
+                </MudPaper>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => visible = false">Close</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private static readonly DialogOptions DialogSettings =
+        new() { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true };
+
+    [Parameter, EditorRequired] public IReadOnlyList<CatalogEditionResponse> Editions { get; set; } = [];
+
+    private bool visible;
+
+    private string Label => Editions.Count == 1 ? "1 known edition" : $"{Editions.Count} known editions";
+
+    private static string Describe(CatalogEditionResponse edition) => string.Join(" · ", new[]
+    {
+        string.IsNullOrWhiteSpace(edition.Format) ? null : edition.Format,
+        edition.Language,
+        edition.Publisher,
+        edition.PublicationDate?.ToString("yyyy", System.Globalization.CultureInfo.InvariantCulture),
+        string.IsNullOrWhiteSpace(edition.Isbn13) ? null : $"ISBN {edition.Isbn13}"
+    }.Where(part => !string.IsNullOrWhiteSpace(part)));
+}

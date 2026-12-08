@@ -51,43 +51,9 @@
             }
         </MudStack>
 
-        @if (libraryCopies is null)
-        {
-            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                <MudProgressCircular Indeterminate="true" Size="Size.Small" />
-                <MudText Typo="Typo.body2">Checking your library…</MudText>
-            </MudStack>
-        }
-        else if (InLibrary)
-        {
-            <LibraryCopyPanel Copies="@libraryCopies"
-                          CanSendToKindle="@(kindleTarget is { IsEnabled: true })"
-                          KindleAvailable="@kindleAvailable"
-                          IsSending="@isSendingExisting"
-                          SendMessage="@sendExistingMessage"
-                          SendSucceeded="@sendExistingSucceeded"
-                          SendRequiresConfirmation="@sendExistingRequiresConfirmation"
-                          SentAttemptId="@sentAttemptId"
-                          OnSendToKindle="@(confirmed => SendExistingToKindleAsync(confirmed))"
-                          ShowRequestActions="@(!requestFormOpened && createdRequest is null && (EbookOffered || AudiobookOffered))"
-                          MissingFormat="@MissingFormat"
-                          OnWrongCopy="OpenReplacementForm"
-                          OnRequestMissingFormat="OpenMissingFormatForm" />
-            @if (ShowRequestForm)
-            {
-                @RequestForm
-            }
-        }
-
-        @if (!string.IsNullOrWhiteSpace(work.Description))
-        {
-            <div class="mud-typography mud-typography-body1">@CatalogDescriptionMarkup.ToMarkup(work.Description)</div>
-        }
-
         @if (work.Series.Count > 0)
         {
-            <MudPaper Class="pa-4" Outlined="true">
-                <MudText Typo="Typo.h6">Known series context</MudText>
+            <div>
                 @foreach (var series in work.Series)
                 {
                     <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
@@ -113,22 +79,50 @@
                         }
                     </MudStack>
                 }
-            </MudPaper>
+            </div>
         }
 
-        <MudPaper Class="pa-4" Outlined="true">
-            <MudText Typo="Typo.h6">Known editions</MudText>
-            @foreach (var edition in work.Editions)
-            {
-                <MudText Typo="Typo.body2">
-                    @edition.Format · @edition.Title@(string.IsNullOrWhiteSpace(edition.Isbn13) ? string.Empty : $" · ISBN {edition.Isbn13}")
-                </MudText>
-            }
-        </MudPaper>
-
-        @if (!InLibrary && ShowRequestForm)
+        @if (work.Editions.Count > 0)
         {
-            @RequestForm
+            <div>
+                <EditionsButton Editions="@work.Editions" />
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(work.Description))
+        {
+            <div class="mud-typography mud-typography-body1">@CatalogDescriptionMarkup.ToMarkup(work.Description)</div>
+        }
+
+        @if (libraryCopies is null)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                <MudText Typo="Typo.body2">Checking your library…</MudText>
+            </MudStack>
+        }
+        else
+        {
+            @if (InLibrary)
+            {
+                <LibraryCopyPanel Copies="@libraryCopies"
+                                  CanSendToKindle="@(kindleTarget is { IsEnabled: true })"
+                                  KindleAvailable="@kindleAvailable"
+                                  IsSending="@isSendingExisting"
+                                  SendMessage="@sendExistingMessage"
+                                  SendSucceeded="@sendExistingSucceeded"
+                                  SendRequiresConfirmation="@sendExistingRequiresConfirmation"
+                                  SentAttemptId="@sentAttemptId"
+                                  OnSendToKindle="@(confirmed => SendExistingToKindleAsync(confirmed))"
+                                  ShowRequestActions="@(!requestFormOpened && createdRequest is null && (EbookOffered || AudiobookOffered))"
+                                  MissingFormat="@MissingFormat"
+                                  OnWrongCopy="OpenReplacementForm"
+                                  OnRequestMissingFormat="OpenMissingFormatForm" />
+            }
+            @if (ShowRequestForm)
+            {
+                @RequestForm
+            }
         }
 
         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
@@ -211,19 +205,10 @@
             <MudPaper Class="pa-4" Outlined="true">
                 <MudStack Spacing="3">
                     <MudText Typo="Typo.h6">@(replacingCopy ? "Ask for a different copy" : "Ask for this book")</MudText>
-                    <MudText Typo="Typo.body2">
-                        @if (replacingCopy)
-                        {
-                            <text>Tell us what is wrong or what you need. A librarian reviews it before anything is fetched.</text>
-                        }
-                        else
-                        {
-                            <text>
-                                When a trusted source has one clear match, we fetch it automatically,
-                                scan and verify it, then publish it to the family library.
-                            </text>
-                        }
-                    </MudText>
+                    @if (replacingCopy)
+                    {
+                        <MudText Typo="Typo.body2">Tell us what is wrong or what you need. A librarian reviews it before anything is fetched.</MudText>
+                    }
 
                     @if (createdRequest is not null)
                     {
@@ -264,30 +249,32 @@
                     {
                         <fieldset class="pa-0" style="border: 0;">
                             <legend class="mud-typography mud-typography-body2">Which format would you like?</legend>
-                            @if (ShowEbookChoice)
-                            {
-                                <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
-                                    <MudCheckBox @bind-Value="wantsEbook" Label="Ebook" Disabled="@(isSubmitting || !IsEbookReady)" />
-                                    @if (wantsEbook)
-                                    {
-                                        @if (kindleTarget is { IsEnabled: true })
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="4">
+                                @if (ShowEbookChoice)
+                                {
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
+                                        <MudCheckBox @bind-Value="wantsEbook" Label="Ebook" Disabled="@(isSubmitting || !IsEbookReady)" />
+                                        @if (wantsEbook)
                                         {
-                                            <MudCheckBox @bind-Value="sendToKindle" Label="Send to my Kindle when ready" Disabled="@isSubmitting" />
+                                            @if (kindleTarget is { IsEnabled: true })
+                                            {
+                                                <MudCheckBox @bind-Value="sendToKindle" Label="Send to my Kindle when ready" Disabled="@isSubmitting" />
+                                            }
+                                            else if (kindleAvailable)
+                                            {
+                                                <MudText Typo="Typo.caption">
+                                                    Kindle delivery is not configured.
+                                                    <MudLink Href="settings/ebook-delivery">Configure Kindle</MudLink>
+                                                </MudText>
+                                            }
                                         }
-                                        else if (kindleAvailable)
-                                        {
-                                            <MudText Typo="Typo.caption">
-                                                Kindle delivery is not configured.
-                                                <MudLink Href="settings/ebook-delivery">Configure Kindle</MudLink>
-                                            </MudText>
-                                        }
-                                    }
-                                </MudStack>
-                            }
-                            @if (ShowAudiobookChoice)
-                            {
-                                <MudCheckBox @bind-Value="wantsAudiobook" Label="Audiobook" Disabled="@(isSubmitting || !IsAudiobookReady)" />
-                            }
+                                    </MudStack>
+                                }
+                                @if (ShowAudiobookChoice)
+                                {
+                                    <MudCheckBox @bind-Value="wantsAudiobook" Label="Audiobook" Disabled="@(isSubmitting || !IsAudiobookReady)" />
+                                }
+                            </MudStack>
                         </fieldset>
 
                         @* Enabled but not ready (unhealthy/untested/scanner down) is temporary, so say why. *@
@@ -299,13 +286,6 @@
                         {
                             <MudText Typo="Typo.caption" Color="Color.Error">Audiobook: @audiobookReadiness.Reason</MudText>
                         }
-
-                        <MudTextField @bind-Value="note"
-                                      Label="Anything we should know? (optional)"
-                                      Variant="Variant.Outlined"
-                                      Lines="2"
-                                      MaxLength="1000"
-                                      Disabled="@isSubmitting" />
 
                         @if (duplicate is not null)
                         {
@@ -342,18 +322,16 @@
 
                         <MyAcquisitionAllowance />
 
-                        <RequestVersionFields @bind-Kind="versionKind" @bind-Details="versionDetails" RequireSpecificVersion="@replacingCopy" />
-                        @if (!replacingCopy)
-                        {
-                            <MudText Typo="Typo.body2">An ordinary request joins any matching family request. A specific version goes to the librarian.</MudText>
-                        }
-
                         @if (!string.IsNullOrWhiteSpace(errorMessage))
                         {
                             <MudAlert Severity="Severity.Error">@errorMessage</MudAlert>
                         }
 
-                        <MudStack Row="true" Spacing="2">
+                        <RequestExtras @bind-Note="note"
+                                       @bind-VersionKind="versionKind"
+                                       @bind-VersionDetails="versionDetails"
+                                       RequireSpecificVersion="@replacingCopy"
+                                       Disabled="@isSubmitting">
                             <MudButton Variant="Variant.Filled"
                                        Color="Color.Primary"
                                        OnClick="SubmitAsync"
@@ -364,8 +342,7 @@
                             {
                                 <MudButton Variant="Variant.Text" OnClick="CloseRequestForm" Disabled="@isSubmitting">Never mind</MudButton>
                             }
-
-                        </MudStack>
+                        </RequestExtras>
                     }
                 </MudStack>
             </MudPaper>

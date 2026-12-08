@@ -611,7 +611,7 @@ public sealed class CatalogBrowseBrowserTests
         await Link(page, "Salt and Signal").ClickAsync();
         await ExpectUrlAsync(page, $"/search/demo/h-2\\?back=oseries&bid={Guid36}&bsub={Guid36}$");
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Salt and Signal" })).ToBeVisibleAsync();
-        await Assertions.Expect(page.GetByText("Known editions")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByText("Ask for this book")).ToBeVisibleAsync();
         await Link(page, "Back to series").ClickAsync();
         await ExpectUrlAsync(page, $"/browse/series/{Guid36}/{Guid36}$");
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Tidewatch Saga", Level = 1 })).ToBeVisibleAsync();
@@ -965,7 +965,20 @@ public sealed class CatalogBrowseBrowserTests
 
         await page.GetByRole(AriaRole.Link, new() { Name = "Compare 2 editions" }).ClickAsync();
         await ExpectUrlAsync(page, "/search/demo/h-1$");
-        await Assertions.Expect(page.GetByText("2 known editions")).ToBeVisibleAsync();
+        // Editions are reference detail, opened on request; the comment and version choice likewise.
+        await Assertions.Expect(page.GetByText("Known editions")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.GetByLabel("Anything we should know?")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.GetByText("Which version do you need?")).ToHaveCountAsync(0);
+        await page.GetByRole(AriaRole.Button, new() { Name = "2 known editions" }).ClickAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Dialog)).ToContainTextAsync("ISBN 9782222222222");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }).ClickAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(0);
+        await ScreenshotAsync(page, "book-page");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Add a comment" }).ClickAsync();
+        await Assertions.Expect(page.GetByLabel("Anything we should know?")).ToBeVisibleAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "Advanced options" }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Which version do you need?").First).ToBeVisibleAsync();
+        await ScreenshotAsync(page, "book-page-extras");
         await Assertions.Expect(page.GetByText("Second Source", new() { Exact = true })).ToBeVisibleAsync();
         // The explicit actions live beside, not inside, the navigation links.
         await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Follow this series" })).ToHaveCountAsync(2);
@@ -1221,7 +1234,7 @@ public sealed class CatalogBrowseBrowserTests
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Salt and Signal" })).ToBeVisibleAsync();
         await Assertions.Expect(page.GetByText("Ask for this book")).ToHaveCountAsync(0);
         await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Follow this series" })).ToHaveCountAsync(0);
-        await Assertions.Expect(page.GetByText("Known editions")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.Locator(".editions-button")).ToHaveCountAsync(0);
         await Assertions.Expect(page.Locator(".book-series-link")).ToHaveTextAsync(["Tidewatch Saga"]);
         await Link(page, "Back to author").ClickAsync();
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Mara Vell", Level = 1 })).ToBeVisibleAsync();
