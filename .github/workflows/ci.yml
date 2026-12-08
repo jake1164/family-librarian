@@ -15,9 +15,8 @@ permissions:
   contents: read
 
 env:
-  # global.json pins the exact SDK (10.0.100, rollForward: latestFeature);
-  # setup-dotnet reads it via global-json-file below rather than duplicating
-  # the version here.
+  # global.json does not pin an SDK. Each job installs the .NET 11 SDK, which
+  # builds, and .NET 10, whose runtime the net10.0 tests run on.
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
@@ -33,7 +32,9 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          global-json-file: global.json
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - uses: actions/cache@v6
         with:
@@ -81,7 +82,9 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          global-json-file: global.json
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - uses: actions/cache@v6
         with:
