@@ -10,10 +10,13 @@ public sealed class AvailabilityRunCoordinator
     private readonly System.Threading.Channels.Channel<AvailabilityRun> queue = System.Threading.Channels.Channel.CreateBounded<AvailabilityRun>(
         new System.Threading.Channels.BoundedChannelOptions(100) { FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait });
 
-    public AvailabilityRun? Start(Guid ownerId, FamilyLibrarian.Application.Catalog.BookIdentity identity)
+    public AvailabilityRun? Start(
+        Guid ownerId,
+        FamilyLibrarian.Application.Catalog.BookIdentity identity,
+        FamilyLibrarian.Application.Catalog.AvailabilityScope scope)
     {
         Prune();
-        var run = new AvailabilityRun(ownerId, identity);
+        var run = new AvailabilityRun(ownerId, identity, scope);
         runs[run.Id] = run;
         if (!queue.Writer.TryWrite(run))
         {
@@ -53,7 +56,10 @@ public sealed class AvailabilityRunCoordinator
     }
 }
 
-public sealed class AvailabilityRun(Guid ownerId, FamilyLibrarian.Application.Catalog.BookIdentity identity) : IDisposable
+public sealed class AvailabilityRun(
+    Guid ownerId,
+    FamilyLibrarian.Application.Catalog.BookIdentity identity,
+    FamilyLibrarian.Application.Catalog.AvailabilityScope scope) : IDisposable
 {
     private readonly object sync = new();
     private readonly List<FamilyLibrarian.Application.Catalog.FulfillmentOption> options = [];
@@ -62,6 +68,7 @@ public sealed class AvailabilityRun(Guid ownerId, FamilyLibrarian.Application.Ca
     public Guid Id { get; } = Guid.NewGuid();
     public Guid OwnerId { get; } = ownerId;
     public FamilyLibrarian.Application.Catalog.BookIdentity Identity { get; } = identity;
+    public FamilyLibrarian.Application.Catalog.AvailabilityScope Scope { get; } = scope;
     public CancellationToken CancellationToken => cancellation.Token;
     public bool IsComplete { get; private set; }
     public DateTimeOffset? CompletedAtUtc { get; private set; }

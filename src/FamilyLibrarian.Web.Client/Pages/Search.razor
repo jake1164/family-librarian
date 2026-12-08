@@ -203,6 +203,8 @@
     // so firing every visible result off at once risks piling that up across
     // a whole page of results.
     private readonly SemaphoreSlim availabilityGate = new(4, 4);
+    // Library checks have their own slots so none waits behind another result's slower source searches.
+    private readonly SemaphoreSlim libraryGate = new(4, 4);
     private readonly HashSet<string> availabilityStartedKeys = [];
     private CancellationTokenSource? availabilityCancellation;
     private CancellationTokenSource? searchCancellation;
@@ -216,6 +218,8 @@
         hasSearched = SearchState.HasSearched;
         currentPage = SearchState.CurrentPage;
         hasMore = SearchState.HasMore;
+        // Opening a book cancels whatever was still being checked; pick those up again on the way back.
+        StartAvailabilityLoad(results);
     }
 
     private async Task SearchAsync()
@@ -392,7 +396,7 @@
         var token = availabilityCancellation.Token;
         var uncached = resultsToCheck
             .Where(result => result.VersionKind is "Novel" or "Unspecified")
-            .Where(result => !SearchState.AvailabilityByResultKey.ContainsKey(ResultKey(result)))
+            .Where(result => SearchState.AvailabilityByResultKey.GetValueOrDefault(ResultKey(result)) is not { IsComplete: true })
             .Where(result => availabilityStartedKeys.Add(ResultKey(result)))
             .ToArray();
         _ = Task.WhenAll(uncached.Select(result => LoadAvailabilityAsync(result, token)));
@@ -400,6 +404,11 @@
 
     private async Task LoadAvailabilityAsync(CatalogBookCandidateResponse result, CancellationToken cancellationToken)
     {
+        if (await ShowLibraryCopyAsync(result, cancellationToken) || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
         Guid? runId = null;
         try
         {
@@ -413,7 +422,7 @@
 
         try
         {
-            var started = await AvailabilityCatalog.StartAsync(result, cancellationToken);
+            var started = await AvailabilityCatalog.StartAsync(result, libraryAlreadyChecked: true, cancellationToken);
             runId = started.RunId;
             while (true)
             {
@@ -462,6 +471,56 @@
         }
     }
 
+    /// <summary>
+    /// True when the household already has this book. That is the whole answer for its card: no source is then asked.
+    /// </summary>
+    private async Task<bool> ShowLibraryCopyAsync(CatalogBookCandidateResponse result, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await libraryGate.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+
+        try
+        {
+            var copies = await AvailabilityCatalog.GetLibraryCopiesAsync(result, cancellationToken);
+            if (!LibraryCopy.Any(copies))
+            {
+                return false;
+            }
+
+            var facts = new List<AvailabilityFactResponse>(2);
+            if (LibraryCopy.Find(copies.Ebook) is not null) facts.Add(new AvailabilityFactResponse("Owned", "Ebook"));
+            if (LibraryCopy.Find(copies.Audiobook) is not null) facts.Add(new AvailabilityFactResponse("Owned", "Audiobook"));
+            await InvokeAsync(() =>
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    SearchState.AvailabilityByResultKey[ResultKey(result)] = new CandidateAvailabilityRunResponse(true, facts);
+                    StateHasChanged();
+                }
+            });
+            return true;
+        }
+        catch (HttpRequestException)
+        {
+            // An unanswered library check is not "we have it": carry on to the sources.
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            libraryGate.Release();
+        }
+    }
+
     public void Dispose()
     {
         searchCancellation?.Cancel();
@@ -473,6 +532,7 @@
         availabilityCancellation?.Cancel();
         availabilityCancellation?.Dispose();
         availabilityGate.Dispose();
+        libraryGate.Dispose();
     }
 
     private async Task CancelSearchRunQuietlyAsync(Guid runId)

@@ -1,5 +1,8 @@
 <MudSelect T="string" Label="Which version do you need?" Value="@Kind" ValueChanged="@KindChanged">
-    <MudSelectItem T="string" Value="@(string.Empty)">Any suitable copy (share the family request)</MudSelectItem>
+    @if (!RequireSpecificVersion)
+    {
+        <MudSelectItem T="string" Value="@(string.Empty)">Any suitable copy (share the family request)</MudSelectItem>
+    }
     <MudSelectItem T="string" Value="@("Language")">Different language or translation</MudSelectItem>
     <MudSelectItem T="string" Value="@("Edition")">Specific edition</MudSelectItem>
     <MudSelectItem T="string" Value="@("Narration")">Specific narrator or recording</MudSelectItem>
@@ -14,6 +17,8 @@
 }
 
 @code {
+    /// <summary>Set when a copy is already held, where an "any suitable copy" request would be refused.</summary>
+    [Parameter] public bool RequireSpecificVersion { get; set; }
     [Parameter] public string? Kind { get; set; }
     [Parameter] public EventCallback<string> KindChanged { get; set; }
     [Parameter] public string? Details { get; set; }

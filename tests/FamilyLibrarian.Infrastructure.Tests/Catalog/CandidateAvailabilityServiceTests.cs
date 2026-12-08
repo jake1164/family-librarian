@@ -69,6 +69,47 @@ public sealed class CandidateAvailabilityServiceTests
         Assert.AreEqual("gutendex", result.Ebook[0].ProviderId);
     }
 
+    [TestMethod]
+    public async Task ABookAlreadyInTheLibraryIsNotLookedForAnywhereElse()
+    {
+        var source = new FakeDirectAcquisitionProvider("gutendex", RequestMediaType.Audiobook);
+        using var provider = BuildServiceProvider(
+            owned: [new FakeOwnedLibraryProvider("cwa", RequestMediaType.Ebook)], direct: [source]);
+
+        var result = await Resolve(provider).GetAvailabilityAsync(Identity, CancellationToken.None);
+
+        Assert.AreEqual("cwa", result.Ebook.Single().ProviderId);
+        Assert.AreEqual(0, result.Audiobook.Count);
+        Assert.AreEqual(0, source.Calls);
+    }
+
+    [TestMethod]
+    public async Task ALibraryOnlyCheckNeverAsksASource()
+    {
+        var source = new FakeDirectAcquisitionProvider("gutendex", RequestMediaType.Ebook);
+        using var provider = BuildServiceProvider(direct: [source]);
+
+        var result = await Resolve(provider).GetAvailabilityAsync(
+            Identity, CancellationToken.None, AvailabilityScope.LibraryOnly);
+
+        Assert.AreEqual(0, result.Ebook.Count);
+        Assert.AreEqual(0, source.Calls);
+    }
+
+    [TestMethod]
+    public async Task ASourcesOnlyCheckDoesNotAskTheLibraryAgain()
+    {
+        var library = new FakeOwnedLibraryProvider("cwa", RequestMediaType.Ebook);
+        using var provider = BuildServiceProvider(
+            owned: [library], direct: [new FakeDirectAcquisitionProvider("gutendex", RequestMediaType.Ebook)]);
+
+        var result = await Resolve(provider).GetAvailabilityAsync(
+            Identity, CancellationToken.None, AvailabilityScope.SourcesOnly);
+
+        Assert.AreEqual("gutendex", result.Ebook.Single().ProviderId);
+        Assert.IsNull(library.LastIdentity);
+    }
+
     /// <summary>One source throwing must not prevent the others' results from appearing.</summary>
     [TestMethod]
     public async Task AFailingProviderDoesNotBlockTheOthersResults()
@@ -165,7 +206,11 @@ public sealed class CandidateAvailabilityServiceTests
 
     private sealed class FakeDirectAcquisitionProvider(string id, RequestMediaType matchingMediaType) : IDirectAcquisitionProvider
     {
+        private int calls;
+
         public string Id => id;
+
+        public int Calls => calls;
 
         public Task<IReadOnlyList<FulfillmentOption>> FindDirectAcquisitionsAsync(
             Guid workId, RequestMediaType mediaType, CancellationToken cancellationToken) =>
@@ -174,6 +219,7 @@ public sealed class CandidateAvailabilityServiceTests
         public Task<IReadOnlyList<FulfillmentOption>> FindDirectAcquisitionsAsync(
             BookIdentity identity, RequestMediaType mediaType, CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref calls);
             if (mediaType != matchingMediaType)
             {
                 return Task.FromResult<IReadOnlyList<FulfillmentOption>>([]);

@@ -88,6 +88,14 @@ public sealed class CandidateAvailabilityEndpointTests
         Assert.AreEqual("Owned", body.Ebook[0].OptionKind);
         Assert.AreEqual("cwa", body.Ebook[0].ProviderId);
         Assert.AreEqual(0, body.Audiobook.Count);
+
+        var library = await client.PostAsJsonAsync(
+            "/api/v1/catalog/availability/library",
+            new CandidateAvailabilityRequest("Clear and Present Danger", ["Tom Clancy"], []));
+        library.EnsureSuccessStatusCode();
+        var copies = await library.Content.ReadFromJsonAsync<CandidateAvailabilityResponse>();
+        Assert.IsNotNull(copies);
+        Assert.AreEqual("cwa", copies.Ebook.Single().ProviderId);
     }
 
     [TestMethod]
@@ -113,6 +121,11 @@ public sealed class CandidateAvailabilityEndpointTests
             "/api/v1/catalog/availability", new CandidateAvailabilityRequest("Some Title", [], []));
 
         Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var library = await client.PostAsJsonAsync(
+            "/api/v1/catalog/availability/library", new CandidateAvailabilityRequest("Some Title", [], []));
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, library.StatusCode);
     }
 
     private static Task<HttpResponseMessage> PostAvailabilityAsync(

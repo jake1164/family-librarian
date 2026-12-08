@@ -11,11 +11,23 @@ namespace FamilyLibrarian.Web.Client.Catalog;
 /// </summary>
 public sealed class CatalogAvailabilityApiClient(HttpClient httpClient, AntiforgeryTokenProvider antiforgery)
 {
-    public async Task<CandidateAvailabilityResponse> GetAvailabilityAsync(
+    public Task<CandidateAvailabilityResponse> GetAvailabilityAsync(
         CatalogBookCandidateResponse candidate,
-        CancellationToken cancellationToken = default)
+        bool libraryAlreadyChecked,
+        CancellationToken cancellationToken = default) =>
+        PostAsync(CreateRequest(candidate, "api/v1/catalog/availability", libraryAlreadyChecked), cancellationToken);
+
+    /// <summary>Only what the household's own libraries already hold, so it answers without waiting on any source.</summary>
+    public Task<CandidateAvailabilityResponse> GetLibraryCopiesAsync(
+        CatalogBookCandidateResponse candidate,
+        CancellationToken cancellationToken = default) =>
+        PostAsync(CreateRequest(candidate, "api/v1/catalog/availability/library"), cancellationToken);
+
+    private async Task<CandidateAvailabilityResponse> PostAsync(
+        HttpRequestMessage message,
+        CancellationToken cancellationToken)
     {
-        using var request = CreateRequest(candidate, "api/v1/catalog/availability");
+        using var request = message;
         await antiforgery.AttachAsync(request, cancellationToken);
         using var response = await httpClient.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();
@@ -29,9 +41,10 @@ public sealed class CatalogAvailabilityApiClient(HttpClient httpClient, Antiforg
     /// </summary>
     public async Task<CandidateAvailabilityRunStartedResponse> StartAsync(
         CatalogBookCandidateResponse candidate,
+        bool libraryAlreadyChecked,
         CancellationToken cancellationToken = default)
     {
-        using var request = CreateRequest(candidate, "api/v1/catalog/availability/runs");
+        using var request = CreateRequest(candidate, "api/v1/catalog/availability/runs", libraryAlreadyChecked);
         await antiforgery.AttachAsync(request, cancellationToken);
 
         using var response = await httpClient.SendAsync(request, cancellationToken);
@@ -40,7 +53,8 @@ public sealed class CatalogAvailabilityApiClient(HttpClient httpClient, Antiforg
             ?? throw new HttpRequestException("The catalog did not return an availability run.");
     }
 
-    private static HttpRequestMessage CreateRequest(CatalogBookCandidateResponse candidate, string uri)
+    private static HttpRequestMessage CreateRequest(
+        CatalogBookCandidateResponse candidate, string uri, bool libraryAlreadyChecked = false)
     {
         var isbn13s = candidate.Editions
             .Select(edition => edition.Isbn13)
@@ -49,7 +63,8 @@ public sealed class CatalogAvailabilityApiClient(HttpClient httpClient, Antiforg
             .ToArray();
         return new HttpRequestMessage(HttpMethod.Post, uri)
         {
-            Content = JsonContent.Create(new CandidateAvailabilityRequest(candidate.Title, candidate.Authors, isbn13s!))
+            Content = JsonContent.Create(new CandidateAvailabilityRequest(
+                candidate.Title, candidate.Authors, isbn13s!, libraryAlreadyChecked))
         };
     }
 

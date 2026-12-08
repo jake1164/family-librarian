@@ -21,8 +21,23 @@ public sealed record CandidateAvailabilityUpdate(IReadOnlyList<FulfillmentOption
 /// </summary>
 public interface ICandidateAvailabilityService
 {
-    Task<CandidateAvailabilityResult> GetAvailabilityAsync(BookIdentity identity, CancellationToken cancellationToken);
+    Task<CandidateAvailabilityResult> GetAvailabilityAsync(
+        BookIdentity identity, CancellationToken cancellationToken, AvailabilityScope scope = AvailabilityScope.LibraryFirst);
 
     IAsyncEnumerable<CandidateAvailabilityUpdate> GetAvailabilityUpdatesAsync(
-        BookIdentity identity, CancellationToken cancellationToken);
+        BookIdentity identity, CancellationToken cancellationToken, AvailabilityScope scope = AvailabilityScope.LibraryFirst);
+}
+
+public enum AvailabilityScope
+{
+    /// <summary>
+    /// The household's own libraries first. A book already held there, in either format, is not looked for anywhere else.
+    /// </summary>
+    LibraryFirst,
+
+    /// <summary>Only the household's own libraries.</summary>
+    LibraryOnly,
+
+    /// <summary>Only acquisition sources, for a caller that has just checked the libraries and found nothing.</summary>
+    SourcesOnly
 }

@@ -224,6 +224,17 @@ Only a public-domain copy (Project Gutenberg, LibriVox) is called **free**. A
 `DirectAcquisition` option from anywhere else reads **Copies found**: a source
 quoting no price is not a claim that the copy is free.
 
+### A book already in the library
+
+The household's own libraries are checked first. When either holds the book, no
+acquisition source is contacted for it, in either format.
+
+The book pages then lead with `LibraryCopyPanel`: **Send to Kindle** is the main
+action, with links to read or open the copy. The request form is closed. It
+opens only from the small text buttons under the panel: one for a wrong or
+different version, which becomes a specific-version request for librarian
+review, and one for a format the library does not have.
+
 ## Provider activity outcomes
 
 The Sources page's catalogue phase uses `Gutenberg/GutenbergCatalogStatusChip`,

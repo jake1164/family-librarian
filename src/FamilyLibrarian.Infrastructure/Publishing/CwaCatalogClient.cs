@@ -30,6 +30,11 @@ public sealed partial class CwaCatalogClient(
     ILogger<CwaCatalogClient> logger) : ICwaCatalogClient
 {
     private static readonly Regex BookIdPattern = new(@"/opds/(?:book|download)/(\d+)", RegexOptions.Compiled);
+    private static readonly Regex DownloadFormatPattern = new(@"/opds/download/\d+/([A-Za-z0-9]+)", RegexOptions.Compiled);
+
+    // The formats Calibre-Web's in-browser reader renders, best first.
+    private static readonly string[] ReadableFormats = ["epub", "kepub", "pdf", "cbz", "cbr", "cbt", "txt", "djvu"];
+
     private static readonly Regex TitleSearchTokenPattern = new(@"[\p{L}\p{N}]+", RegexOptions.Compiled);
 
     public async Task<BookMatchResult> FindImportedFileAsync(
@@ -375,7 +380,7 @@ public sealed partial class CwaCatalogClient(
 
             var entryAuthor = entry.Element(AtomNamespace + "author")?.Element(AtomNamespace + "name")?.Value;
             var entryLanguage = entry.Element(DcTermsNamespace + "language")?.Value;
-            candidates.Add(new CandidateBook(id, entryTitle, entryAuthor, entryLanguage));
+            candidates.Add(new CandidateBook(id, entryTitle, entryAuthor, entryLanguage, ReadableFormat(entry)));
         }
 
         return candidates.ToArray();
@@ -394,6 +399,16 @@ public sealed partial class CwaCatalogClient(
         }
 
         return null;
+    }
+
+    private static string? ReadableFormat(XElement entry)
+    {
+        var offered = entry.Elements(AtomNamespace + "link")
+            .Select(link => DownloadFormatPattern.Match(link.Attribute("href")?.Value ?? string.Empty))
+            .Where(match => match.Success)
+            .Select(match => match.Groups[1].Value.ToLowerInvariant())
+            .ToHashSet(StringComparer.Ordinal);
+        return ReadableFormats.FirstOrDefault(offered.Contains);
     }
 
     private static XDocument? TryParseAtom(string atomXml)

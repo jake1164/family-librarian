@@ -5,7 +5,9 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using IClock = FamilyLibrarian.Application.Abstractions.IClock;
 using FamilyLibrarian.Application.Catalog;
+using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Domain.Catalog;
+using FamilyLibrarian.Domain.Requests;
 using FamilyLibrarian.Infrastructure.Persistence;
 using FamilyLibrarian.Web.Catalog;
 using FamilyLibrarian.Web.Tests.Harness;
@@ -150,6 +152,76 @@ public sealed class CatalogBrowseBrowserTests
             [new BookEditionCandidate("The Lantern Keeper", "9782222222222", "Audiobook", null)])
     ];
 
+    [TestMethod]
+    public async Task ABookAlreadyInTheLibraryLeadsWithThatCopyAndOnlyAsksAgainOnPurpose()
+    {
+        await using var app = await StartAsync(secondGate: new SemaphoreSlim(1, 1), configure: services =>
+        {
+            services.AddSingleton<IOwnedLibraryProvider>(new OwnsEveryEbook());
+            services.RemoveAll<IFormatReadinessService>();
+            services.AddSingleton<IFormatReadinessService>(new EveryFormatReady());
+        });
+        var page = app.Page;
+
+        await SearchAsync(page, "Mara Vell");
+        await Assertions.Expect(page.GetByText("In your library").First).ToBeVisibleAsync();
+        await ScreenshotAsync(page, "library-search");
+
+        await page.Locator("a.search-result-title").Filter(new() { HasText = "The Lantern Keeper" }).First.ClickAsync();
+        await Assertions.Expect(page.GetByText("Already in your library")).ToBeVisibleAsync();
+        await Assertions.Expect(Link(page, "Read in browser")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByText("Ask for this book")).ToHaveCountAsync(0);
+        await ScreenshotAsync(page, "library-book");
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "Wrong book, or need a different version?" }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Ask for a different copy")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByLabel("Describe the version needed")).ToBeVisibleAsync();
+        await ScreenshotAsync(page, "library-wrong-copy");
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "Never mind", Exact = true }).ClickAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "Request the audiobook", Exact = true }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Ask for this book")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByLabel("Audiobook", new() { Exact = true })).ToBeCheckedAsync();
+        await Assertions.Expect(page.GetByLabel("Ebook", new() { Exact = true })).ToHaveCountAsync(0);
+        AssertNoClientErrors(app);
+    }
+
+    private static async Task ScreenshotAsync(IPage page, string name)
+    {
+        if (Environment.GetEnvironmentVariable("FAMILY_LIBRARIAN_E2E_SCREENSHOTS") is { Length: > 0 } folder)
+            await page.ScreenshotAsync(new() { Path = Path.Combine(folder, name + ".png"), FullPage = true });
+    }
+
+    private sealed class OwnsEveryEbook : IOwnedLibraryProvider
+    {
+        public string Id => "fake-library";
+
+        public Task<IReadOnlyList<FulfillmentOption>> FindOwnedMatchesAsync(
+            Guid workId, RequestMediaType mediaType, CancellationToken cancellationToken) => Find(mediaType);
+
+        public Task<IReadOnlyList<FulfillmentOption>> FindOwnedMatchesAsync(
+            BookIdentity identity, RequestMediaType mediaType, CancellationToken cancellationToken) => Find(mediaType);
+
+        private Task<IReadOnlyList<FulfillmentOption>> Find(RequestMediaType mediaType) =>
+            Task.FromResult<IReadOnlyList<FulfillmentOption>>(mediaType != RequestMediaType.Ebook ? [] :
+            [
+                new FulfillmentOption(
+                    Id, "42", Guid.Empty, null, mediaType, OptionKind.Owned, AcquisitionMethod.OwnedImport,
+                    null, null, null, null, null, null, null, null,
+                    new Uri("https://books.example.test/book/42"), null,
+                    ReaderUri: new Uri("https://books.example.test/read/42/epub"))
+            ]);
+    }
+
+    private sealed class EveryFormatReady : IFormatReadinessService
+    {
+        public Task<FormatReadiness> CheckAsync(RequestMediaType mediaType, CancellationToken cancellationToken) =>
+            Task.FromResult(FormatReadiness.Ready);
+
+        public Task<bool> IsOfferedAsync(RequestMediaType mediaType, CancellationToken cancellationToken) =>
+            Task.FromResult(true);
+    }
+
     // ---------------------------------------------------------------- browser harness
 
     private sealed class Harness : IAsyncDisposable
@@ -183,7 +255,7 @@ public sealed class CatalogBrowseBrowserTests
 
     private static async Task<Harness> StartAsync(
         Spy? spy = null, SemaphoreSlim? secondGate = null, bool withProviders = true, IClock? clock = null,
-        int width = 1440, bool signIn = true)
+        int width = 1440, bool signIn = true, Action<IServiceCollection>? configure = null)
     {
         RequireOptIn();
         spy ??= new Spy();
@@ -203,6 +275,8 @@ public sealed class CatalogBrowseBrowserTests
                 services.RemoveAll<IClock>();
                 services.AddSingleton(clock);
             }
+
+            configure?.Invoke(services);
         });
         var factory = original.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
         factory.UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));

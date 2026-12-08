@@ -5,10 +5,14 @@ namespace FamilyLibrarian.Contracts.Catalog;
 /// deliberately no ProviderId/ExternalId, since checking availability needs
 /// only the book's identity, not where the search result came from.
 /// </summary>
+/// <param name="LibraryAlreadyChecked">
+/// The caller has just asked the household's libraries and found no copy, so only acquisition sources are checked.
+/// </param>
 public sealed record CandidateAvailabilityRequest(
     string Title,
     IReadOnlyList<string> Authors,
-    IReadOnlyList<string> Isbn13s);
+    IReadOnlyList<string> Isbn13s,
+    bool LibraryAlreadyChecked = false);
 
 public sealed record CandidateAvailabilityResponse(
     IReadOnlyList<FulfillmentOptionResponse> Ebook,

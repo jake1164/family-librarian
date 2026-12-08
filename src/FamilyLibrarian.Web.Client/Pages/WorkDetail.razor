@@ -51,6 +51,34 @@
             }
         </MudStack>
 
+        @if (libraryCopies is null)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                <MudText Typo="Typo.body2">Checking your library…</MudText>
+            </MudStack>
+        }
+        else if (InLibrary)
+        {
+            <LibraryCopyPanel Copies="@libraryCopies"
+                          CanSendToKindle="@(kindleTarget is { IsEnabled: true })"
+                          KindleAvailable="@kindleAvailable"
+                          IsSending="@isSendingExisting"
+                          SendMessage="@sendExistingMessage"
+                          SendSucceeded="@sendExistingSucceeded"
+                          SendRequiresConfirmation="@sendExistingRequiresConfirmation"
+                          SentAttemptId="@sentAttemptId"
+                          OnSendToKindle="@(confirmed => SendExistingToKindleAsync(confirmed))"
+                          ShowRequestActions="@(!requestFormOpened && createdRequest is null && (EbookOffered || AudiobookOffered))"
+                          MissingFormat="@MissingFormat"
+                          OnWrongCopy="OpenReplacementForm"
+                          OnRequestMissingFormat="OpenMissingFormatForm" />
+            @if (ShowRequestForm)
+            {
+                @RequestForm
+            }
+        }
+
         @if (!string.IsNullOrWhiteSpace(work.Description))
         {
             <div class="mud-typography mud-typography-body1">@CatalogDescriptionMarkup.ToMarkup(work.Description)</div>
@@ -98,214 +126,10 @@
             }
         </MudPaper>
 
-        @if (HasOwnedOption(fulfillment?.Ebook) || HasOwnedOption(fulfillment?.Audiobook))
+        @if (!InLibrary && ShowRequestForm)
         {
-            <MudPaper Class="pa-4" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-2">Already in your library</MudText>
-                <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
-                    @if (HasOwnedOption(fulfillment?.Ebook))
-                    {
-                        <MudChip T="string" Color="Color.Success" Icon="@Icons.Material.Filled.CheckCircle">
-                            Ebook — already in CWA
-                        </MudChip>
-                        @if (OwnedLink(fulfillment?.Ebook) is { } ebookLink)
-                        {
-                            <MudLink Href="@ebookLink" Target="_blank" rel="noopener noreferrer">Open in CWA</MudLink>
-                        }
-                        @if (kindleTarget is { IsEnabled: true })
-                        {
-                            <MudButton Variant="Variant.Outlined"
-                                       Size="Size.Small"
-                                       Disabled="@isSendingExisting"
-                                       OnClick="@(() => SendExistingToKindleAsync())">
-                                @(isSendingExisting ? "Sending…" : "Send to Kindle")
-                            </MudButton>
-                        }
-                    }
-                    @if (HasOwnedOption(fulfillment?.Audiobook))
-                    {
-                        <MudChip T="string" Color="Color.Success" Icon="@Icons.Material.Filled.CheckCircle">
-                            Audiobook — already in Audiobookshelf
-                        </MudChip>
-                        @if (OwnedLink(fulfillment?.Audiobook) is { } audiobookLink)
-                        {
-                            <MudLink Href="@audiobookLink" Target="_blank" rel="noopener noreferrer">Open in Audiobookshelf</MudLink>
-                        }
-                    }
-                </MudStack>
-                <MudText Typo="Typo.caption" Class="mt-2">
-                    Already having a copy doesn't guarantee everyone in the household can get to it —
-                    asking for it below will ask you to confirm you still want a new copy.
-                </MudText>
-                @if (sentAttemptId is { } attemptId)
-                {
-                    <MudLink Href="@($"deliveries/{attemptId}")">View delivery and confirm receipt</MudLink>
-                }
-                @if (sendExistingMessage is not null)
-                {
-                    <MudAlert Severity="@(sendExistingSucceeded ? Severity.Success : sendExistingRequiresConfirmation ? Severity.Warning : Severity.Error)"
-                              Class="mt-2" Dense="true">
-                        @sendExistingMessage
-                        @if (sendExistingRequiresConfirmation)
-                        {
-                            <div class="mt-2">
-                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
-                                           Disabled="@isSendingExisting"
-                                           OnClick="@(() => SendExistingToKindleAsync(confirmLowConfidenceMatch: true))">
-                                    Send anyway
-                                </MudButton>
-                            </div>
-                        }
-                    </MudAlert>
-                }
-            </MudPaper>
+            @RequestForm
         }
-
-        <MudPaper Class="pa-4" Outlined="true">
-            <MudStack Spacing="3">
-                <MudText Typo="Typo.h6">Ask for this book</MudText>
-                <MudText Typo="Typo.body2">
-                    When a trusted source has one clear match, we fetch it automatically,
-                    scan and verify it, then publish it to the family library.
-                </MudText>
-
-                @if (createdRequest is not null)
-                {
-                    <MudAlert Severity="@RequestStatusSeverity(createdRequest.Status)">
-                        Your interest is saved. @createdRequest.StatusDescription
-                    </MudAlert>
-                    @if (createdRequest.DeliveryTargetId is not null)
-                    {
-                        <MudText Typo="Typo.caption">Sending to your Kindle once it's ready.</MudText>
-                    }
-                    @if (createdRequest.Formats.Any(format => !string.IsNullOrWhiteSpace(format.ProgressDescription)))
-                    {
-                        <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
-                            @foreach (var format in createdRequest.Formats.Where(format =>
-                                !string.IsNullOrWhiteSpace(format.ProgressDescription)))
-                            {
-                                <FormatStatusChip MediaType="@format.MediaType" Status="@format.Status"
-                                                   ProgressCode="@format.ProgressCode"
-                                                   ProgressDescription="@format.ProgressDescription"
-                                                   ExternalActionUri="@format.ExternalActionUri" />
-                            }
-                        </MudStack>
-                    }
-                    <MudText Typo="Typo.caption">
-                        This update refreshes automatically while you are on this page.
-                    </MudText>
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="requests">
-                        See my requests
-                    </MudButton>
-                }
-                else if (!EbookOffered && !AudiobookOffered)
-                {
-                    <MudAlert Severity="Severity.Info">
-                        Requests aren't open right now. An administrator needs to turn on ebook or audiobook delivery.
-                    </MudAlert>
-                }
-                else
-                {
-                    <fieldset class="pa-0" style="border: 0;">
-                        <legend class="mud-typography mud-typography-body2">Which format would you like?</legend>
-                        @if (EbookOffered)
-                        {
-                            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
-                                <MudCheckBox @bind-Value="wantsEbook" Label="Ebook" Disabled="@(isSubmitting || !IsEbookReady)" />
-                                @if (wantsEbook)
-                                {
-                                    @if (kindleTarget is { IsEnabled: true })
-                                    {
-                                        <MudCheckBox @bind-Value="sendToKindle" Label="Send to my Kindle when ready" Disabled="@isSubmitting" />
-                                    }
-                                    else if (kindleAvailable)
-                                    {
-                                        <MudText Typo="Typo.caption">
-                                            Kindle delivery is not configured.
-                                            <MudLink Href="settings/ebook-delivery">Configure Kindle</MudLink>
-                                        </MudText>
-                                    }
-                                }
-                            </MudStack>
-                        }
-                        @if (AudiobookOffered)
-                        {
-                            <MudCheckBox @bind-Value="wantsAudiobook" Label="Audiobook" Disabled="@(isSubmitting || !IsAudiobookReady)" />
-                        }
-                    </fieldset>
-
-                    @* Enabled but not ready (unhealthy/untested/scanner down) is temporary, so say why. *@
-                    @if (requestFormats?.Ebook is { IsEnabled: true, IsReady: false } ebookReadiness)
-                    {
-                        <MudText Typo="Typo.caption" Color="Color.Error">Ebook: @ebookReadiness.Reason</MudText>
-                    }
-                    @if (requestFormats?.Audiobook is { IsEnabled: true, IsReady: false } audiobookReadiness)
-                    {
-                        <MudText Typo="Typo.caption" Color="Color.Error">Audiobook: @audiobookReadiness.Reason</MudText>
-                    }
-
-                    <MudTextField @bind-Value="note"
-                                  Label="Anything we should know? (optional)"
-                                  Variant="Variant.Outlined"
-                                  Lines="2"
-                                  MaxLength="1000"
-                                  Disabled="@isSubmitting" />
-
-                    @if (duplicate is not null)
-                    {
-                        <MudAlert Severity="Severity.Warning">
-                            @duplicate.Message
-                            @if (duplicate.ExistingRequest is not null)
-                            {
-                                <text>
-                                    You asked for
-                                    @string.Join(" and ", duplicate.OverlappingFormats).ToLowerInvariant()
-                                    on @duplicate.ExistingRequest.RequestedAtUtc.ToLocalTime().ToString("d")
-                                    — @duplicate.ExistingRequest.StatusDescription
-                                </text>
-                            }
-                        </MudAlert>
-                    }
-
-                    @if (owned is not null)
-                    {
-                        <MudAlert Severity="Severity.Warning">
-                            @owned.Message
-                            @foreach (var format in owned.OwnedFormats)
-                            {
-                                <MudText Typo="Typo.body2">
-                                    @format.MediaType is already in your library.
-                                    @if (!string.IsNullOrEmpty(format.ExternalActionUri))
-                                    {
-                                        <MudLink Href="@format.ExternalActionUri" Target="_blank" rel="noopener noreferrer">Open it</MudLink>
-                                    }
-                                </MudText>
-                            }
-                        </MudAlert>
-                    }
-
-                    <MyAcquisitionAllowance />
-
-                    <RequestVersionFields @bind-Kind="versionKind" @bind-Details="versionDetails" />
-                    <MudText Typo="Typo.body2">An ordinary request joins any matching family request. A specific version goes to the librarian.</MudText>
-
-                    @if (!string.IsNullOrWhiteSpace(errorMessage))
-                    {
-                        <MudAlert Severity="Severity.Error">@errorMessage</MudAlert>
-                    }
-
-                    <MudStack Row="true" Spacing="2">
-                        <MudButton Variant="Variant.Filled"
-                                   Color="Color.Primary"
-                                   OnClick="SubmitAsync"
-                                   Disabled="@(isSubmitting || !HasFormatSelected)">
-                            @(isSubmitting ? "Sending…" : !string.IsNullOrWhiteSpace(versionKind) ? "Send version request for review" : "Request this book")
-                        </MudButton>
-
-                    </MudStack>
-                }
-            </MudStack>
-        </MudPaper>
 
         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
             Finished this book? Log it and rate it from
@@ -328,7 +152,6 @@
 
     private CatalogWorkResponse? work;
     private bool isLoading = true;
-    private WorkFulfillmentOptionsResponse? fulfillment;
 
     private bool wantsEbook = true;
     private bool wantsAudiobook;
@@ -349,14 +172,32 @@
     private BookRequestDuplicateResponse? duplicate;
     private BookRequestOwnedResponse? owned;
     private BookRequestResponse? createdRequest;
-    private CancellationTokenSource? fulfillmentLoadCancellation;
+    private CancellationTokenSource? libraryLoadCancellation;
     private HashSet<Guid> followedSeriesIds = [];
     private HashSet<Guid> followedAuthorIds = [];
     private Guid busySubjectId;
 
     private RequestFormatsResponse? requestFormats;
 
-    private bool HasFormatSelected => wantsEbook || wantsAudiobook;
+    // Null until the household's libraries have answered; nothing is offered for request before then.
+    private CandidateAvailabilityResponse? libraryCopies;
+    private bool requestFormOpened;
+    private bool replacingCopy;
+
+    private bool EbookOwned => LibraryCopy.Find(libraryCopies?.Ebook) is not null;
+    private bool AudiobookOwned => LibraryCopy.Find(libraryCopies?.Audiobook) is not null;
+    private bool InLibrary => EbookOwned || AudiobookOwned;
+    private bool ShowRequestForm => createdRequest is not null || (libraryCopies is not null && (!InLibrary || requestFormOpened));
+    private bool IsVersionRequest => !string.IsNullOrWhiteSpace(versionKind);
+
+    // A format already held can only be asked for again as a specific version.
+    private bool ShowEbookChoice => EbookOffered && (!EbookOwned || IsVersionRequest);
+    private bool ShowAudiobookChoice => AudiobookOffered && (!AudiobookOwned || IsVersionRequest);
+
+    private string? MissingFormat =>
+        EbookOffered && !EbookOwned ? "Ebook" : AudiobookOffered && !AudiobookOwned ? "Audiobook" : null;
+
+    private bool HasFormatSelected => (wantsEbook && ShowEbookChoice) || (wantsAudiobook && ShowAudiobookChoice);
 
     // A missing readiness signal (null) means "unknown" — treated as offered and
     // ready so a failed fetch never blocks a request the server would accept.
@@ -364,6 +205,199 @@
     private bool AudiobookOffered => requestFormats?.Audiobook.IsEnabled ?? true;
     private bool IsEbookReady => !string.IsNullOrWhiteSpace(versionKind) || requestFormats?.Ebook is not { IsReady: false };
     private bool IsAudiobookReady => !string.IsNullOrWhiteSpace(versionKind) || requestFormats?.Audiobook is not { IsReady: false };
+
+    private RenderFragment RequestForm => __builder =>
+    {
+            <MudPaper Class="pa-4" Outlined="true">
+                <MudStack Spacing="3">
+                    <MudText Typo="Typo.h6">@(replacingCopy ? "Ask for a different copy" : "Ask for this book")</MudText>
+                    <MudText Typo="Typo.body2">
+                        @if (replacingCopy)
+                        {
+                            <text>Tell us what is wrong or what you need. A librarian reviews it before anything is fetched.</text>
+                        }
+                        else
+                        {
+                            <text>
+                                When a trusted source has one clear match, we fetch it automatically,
+                                scan and verify it, then publish it to the family library.
+                            </text>
+                        }
+                    </MudText>
+
+                    @if (createdRequest is not null)
+                    {
+                        <MudAlert Severity="@RequestStatusSeverity(createdRequest.Status)">
+                            Your interest is saved. @createdRequest.StatusDescription
+                        </MudAlert>
+                        @if (createdRequest.DeliveryTargetId is not null)
+                        {
+                            <MudText Typo="Typo.caption">Sending to your Kindle once it's ready.</MudText>
+                        }
+                        @if (createdRequest.Formats.Any(format => !string.IsNullOrWhiteSpace(format.ProgressDescription)))
+                        {
+                            <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+                                @foreach (var format in createdRequest.Formats.Where(format =>
+                                    !string.IsNullOrWhiteSpace(format.ProgressDescription)))
+                                {
+                                    <FormatStatusChip MediaType="@format.MediaType" Status="@format.Status"
+                                                       ProgressCode="@format.ProgressCode"
+                                                       ProgressDescription="@format.ProgressDescription"
+                                                       ExternalActionUri="@format.ExternalActionUri" />
+                                }
+                            </MudStack>
+                        }
+                        <MudText Typo="Typo.caption">
+                            This update refreshes automatically while you are on this page.
+                        </MudText>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="requests">
+                            See my requests
+                        </MudButton>
+                    }
+                    else if (!EbookOffered && !AudiobookOffered)
+                    {
+                        <MudAlert Severity="Severity.Info">
+                            Requests aren't open right now. An administrator needs to turn on ebook or audiobook delivery.
+                        </MudAlert>
+                    }
+                    else
+                    {
+                        <fieldset class="pa-0" style="border: 0;">
+                            <legend class="mud-typography mud-typography-body2">Which format would you like?</legend>
+                            @if (ShowEbookChoice)
+                            {
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
+                                    <MudCheckBox @bind-Value="wantsEbook" Label="Ebook" Disabled="@(isSubmitting || !IsEbookReady)" />
+                                    @if (wantsEbook)
+                                    {
+                                        @if (kindleTarget is { IsEnabled: true })
+                                        {
+                                            <MudCheckBox @bind-Value="sendToKindle" Label="Send to my Kindle when ready" Disabled="@isSubmitting" />
+                                        }
+                                        else if (kindleAvailable)
+                                        {
+                                            <MudText Typo="Typo.caption">
+                                                Kindle delivery is not configured.
+                                                <MudLink Href="settings/ebook-delivery">Configure Kindle</MudLink>
+                                            </MudText>
+                                        }
+                                    }
+                                </MudStack>
+                            }
+                            @if (ShowAudiobookChoice)
+                            {
+                                <MudCheckBox @bind-Value="wantsAudiobook" Label="Audiobook" Disabled="@(isSubmitting || !IsAudiobookReady)" />
+                            }
+                        </fieldset>
+
+                        @* Enabled but not ready (unhealthy/untested/scanner down) is temporary, so say why. *@
+                        @if (requestFormats?.Ebook is { IsEnabled: true, IsReady: false } ebookReadiness)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Error">Ebook: @ebookReadiness.Reason</MudText>
+                        }
+                        @if (requestFormats?.Audiobook is { IsEnabled: true, IsReady: false } audiobookReadiness)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Error">Audiobook: @audiobookReadiness.Reason</MudText>
+                        }
+
+                        <MudTextField @bind-Value="note"
+                                      Label="Anything we should know? (optional)"
+                                      Variant="Variant.Outlined"
+                                      Lines="2"
+                                      MaxLength="1000"
+                                      Disabled="@isSubmitting" />
+
+                        @if (duplicate is not null)
+                        {
+                            <MudAlert Severity="Severity.Warning">
+                                @duplicate.Message
+                                @if (duplicate.ExistingRequest is not null)
+                                {
+                                    <text>
+                                        You asked for
+                                        @string.Join(" and ", duplicate.OverlappingFormats).ToLowerInvariant()
+                                        on @duplicate.ExistingRequest.RequestedAtUtc.ToLocalTime().ToString("d")
+                                        — @duplicate.ExistingRequest.StatusDescription
+                                    </text>
+                                }
+                            </MudAlert>
+                        }
+
+                        @if (owned is not null)
+                        {
+                            <MudAlert Severity="Severity.Warning">
+                                @owned.Message
+                                @foreach (var format in owned.OwnedFormats)
+                                {
+                                    <MudText Typo="Typo.body2">
+                                        @format.MediaType is already in your library.
+                                        @if (!string.IsNullOrEmpty(format.ExternalActionUri))
+                                        {
+                                            <MudLink Href="@format.ExternalActionUri" Target="_blank" rel="noopener noreferrer">Open it</MudLink>
+                                        }
+                                    </MudText>
+                                }
+                            </MudAlert>
+                        }
+
+                        <MyAcquisitionAllowance />
+
+                        <RequestVersionFields @bind-Kind="versionKind" @bind-Details="versionDetails" RequireSpecificVersion="@replacingCopy" />
+                        @if (!replacingCopy)
+                        {
+                            <MudText Typo="Typo.body2">An ordinary request joins any matching family request. A specific version goes to the librarian.</MudText>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(errorMessage))
+                        {
+                            <MudAlert Severity="Severity.Error">@errorMessage</MudAlert>
+                        }
+
+                        <MudStack Row="true" Spacing="2">
+                            <MudButton Variant="Variant.Filled"
+                                       Color="Color.Primary"
+                                       OnClick="SubmitAsync"
+                                       Disabled="@(isSubmitting || !HasFormatSelected)">
+                                @(isSubmitting ? "Sending…" : !string.IsNullOrWhiteSpace(versionKind) ? "Send version request for review" : "Request this book")
+                            </MudButton>
+                            @if (InLibrary)
+                            {
+                                <MudButton Variant="Variant.Text" OnClick="CloseRequestForm" Disabled="@isSubmitting">Never mind</MudButton>
+                            }
+
+                        </MudStack>
+                    }
+                </MudStack>
+            </MudPaper>
+    };
+
+    private void OpenReplacementForm()
+    {
+        requestFormOpened = true;
+        replacingCopy = true;
+        versionKind = "Replacement";
+        versionDetails = null;
+        wantsEbook = EbookOwned && EbookOffered;
+        wantsAudiobook = !wantsEbook && AudiobookOwned && AudiobookOffered;
+    }
+
+    private void OpenMissingFormatForm()
+    {
+        requestFormOpened = true;
+        replacingCopy = false;
+        versionKind = string.Empty;
+        versionDetails = null;
+        wantsEbook = !EbookOwned && EbookOffered && IsEbookReady;
+        wantsAudiobook = !AudiobookOwned && AudiobookOffered && IsAudiobookReady;
+    }
+
+    private void CloseRequestForm()
+    {
+        requestFormOpened = false;
+        replacingCopy = false;
+        errorMessage = null;
+        owned = null;
+    }
 
     private async Task LoadRequestFormatsAsync()
     {
@@ -505,9 +539,11 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        StopFulfillmentOptionsLoad();
+        StopLibraryCopyLoad();
         isLoading = true;
-        fulfillment = null;
+        libraryCopies = null;
+        requestFormOpened = false;
+        replacingCopy = false;
         createdRequest = null;
         duplicate = null;
         owned = null;
@@ -533,47 +569,43 @@
 
         if (work is not null)
         {
-            StartFulfillmentOptionsLoad();
+            StartLibraryCopyLoad();
         }
     }
 
-    private void StartFulfillmentOptionsLoad()
+    private void StartLibraryCopyLoad()
     {
-        fulfillmentLoadCancellation = new CancellationTokenSource();
-        _ = LoadFulfillmentOptionsAsync(fulfillmentLoadCancellation.Token);
+        StopLibraryCopyLoad();
+        libraryLoadCancellation = new CancellationTokenSource();
+        _ = LoadLibraryCopiesAsync(libraryLoadCancellation.Token);
     }
 
-    private async Task LoadFulfillmentOptionsAsync(CancellationToken cancellationToken)
+    private async Task LoadLibraryCopiesAsync(CancellationToken cancellationToken)
     {
+        CandidateAvailabilityResponse? loaded = null;
         try
         {
-            var loaded = await Catalog.GetFulfillmentOptionsAsync(WorkId, cancellationToken);
-            await InvokeAsync(() =>
-            {
-                if (!cancellationToken.IsCancellationRequested)
-                {
-                    fulfillment = loaded;
-                    StateHasChanged();
-                }
-            });
+            loaded = await Catalog.GetLibraryCopiesAsync(WorkId, cancellationToken);
         }
         catch (HttpRequestException)
         {
-            // Informational only — a failed lookup just means no "already have
-            // this" chip shows, not a page-level error.
+            // An unanswered library check must not stop someone asking; the server checks again on submit.
         }
         catch (OperationCanceledException)
         {
-            // Navigation, a newer Work, or the provider's own timeout ends this
-            // optional lookup without delaying or failing the page.
+            // Navigation, a newer Work, or the library's own timeout.
         }
+
+        await InvokeAsync(() =>
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                // A failed refresh keeps what an earlier check already found.
+                libraryCopies = loaded ?? libraryCopies ?? new CandidateAvailabilityResponse([], []);
+                StateHasChanged();
+            }
+        });
     }
-
-    private static bool HasOwnedOption(IReadOnlyList<FulfillmentOptionResponse>? options) =>
-        options?.Any(option => option.OptionKind == "Owned") ?? false;
-
-    private static string? OwnedLink(IReadOnlyList<FulfillmentOptionResponse>? options) =>
-        options?.FirstOrDefault(option => option.OptionKind == "Owned")?.ExternalActionUri;
 
     private static Severity RequestStatusSeverity(string status) => status switch
     {
@@ -597,12 +629,12 @@
         try
         {
             var formats = new List<string>(2);
-            if (wantsEbook)
+            if (wantsEbook && ShowEbookChoice)
             {
                 formats.Add("Ebook");
             }
 
-            if (wantsAudiobook)
+            if (wantsAudiobook && ShowAudiobookChoice)
             {
                 formats.Add("Audiobook");
             }
@@ -687,19 +719,19 @@
                 createdRequest = requests.Active.Concat(requests.History).FirstOrDefault(request => request.Id == requestId);
         }
         if (!isSubmitting) await LoadRequestFormatsAsync();
-        if (work is not null && !isSubmitting) StartFulfillmentOptionsLoad();
+        if (work is not null && !isSubmitting) StartLibraryCopyLoad();
     }
 
-    private void StopFulfillmentOptionsLoad()
+    private void StopLibraryCopyLoad()
     {
-        fulfillmentLoadCancellation?.Cancel();
-        fulfillmentLoadCancellation?.Dispose();
-        fulfillmentLoadCancellation = null;
+        libraryLoadCancellation?.Cancel();
+        libraryLoadCancellation?.Dispose();
+        libraryLoadCancellation = null;
     }
 
     public override void Dispose()
     {
         base.Dispose();
-        StopFulfillmentOptionsLoad();
+        StopLibraryCopyLoad();
     }
 }

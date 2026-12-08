@@ -33,7 +33,9 @@ internal static class CatalogEndpoints
         catalog.MapGet("/request-formats", GetRequestFormatsAsync);
         catalog.MapGet("/works/{workId:guid}", GetCatalogWorkAsync);
         catalog.MapGet("/works/{workId:guid}/fulfillment-options", GetWorkFulfillmentOptionsAsync);
+        catalog.MapGet("/works/{workId:guid}/library-copies", GetWorkLibraryCopiesAsync);
         catalog.MapPost("/availability", GetCandidateAvailabilityAsync);
+        catalog.MapPost("/availability/library", GetCandidateLibraryCopiesAsync);
         catalog.MapPost("/availability/runs", StartCandidateAvailabilityRunAsync);
         catalog.MapGet("/availability/runs/{runId:guid}", GetCandidateAvailabilityRunAsync);
         catalog.MapDelete("/availability/runs/{runId:guid}", CancelCandidateAvailabilityRunAsync);
@@ -267,13 +269,46 @@ internal static class CatalogEndpoints
     }
 
     /// <summary>
+    /// What the household's own libraries already hold for a Work. Separate from the fulfillment options so a book page
+    /// can show an existing copy without waiting on, or contacting, any acquisition source.
+    /// </summary>
+    private static async Task<IResult> GetWorkLibraryCopiesAsync(
+        Guid workId,
+        IWorkFulfillmentOptionsService fulfillment,
+        CancellationToken cancellationToken)
+    {
+        var ebook = await fulfillment.GetOwnedOptionsAsync(workId, RequestMediaType.Ebook, cancellationToken);
+        var audiobook = await fulfillment.GetOwnedOptionsAsync(workId, RequestMediaType.Audiobook, cancellationToken);
+
+        return Results.Ok(new CandidateAvailabilityResponse(
+            ebook.Select(ToFulfillmentOptionResponse).ToArray(),
+            audiobook.Select(ToFulfillmentOptionResponse).ToArray()));
+    }
+
+    /// <summary>
     /// The search-result-badge counterpart to <see cref="GetWorkFulfillmentOptionsAsync"/> --
     /// checks a raw catalog candidate's title/authors/ISBNs directly, without
     /// requiring it to be resolved into a persisted Work first.
     /// </summary>
-    private static async Task<IResult> GetCandidateAvailabilityAsync(
+    private static Task<IResult> GetCandidateAvailabilityAsync(
         CandidateAvailabilityRequest request,
         ICandidateAvailabilityService availability,
+        CancellationToken cancellationToken) =>
+        CheckCandidateAsync(request, availability, RequestedScope(request), cancellationToken);
+
+    private static Task<IResult> GetCandidateLibraryCopiesAsync(
+        CandidateAvailabilityRequest request,
+        ICandidateAvailabilityService availability,
+        CancellationToken cancellationToken) =>
+        CheckCandidateAsync(request, availability, AvailabilityScope.LibraryOnly, cancellationToken);
+
+    private static AvailabilityScope RequestedScope(CandidateAvailabilityRequest request) =>
+        request.LibraryAlreadyChecked ? AvailabilityScope.SourcesOnly : AvailabilityScope.LibraryFirst;
+
+    private static async Task<IResult> CheckCandidateAsync(
+        CandidateAvailabilityRequest request,
+        ICandidateAvailabilityService availability,
+        AvailabilityScope scope,
         CancellationToken cancellationToken)
     {
         var title = request.Title?.Trim();
@@ -289,7 +324,7 @@ internal static class CatalogEndpoints
             title,
             request.Authors.Count > 0 ? request.Authors[0] : null,
             request.Isbn13s);
-        var result = await availability.GetAvailabilityAsync(identity, cancellationToken);
+        var result = await availability.GetAvailabilityAsync(identity, cancellationToken, scope);
 
         return Results.Ok(new CandidateAvailabilityResponse(
             result.Ebook.Select(ToFulfillmentOptionResponse).ToArray(),
@@ -357,7 +392,7 @@ internal static class CatalogEndpoints
         }
 
         var run = coordinator.Start(userId, new BookIdentity(
-            title, request.Authors.Count > 0 ? request.Authors[0] : null, request.Isbn13s));
+            title, request.Authors.Count > 0 ? request.Authors[0] : null, request.Isbn13s), RequestedScope(request));
         return run is null
             ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
             : Results.Accepted($"/api/v1/catalog/availability/runs/{run.Id}", new CandidateAvailabilityRunStartedResponse(run.Id));
@@ -432,7 +467,8 @@ internal static class CatalogEndpoints
         option.ExternalActionUri?.ToString(),
         option.MatchBasis?.ToString(),
         option.RequiresLanguageConfirmation,
-        option.IsPublicDomain);
+        option.IsPublicDomain,
+        option.ReaderUri?.ToString());
 
     private static RecommendationResponse? ToRecommendationResponse(FulfillmentRecommendation? recommendation) =>
         recommendation is null

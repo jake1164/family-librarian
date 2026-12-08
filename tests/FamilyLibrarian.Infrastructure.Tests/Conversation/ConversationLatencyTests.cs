@@ -43,13 +43,15 @@ public sealed class ConversationLatencyTests
     {
         public int Calls { get; private set; }
 
-        public Task<CandidateAvailabilityResult> GetAvailabilityAsync(BookIdentity identity, CancellationToken cancellationToken)
+        public Task<CandidateAvailabilityResult> GetAvailabilityAsync(
+            BookIdentity identity, CancellationToken cancellationToken, AvailabilityScope scope)
         {
             Calls++;
             return check(cancellationToken);
         }
 
-        public IAsyncEnumerable<CandidateAvailabilityUpdate> GetAvailabilityUpdatesAsync(BookIdentity identity, CancellationToken cancellationToken) =>
+        public IAsyncEnumerable<CandidateAvailabilityUpdate> GetAvailabilityUpdatesAsync(
+            BookIdentity identity, CancellationToken cancellationToken, AvailabilityScope scope) =>
             throw new NotSupportedException();
     }
 
