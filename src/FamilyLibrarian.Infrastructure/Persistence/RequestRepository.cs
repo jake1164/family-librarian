@@ -647,9 +647,18 @@ public sealed class RequestRepository(
             .Select(candidate => new RequestReviewCandidateRow(
                 candidate.RequestId, candidate.Id, candidate.Title,
                 candidate.TitleIsRequestFallback ? null : candidate.Author, candidate.Language, candidate.Details,
-                candidate.TitleIsRequestFallback && candidate.ReleaseName != null))
+                candidate.TitleIsRequestFallback && candidate.ReleaseName != null, candidate.ProviderId))
             .ToArrayAsync(cancellationToken);
-        var librarianReviewIds = candidates.Where(candidate => candidate.ReleaseOnlyIdentity &&
+        var providerIds = candidates.Select(candidate => candidate.ProviderId).Distinct().ToArray();
+        var addedSourceIds = (await database.ExternalProviders.AsNoTracking()
+                .Where(provider => providerIds.Contains(provider.ProviderId))
+                .Select(provider => provider.ProviderId)
+                .ToArrayAsync(cancellationToken))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Unless it was put to the requester as a question, a copy from an added source (or one known only by a release
+        // name) is a librarian's decision: the requester is shown no copies and cannot accept or dismiss them.
+        var librarianReviewIds = candidates.Where(candidate =>
+                (candidate.ReleaseOnlyIdentity || addedSourceIds.Contains(candidate.ProviderId)) &&
                 preferenceReviews.Single(review => review.RequestId == candidate.RequestId).QuestionKind is null)
             .Select(candidate => candidate.RequestId).ToHashSet();
         var candidatesByRequest = candidates
@@ -879,7 +888,7 @@ public sealed class RequestRepository(
         string? FailureReason, int AttemptNumber, DeliveryConfirmationStatus ConfirmationStatus);
 
     private sealed record RequestReviewCandidateRow(
-        Guid RequestId, Guid CandidateId, string Title, string? Author, string? Language, string? Details, bool ReleaseOnlyIdentity);
+        Guid RequestId, Guid CandidateId, string Title, string? Author, string? Language, string? Details, bool ReleaseOnlyIdentity, string ProviderId);
 
     private sealed record PreferenceReviewRow(Guid RequestId, string? Reason, AcquisitionQuestionKind? QuestionKind, Guid? QuestionFormatId, DateTimeOffset? QuestionAskedAtUtc);
 }

@@ -10,10 +10,11 @@ else if (Badges.Count > 0)
     <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
         @foreach (var badge in Badges)
         {
-            <MudTooltip Text="@MediaTypeVisuals.OptionKindLabel(badge.OptionKind)">
+            var label = MediaTypeVisuals.OptionKindLabel(badge.OptionKind, badge.IsPublicDomain);
+            <MudTooltip Text="@label">
                 <MudChip T="string" Size="Size.Small" Color="@MediaTypeVisuals.OptionKindColor(badge.OptionKind)"
                          Icon="@MediaTypeVisuals.Icon(badge.MediaType)">
-                    @MediaTypeVisuals.OptionKindLabel(badge.OptionKind)
+                    @label
                 </MudChip>
             </MudTooltip>
         }
@@ -35,19 +36,23 @@ else if (Badges.Count > 0)
     /// "free ebook" fact, and rendering one identical-looking chip per match
     /// is clutter, not information. The requester sees the availability fact,
     /// not the provider topology; provider-specific evidence remains in the
-    /// administrator workflow.
+    /// administrator workflow. A group that includes a public-domain copy is
+    /// labelled as free, since one really can be had that way.
     /// </summary>
     private List<BadgeGroup> Badges =>
         Availability is not null
             ? Availability.Availability
-                .Select(fact => new BadgeGroup(fact.OptionKind, fact.MediaType))
+                .Select(fact => new BadgeGroup(fact.OptionKind, fact.MediaType, fact.IsPublicDomain))
                 .ToList()
             : LegacyAvailability is null
                 ? []
-                : LegacyAvailability.Ebook.Select(option => new BadgeGroup(option.OptionKind, "Ebook"))
-                    .Concat(LegacyAvailability.Audiobook.Select(option => new BadgeGroup(option.OptionKind, "Audiobook")))
-                    .Distinct()
+                : LegacyAvailability.Ebook.Select(option => new BadgeGroup(option.OptionKind, "Ebook", option.IsPublicDomain))
+                    .Concat(LegacyAvailability.Audiobook.Select(option =>
+                        new BadgeGroup(option.OptionKind, "Audiobook", option.IsPublicDomain)))
+                    .GroupBy(badge => (badge.OptionKind, badge.MediaType))
+                    .Select(group => new BadgeGroup(
+                        group.Key.OptionKind, group.Key.MediaType, group.Any(badge => badge.IsPublicDomain)))
                     .ToList();
 
-    private sealed record BadgeGroup(string OptionKind, string MediaType);
+    private sealed record BadgeGroup(string OptionKind, string MediaType, bool IsPublicDomain);
 }

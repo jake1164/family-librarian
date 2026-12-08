@@ -456,6 +456,9 @@ public sealed class DirectAcquisitionEndpointTests
         Assert.AreEqual(HttpStatusCode.Conflict, acceptance.StatusCode,
             "Release-only identity review must not be accepted through a requester edition-choice route.");
         StringAssert.Contains(await acceptance.Content.ReadAsStringAsync(), "librarian");
+        var dismissal = await requester.PostAsJsonAsync($"/api/v1/requests/{requestId}/needs-review/resolve",
+            new ResolveNeedsReviewRequest(CandidateId: null));
+        Assert.AreEqual(HttpStatusCode.Conflict, dismissal.StatusCode, "Nor may it be thrown away from under the librarian.");
         var familyView = await requester.GetFromJsonAsync<BookRequestListResponse>("/api/v1/me/requests");
         Assert.IsNotNull(familyView);
         var review = familyView.Active.Single(r => r.Id == requestId).NeedsReview!;
@@ -596,8 +599,7 @@ public sealed class DirectAcquisitionEndpointTests
     {
         var fixture = WebTestFixture.Require(_fixture);
         // Two English-eligible editions from the same provider: an edition
-        // preference the requester can decide, not a cross-provider trust
-        // disagreement for an admin.
+        // preference, not a cross-provider trust disagreement for an admin.
         await using var factory = CreateFactory(fixture, new FakeProvider(matches: true, matchCount: 2));
         using var requester = await CreateTokenClientAsync(factory, isAdmin: false);
         var (requestId, formatId) = await CreateEbookRequestAsync(requester);
@@ -630,6 +632,10 @@ public sealed class DirectAcquisitionEndpointTests
             Assert.AreEqual("EPUB · Published 2014 · Example Press · 1.5 MiB", candidates[0].Details);
             Assert.AreEqual("EPUB · Published 2016 · Archive House · 2 MiB", candidates[1].Details);
             firstCandidateId = candidates[0].Id;
+            var subject = requestId.ToString();
+            Assert.AreEqual(0, await database.NotificationEvents.CountAsync(e =>
+                e.Category == NotificationCategories.RequestPreferenceAmbiguity && e.SubjectId == subject),
+                "The page offers no way to choose between several copies, so the requester is not told to.");
         }
 
         var response = await requester.PostAsJsonAsync(

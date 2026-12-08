@@ -541,16 +541,21 @@ internal sealed class WaitingHarness : IAsyncDisposable
     }
 }
 
-/// <summary>A preference review keeps being rechecked; a copy needing no answer withdraws the question and is fetched.</summary>
+/// <summary>A review keeps being rechecked; a copy needing no answer withdraws it and is fetched.</summary>
 [TestClass]
 public sealed class ExternalProviderWaitingReviewWithdrawnEndpointTests
 {
     [TestMethod]
-    public async Task AReviewIsRecheckedAndWithdrawnWhenAnAutomaticCopyAppears()
+    [DataRow(false, DisplayName = "a review only a librarian could act on")]
+    [DataRow(true, DisplayName = "a question put to the requester")]
+    public async Task AReviewIsRecheckedAndWithdrawnWhenAnAutomaticCopyAppears(bool asked)
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         await using var harness = await WaitingHarness.CreateAsync(fixture);
-        harness.Client.Script = _ => [WaitingRecheckClient.Collection("coll-1")];
+        var collection = WaitingRecheckClient.Collection("coll-1");
+        // Naming the requested book among the contents makes it a question; otherwise it is a librarian's review.
+        if (asked) collection = collection with { Work = collection.Work with { Title = "The Hobbit / Another Novel" } };
+        harness.Client.Script = _ => [collection];
         var request = await harness.RequestHobbitAsync();
 
         await harness.RecheckAsync();
@@ -559,9 +564,26 @@ public sealed class ExternalProviderWaitingReviewWithdrawnEndpointTests
             await database.RequestReviewCandidates.CountAsync(item => item.RequestId == request.Id)));
         Assert.AreEqual(RequestStatus.NeedsReview, afterReview.Status);
         Assert.AreEqual(1, afterReview.Item2);
+        Assert.AreEqual(asked ? 1 : 0, await harness.ReadAsync(database => database.NotificationEvents.CountAsync(item =>
+            item.Category == "request.acquisition_question" || item.Category == "request.preference_ambiguity")),
+            "The requester is only told about something they can answer.");
         var reviewAttempt = (await harness.AttemptsAsync(request.Id)).Single();
         Assert.AreEqual("CandidatesFound", reviewAttempt.Outcome);
         Assert.IsNotNull(reviewAttempt.NextEligibleCheckAtUtc, "A request waiting on a person keeps being rechecked.");
+
+        if (!asked)
+        {
+            var candidateId = await harness.ReadAsync(database => database.RequestReviewCandidates
+                .Where(item => item.RequestId == request.Id).Select(item => item.Id).SingleAsync());
+            foreach (var choice in new Guid?[] { candidateId, null })
+            {
+                var refused = await harness.Admin.PostAsJsonAsync(
+                    $"/api/v1/requests/{request.Id}/needs-review/resolve", new ResolveNeedsReviewRequest(choice));
+                Assert.AreEqual(System.Net.HttpStatusCode.Conflict, refused.StatusCode,
+                    "A source's copy that was never put to the requester is not theirs to accept or dismiss.");
+            }
+            Assert.IsEmpty(harness.Client.SubmittedCandidates);
+        }
 
         // The wait elapses and the source now has a copy that needs no answer.
         harness.Client.Script = search => [WaitingRecheckClient.Identifier("ident-1", search)];
@@ -574,7 +596,7 @@ public sealed class ExternalProviderWaitingReviewWithdrawnEndpointTests
             await database.NotificationEvents.CountAsync(item => item.Category == "request.review_withdrawn")));
         Assert.AreNotEqual(RequestStatus.NeedsReview, after.Status);
         Assert.AreEqual(0, after.Item2, "The stored review is withdrawn.");
-        Assert.AreEqual(1, after.Item3, "The requester is told no answer is needed.");
+        Assert.AreEqual(asked ? 1 : 0, after.Item3, "Only somebody who was asked is told no answer is needed.");
         CollectionAssert.AreEqual(new List<string> { "ident-1" }, harness.Client.SubmittedCandidates);
 
         // Written after the status change, so the next pass does not search again at once.

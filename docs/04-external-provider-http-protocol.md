@@ -385,10 +385,10 @@ ranking score, if you supply one via `extensions`, may help you order results
 but is never treated as Family Librarian's match confidence.
 
 If none of the candidates gains identifier or strict title-and-author
-corroboration, Family Librarian's requester-safe review reason says that the
-title could not be confirmed as the requested work. It does not describe this
-as an edition preference or ask the requester to choose an arbitrary record;
-an administrator can inspect provider evidence where available.
+corroboration, Family Librarian's review reason says that the title could not be
+confirmed as the requested work. It does not describe this as an edition
+preference or ask the requester to choose a record; an administrator can inspect
+provider evidence where available.
 
 Implication for you: the more accurately and completely you populate
 `work`/`edition`/`release` evidence, the more often a correct result can be

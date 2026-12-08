@@ -268,7 +268,7 @@
                             {
                                 <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@isBusy"
                                            OnClick="@(() => AcquireDirectAsync(format.FormatId, option))">
-                                    Get free copy from @option.ProviderId
+                                    Get @(option.IsPublicDomain ? "free copy" : "copy") from @option.ProviderId
                                 </MudButton>
                                 @if (Recommendation(format.MediaType) is { } recommendation &&
                                      recommendation.ProviderId == option.ProviderId &&

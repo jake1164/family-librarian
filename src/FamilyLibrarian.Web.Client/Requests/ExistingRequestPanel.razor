@@ -1,0 +1,38 @@
+@using FamilyLibrarian.Contracts.Requests
+
+@* Shown in place of the request form when the reader has already asked for the book. *@
+<MudPaper Class="pa-4 existing-request" Outlined="true">
+    <MudStack Spacing="2">
+        <MudText Typo="Typo.h6">You've asked for this book</MudText>
+        @foreach (var request in Requests)
+        {
+            <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
+                @foreach (var format in request.Formats)
+                {
+                    <FormatStatusChip MediaType="@format.MediaType" Status="@format.Status"
+                                      ProgressCode="@format.ProgressCode"
+                                      ProgressDescription="@format.ProgressDescription"
+                                      ExternalActionUri="@format.ExternalActionUri" />
+                }
+                <MudLink Href="@($"requests?request={request.Id}")">View my request</MudLink>
+            </MudStack>
+        }
+        @if (OtherFormat is { } other)
+        {
+            <div>
+                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="OnRequestOtherFormat">
+                    Also request the @other.ToLowerInvariant()
+                </MudButton>
+            </div>
+        }
+    </MudStack>
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<BookRequestResponse> Requests { get; set; } = [];
+
+    /// <summary>"Ebook" or "Audiobook" when that one can still be asked for.</summary>
+    [Parameter] public string? OtherFormat { get; set; }
+
+    [Parameter] public EventCallback OnRequestOtherFormat { get; set; }
+}

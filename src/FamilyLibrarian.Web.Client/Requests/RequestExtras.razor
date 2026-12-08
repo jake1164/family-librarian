@@ -1,0 +1,63 @@
+@* The end of a request form. Most requests need only the button, so a comment and the version choice are opened on demand. *@
+@if (commentOpen)
+{
+    <MudTextField T="string" Value="@Note" ValueChanged="@NoteChanged"
+                  Label="Anything we should know?"
+                  Variant="Variant.Outlined"
+                  Lines="2"
+                  MaxLength="1000"
+                  Disabled="@Disabled" />
+}
+
+@if (versionOpen)
+{
+    <RequestVersionFields Kind="@VersionKind" KindChanged="@VersionKindChanged"
+                          Details="@VersionDetails" DetailsChanged="@VersionDetailsChanged"
+                          RequireSpecificVersion="@RequireSpecificVersion" />
+    @if (!RequireSpecificVersion)
+    {
+        <MudText Typo="Typo.caption">
+            Leave this on "Any suitable copy" unless you need something particular. A specific version goes to the librarian.
+        </MudText>
+    }
+}
+
+<MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
+    @ChildContent
+    @if (!commentOpen)
+    {
+        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@Disabled" OnClick="() => commentOpen = true">
+            Add a comment
+        </MudButton>
+    }
+    @if (!versionOpen)
+    {
+        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@Disabled" OnClick="() => versionOpen = true">
+            Advanced options
+        </MudButton>
+    }
+</MudStack>
+
+@code {
+    [Parameter] public string? Note { get; set; }
+    [Parameter] public EventCallback<string> NoteChanged { get; set; }
+    [Parameter] public string? VersionKind { get; set; }
+    [Parameter] public EventCallback<string> VersionKindChanged { get; set; }
+    [Parameter] public string? VersionDetails { get; set; }
+    [Parameter] public EventCallback<string> VersionDetailsChanged { get; set; }
+    [Parameter] public bool RequireSpecificVersion { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>The form's own buttons, which lead the row.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool commentOpen;
+    private bool versionOpen;
+
+    protected override void OnParametersSet()
+    {
+        // Something already filled in is never hidden, and once open a section stays open.
+        commentOpen |= !string.IsNullOrEmpty(Note);
+        versionOpen |= RequireSpecificVersion || !string.IsNullOrWhiteSpace(VersionKind);
+    }
+}

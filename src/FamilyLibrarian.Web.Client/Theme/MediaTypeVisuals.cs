@@ -328,10 +328,11 @@ public static class MediaTypeVisuals
         _ => Color.Default
     };
 
-    public static string OptionKindLabel(string optionKind) => optionKind switch
+    /// <summary>"Free" is claimed only for a public-domain copy; any other obtainable copy is described neutrally.</summary>
+    public static string OptionKindLabel(string optionKind, bool isPublicDomain) => optionKind switch
     {
         "Owned" => "In your library",
-        "DirectAcquisition" => "Free to get",
+        "DirectAcquisition" => isPublicDomain ? "Free to get" : "Copies found",
         "Availability" => "Available",
         "StoreOffer" => "For purchase",
         "ExternalAction" => "Found elsewhere",

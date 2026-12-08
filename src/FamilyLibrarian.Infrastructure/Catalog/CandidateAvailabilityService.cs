@@ -7,13 +7,12 @@ using System.Threading.Channels;
 namespace FamilyLibrarian.Infrastructure.Catalog;
 
 /// <summary>
-/// Fans a <see cref="BookIdentity"/> out across every registered owned-library
-/// and direct-acquisition provider (CWA, Audiobookshelf, Project Gutenberg,
-/// and any enabled external providers) for both media types at once, all in
-/// parallel via <see cref="Task.WhenAll{TResult}(IEnumerable{Task{TResult}})"/> --
-/// unlike <see cref="WorkFulfillmentOptionsService"/>'s sequential fan-out,
-/// this runs every provider call concurrently since it's driven by an
-/// interactive search results page rather than a single work-detail load.
+/// Checks a <see cref="BookIdentity"/> against the household's own libraries
+/// (CWA, Audiobookshelf) first, and only when neither holds it fans out across
+/// the direct-acquisition and enabled external providers. Calls within each
+/// step run in parallel for both media types, unlike
+/// <see cref="WorkFulfillmentOptionsService"/>'s sequential fan-out, since this
+/// drives an interactive search results page.
 /// The browser performs this enrichment after it has rendered catalog results
 /// and cancels it when that search is superseded. A source is therefore
 /// allowed to complete on the caller's lifetime rather than an arbitrary
@@ -38,10 +37,10 @@ public sealed class CandidateAvailabilityService(
     private static readonly RequestMediaType[] MediaTypes = [RequestMediaType.Ebook, RequestMediaType.Audiobook];
 
     public async Task<CandidateAvailabilityResult> GetAvailabilityAsync(
-        BookIdentity identity, CancellationToken cancellationToken)
+        BookIdentity identity, CancellationToken cancellationToken, AvailabilityScope scope = AvailabilityScope.LibraryFirst)
     {
         var options = new List<FulfillmentOption>();
-        await foreach (var update in GetAvailabilityUpdatesAsync(identity, cancellationToken))
+        await foreach (var update in GetAvailabilityUpdatesAsync(identity, cancellationToken, scope))
         {
             options.AddRange(update.Options);
         }
@@ -53,40 +52,66 @@ public sealed class CandidateAvailabilityService(
 
     public async IAsyncEnumerable<CandidateAvailabilityUpdate> GetAvailabilityUpdatesAsync(
         BookIdentity identity,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        AvailabilityScope scope = AvailabilityScope.LibraryFirst)
+    {
+        if (scope != AvailabilityScope.SourcesOnly)
+        {
+            var owned = false;
+            await foreach (var update in ReadLibraryAsync(identity, cancellationToken))
+            {
+                owned = true;
+                yield return update;
+            }
+
+            if (owned || scope == AvailabilityScope.LibraryOnly)
+            {
+                yield break;
+            }
+        }
+
+        await foreach (var update in ReadSourcesAsync(identity, cancellationToken))
+        {
+            yield return update;
+        }
+    }
+
+    private IAsyncEnumerable<CandidateAvailabilityUpdate> ReadLibraryAsync(
+        BookIdentity identity, CancellationToken cancellationToken)
     {
         // Only the provider ids are captured from this request's own scope --
         // each task below re-resolves its provider inside a brand-new scope
         // rather than calling back into these instances directly.
         var ownedIds = ownedLibraryProviders.Select(provider => provider.Id).ToArray();
+
+        return ReadAsync(writer => MediaTypes.SelectMany(mediaType => ownedIds.Select(id =>
+            PublishAsync(SafeCallInScopeAsync(
+                scope => scope.ServiceProvider.GetServices<IOwnedLibraryProvider>().First(provider => provider.Id == id),
+                (provider, ct) => provider.FindOwnedMatchesAsync(identity, mediaType, ct),
+                cancellationToken), writer, cancellationToken))), cancellationToken);
+    }
+
+    private IAsyncEnumerable<CandidateAvailabilityUpdate> ReadSourcesAsync(
+        BookIdentity identity, CancellationToken cancellationToken)
+    {
         var directIds = directAcquisitionProviders.Select(provider => provider.Id).ToArray();
 
+        return ReadAsync(writer => MediaTypes.SelectMany(mediaType => directIds
+            .Select(id => PublishAsync(SafeCallInScopeAsync(
+                scope => scope.ServiceProvider.GetServices<IDirectAcquisitionProvider>().First(provider => provider.Id == id),
+                (provider, ct) => provider.FindDirectAcquisitionsAsync(identity, mediaType, ct),
+                cancellationToken), writer, cancellationToken))
+            .Append(PublishExternalAsync(identity, mediaType, writer, cancellationToken))), cancellationToken);
+    }
+
+    private static async IAsyncEnumerable<CandidateAvailabilityUpdate> ReadAsync(
+        Func<ChannelWriter<CandidateAvailabilityUpdate>, IEnumerable<Task>> start,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         var updates = Channel.CreateUnbounded<CandidateAvailabilityUpdate>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
-        var tasks = new List<Task>();
 
-        foreach (var mediaType in MediaTypes)
-        {
-            foreach (var id in ownedIds)
-            {
-                tasks.Add(PublishAsync(SafeCallInScopeAsync(
-                    scope => scope.ServiceProvider.GetServices<IOwnedLibraryProvider>().First(provider => provider.Id == id),
-                    (provider, ct) => provider.FindOwnedMatchesAsync(identity, mediaType, ct),
-                    cancellationToken), updates.Writer, cancellationToken));
-            }
-
-            foreach (var id in directIds)
-            {
-                tasks.Add(PublishAsync(SafeCallInScopeAsync(
-                    scope => scope.ServiceProvider.GetServices<IDirectAcquisitionProvider>().First(provider => provider.Id == id),
-                    (provider, ct) => provider.FindDirectAcquisitionsAsync(identity, mediaType, ct),
-                    cancellationToken), updates.Writer, cancellationToken));
-            }
-
-            tasks.Add(PublishExternalAsync(identity, mediaType, updates.Writer, cancellationToken));
-        }
-
-        _ = CompleteAsync(tasks, updates.Writer);
+        _ = CompleteAsync(start(updates.Writer).ToArray(), updates.Writer);
         await foreach (var update in updates.Reader.ReadAllAsync(cancellationToken))
         {
             yield return update;

@@ -490,8 +490,10 @@ public sealed partial class ExternalProviderRecheckService(
                             if (request is { Status: RequestStatus.NeedsReview, ReviewCategory: RequestReviewCategory.PreferenceAmbiguity } &&
                                 (request.QuestionKind is null || request.QuestionFormatId == format.Id))
                             {
+                                // Only somebody who was asked something needs to hear that no answer is needed.
+                                var wasAsked = request.QuestionKind is not null;
                                 request.WithdrawPreferenceReviewForAutomaticCandidate("Found a copy that needs no answer.", clock.UtcNow);
-                                foreach (var requesterId in request.ActiveRequesterIds)
+                                foreach (var requesterId in wasAsked ? request.ActiveRequesterIds : [])
                                 {
                                     await notifications.RecordReviewWithdrawnAsync(
                                         requesterId, request.Id, work.Title,
@@ -1112,12 +1114,9 @@ public sealed partial class ExternalProviderRecheckService(
             return false;
         }
 
+        // Administrators only: checking a source's copy is not something a requester can do, and their request already
+        // reads as being reviewed.
         await notifications.RecordRequestNeedsReviewAsync(request.Id, workTitle, reason, cancellationToken);
-        foreach (var requesterId in request.ActiveRequesterIds)
-        {
-            await notifications.RecordPreferenceAmbiguityAsync(
-                requesterId, request.Id, workTitle, reason, cancellationToken);
-        }
 
         return true;
     }

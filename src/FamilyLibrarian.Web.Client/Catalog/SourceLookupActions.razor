@@ -8,10 +8,12 @@
 <div class="source-lookup" data-subject="@SubjectId">
     @if (!opened && !Eager)
     {
-        <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.TravelExplore"
-                   OnClick="OpenAsync" aria-label="@($"Look up more about {Describe} from its source")">
-            Look up from the source…
-        </MudButton>
+        <MudTooltip Text="@Hint" Disabled="@(Hint is null)" Placement="Placement.Top">
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.TravelExplore"
+                       OnClick="OpenAsync" aria-label="@($"Look up more about {Describe} from its source")">
+                Look up from the source…
+            </MudButton>
+        </MudTooltip>
     }
     else if (loading)
     {
@@ -90,6 +92,9 @@
 @code {
     [Parameter, EditorRequired] public Guid ContextId { get; set; }
     [Parameter, EditorRequired] public Guid SubjectId { get; set; }
+
+    /// <summary>Explains, on hover or focus, what pressing the button will do.</summary>
+    [Parameter] public string? Hint { get; set; }
 
     /// <summary>What the subject is called, for the accessible name only.</summary>
     [Parameter] public string Describe { get; set; } = "this record";

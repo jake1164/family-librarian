@@ -25,7 +25,7 @@ public sealed partial class AvailabilityRunHostedService(
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var availability = scope.ServiceProvider.GetRequiredService<ICandidateAvailabilityService>();
-            await foreach (var update in availability.GetAvailabilityUpdatesAsync(run.Identity, linked.Token))
+            await foreach (var update in availability.GetAvailabilityUpdatesAsync(run.Identity, linked.Token, run.Scope))
             {
                 run.Add(update.Options);
             }

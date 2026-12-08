@@ -153,6 +153,12 @@ public sealed class WorkFulfillmentOptionsEndpointTests
         Assert.IsNotNull(response.EbookRecommendation);
         Assert.AreEqual("cwa", response.EbookRecommendation.ProviderId);
         Assert.AreEqual("Already in your library", response.EbookRecommendation.Reason);
+
+        var copies = await client.GetFromJsonAsync<CandidateAvailabilityResponse>(
+            $"/api/v1/catalog/works/{workId}/library-copies");
+        Assert.IsNotNull(copies);
+        Assert.AreEqual("cwa", copies.Ebook.Single().ProviderId);
+        Assert.AreEqual(0, copies.Audiobook.Count);
     }
 
     private static async Task ConfigureCwaAsync(HttpClient client)

@@ -96,7 +96,9 @@ public sealed class CwaOwnedLibraryProvider(
                     DrmStatus: null,
                     ExternalActionUri: ExternalLibraryLinks.BuildCwaBookLink(settings, bookId),
                     ProviderData: null,
-                    MatchBasis: result.Basis)
+                    MatchBasis: result.Basis,
+                    ReaderUri: ExternalLibraryLinks.BuildCwaReaderLink(
+                        settings, bookId, result.Candidates.Count == 1 ? result.Candidates[0].ReadableFormat : null))
             ];
         }
 

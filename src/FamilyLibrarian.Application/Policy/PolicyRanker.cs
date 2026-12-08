@@ -65,7 +65,8 @@ public sealed class PolicyRanker : IPolicyRanker
         OptionKind.Owned => "Already in your library",
         OptionKind.Availability when option.AcquisitionMethod == AcquisitionMethod.Borrow =>
             "Available to borrow from the library",
-        OptionKind.DirectAcquisition when CostOf(option) == 0m => "Free to download",
+        OptionKind.DirectAcquisition when option.IsPublicDomain => "Free to download",
+        OptionKind.DirectAcquisition => "Copy found",
         OptionKind.StoreOffer when CostOf(option) > 0m =>
             $"Purchase for {CostOf(option):C}{(string.IsNullOrWhiteSpace(option.Currency) ? string.Empty : $" {option.Currency}")}",
         _ => "Available"
