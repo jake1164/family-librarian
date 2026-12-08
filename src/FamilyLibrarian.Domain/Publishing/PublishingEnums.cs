@@ -37,10 +37,28 @@ public enum LibraryImportStatus
     Failed = 4
 }
 
+/// <summary>
+/// Where an Audiobookshelf delivery stands. <see cref="Failed"/> means the upload definitely did not happen, so
+/// publishing again is safe. <see cref="NeedsReview"/> means the upload may have reached Audiobookshelf but the answer
+/// was lost or could not be trusted (a timeout, a dropped connection, a server error), so nothing may be uploaded again
+/// until the library has been checked for the item or an administrator has decided.
+/// </summary>
 public enum AudiobookshelfDeliveryStatus
 {
     Uploading = 1,
     Verifying = 2,
     Delivered = 3,
-    Failed = 4
+    Failed = 4,
+    NeedsReview = 5
+}
+
+/// <summary>
+/// The outcome of one named publishing-readiness check. <see cref="Unverified"/> is deliberate: it is what a check says
+/// when no reliable read-only evidence exists, and it must never be shown as passed.
+/// </summary>
+public enum PublishingCheckResult
+{
+    Passed = 1,
+    Failed = 2,
+    Unverified = 3
 }

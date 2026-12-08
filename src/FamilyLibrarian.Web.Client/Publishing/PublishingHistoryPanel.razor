@@ -1,0 +1,262 @@
+@inherits LiveComponentBase
+@using FamilyLibrarian.Contracts.Publishing
+@using FamilyLibrarian.Contracts.Realtime
+@using FamilyLibrarian.Web.Client.Delivery
+@using FamilyLibrarian.Web.Client.Realtime
+@inject LibraryPublishingApiClient PublishingApi
+
+@* Completed publishing, below the current work. Everything here is finished (available, delivered, received, sent or cancelled);
+   anything failed, held, waiting or unknown stays in the current work above and is never filtered or paged by these controls. *@
+<section aria-labelledby="publishing-history-heading" data-publishing-history>
+    <MudText Typo="Typo.h5" Class="mb-1" id="publishing-history-heading">Publishing history</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Finished publishing, newest first. Failures and anything still waiting or held stay in the current work above,
+        whatever is chosen here.
+    </MudText>
+
+    <div role="search" aria-label="Filter publishing history">
+        <MudGrid Spacing="2" Class="mb-2">
+            <MudItem xs="12" sm="6" md="3">
+                <MudSelect T="string" Label="Destination" Value="destination" ValueChanged="ChangeDestinationAsync">
+                    <MudSelectItem Value="@string.Empty">All destinations</MudSelectItem>
+                    <MudSelectItem Value="@PublishingHistoryQuery.Cwa">Ebooks → CWA</MudSelectItem>
+                    <MudSelectItem Value="@PublishingHistoryQuery.Audiobookshelf">Audiobooks → Audiobookshelf</MudSelectItem>
+                    <MudSelectItem Value="@PublishingHistoryQuery.Kindle">Ebooks → Kindle</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="3">
+                <MudSelect T="string" Label="Status" Value="status" ValueChanged="ChangeStatusAsync">
+                    <MudSelectItem Value="@string.Empty">Any status</MudSelectItem>
+                    @foreach (var option in StatusOptions)
+                    {
+                        <MudSelectItem Value="@option.Value">@option.Label</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="8" md="4">
+                <MudTextField T="string" Label="Title" Value="title" ValueChanged="ChangeTitleAsync" DebounceInterval="400"
+                              Immediate="true" Clearable="true" MaxLength="200"
+                              Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" />
+            </MudItem>
+            <MudItem xs="12" sm="4" md="2">
+                <MudSelect T="int" Label="Per page" Value="pageSize" ValueChanged="ChangePageSizeAsync">
+                    @foreach (var size in PublishingHistoryQuery.PageSizes)
+                    {
+                        <MudSelectItem Value="@size">@size</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+        </MudGrid>
+    </div>
+
+    @if (loadFailed)
+    {
+        <MudAlert Severity="Severity.Error">We could not load the publishing history.</MudAlert>
+    }
+    else if (history is null)
+    {
+        <MudProgressCircular Indeterminate="true" aria-label="Loading the publishing history" />
+    }
+    else
+    {
+        <MudText Typo="Typo.body2" Class="mb-2" role="status" aria-live="polite" data-history-summary>@Summary</MudText>
+        @if (history.Items.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Class="mb-3">@EmptyMessage</MudAlert>
+        }
+        else
+        {
+            <MudStack Spacing="3" Class="mb-3">
+                @foreach (var item in history.Items)
+                {
+                    @if (item.LibraryImport is { } import)
+                    {
+                        <MudPaper Class="pa-4" Elevation="1" data-history-destination="@item.Destination">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                                <MudLink Href="@($"admin/requests/{import.RequestId}")">
+                                    <MudText Typo="Typo.h6">@import.WorkTitle</MudText>
+                                </MudLink>
+                                <MudSpacer />
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">CWA</MudChip>
+                                <MudChip T="string" Size="Size.Small" Color="@MediaTypeVisuals.LibraryImportColor(import.Status)">@import.Status</MudChip>
+                            </MudStack>
+                            <MudText Typo="Typo.body2" Class="mt-1">
+                                @import.OriginalFilename — @FinishedText(import.CompletedAtUtc ?? import.CreatedAtUtc)
+                                @if (!string.IsNullOrWhiteSpace(import.ExternalBookId))
+                                {
+                                    <span> — CWA book id @import.ExternalBookId</span>
+                                }
+                            </MudText>
+                        </MudPaper>
+                    }
+                    else if (item.Delivery is { } delivery)
+                    {
+                        <MudPaper Class="pa-4" Elevation="1" data-history-destination="@item.Destination">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                                <MudLink Href="@($"admin/requests/{delivery.RequestId}")">
+                                    <MudText Typo="Typo.h6">@delivery.WorkTitle</MudText>
+                                </MudLink>
+                                <MudSpacer />
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">Audiobookshelf</MudChip>
+                                <MudChip T="string" Size="Size.Small" Color="@MediaTypeVisuals.AudiobookshelfDeliveryColor(delivery.Status)">@MediaTypeVisuals.AudiobookshelfDeliveryLabel(delivery.Status)</MudChip>
+                            </MudStack>
+                            <MudText Typo="Typo.body2" Class="mt-1">
+                                @delivery.OriginalFilename — @FinishedText(delivery.CompletedAtUtc ?? delivery.CreatedAtUtc)
+                                @if (!string.IsNullOrWhiteSpace(delivery.ExternalItemUrl))
+                                {
+                                    <span> — <MudLink Href="@delivery.ExternalItemUrl" Target="_blank" rel="noopener noreferrer">Open in Audiobookshelf</MudLink></span>
+                                }
+                                else if (!string.IsNullOrWhiteSpace(delivery.ExternalItemId))
+                                {
+                                    <span> — Audiobookshelf item @delivery.ExternalItemId</span>
+                                }
+                            </MudText>
+                        </MudPaper>
+                    }
+                    else if (item.DeliveryAttempt is { } attempt)
+                    {
+                        <div @key="attempt.Id" data-history-destination="@item.Destination">
+                            <KindleAttemptCard Attempt="attempt" History="item.Attempts" Busy="Busy" Retry="Retry" />
+                        </div>
+                    }
+                }
+            </MudStack>
+
+            @if (history.TotalCount > history.PageSize)
+            {
+                <MudPagination Count="PageCount" Selected="history.Page" SelectedChanged="ChangePageAsync"
+                               ShowFirstButton="true" ShowLastButton="true" Class="d-flex justify-center mb-3"
+                               aria-label="Publishing history pages" />
+            }
+        }
+    }
+</section>
+
+@code {
+    private PublishingHistoryResponse? history;
+    private bool loadFailed;
+    private string destination = string.Empty;
+    private string status = string.Empty;
+    private string title = string.Empty;
+    private int pageSize = PublishingHistoryQuery.DefaultPageSize;
+    private int page = 1;
+    private int loadVersion;
+
+    /// <summary>True while a publishing action on the page is being sent, so a second click cannot overlap the first.</summary>
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Sends a Kindle retry or resend; <c>true</c> when the host accepted it.</summary>
+    [Parameter, EditorRequired] public Func<Guid, bool, Task<bool>> Retry { get; set; } = null!;
+
+    private sealed record StatusOption(string Value, string Label, string Destination);
+
+    private static readonly StatusOption[] AllStatusOptions =
+    [
+        new(PublishingHistoryQuery.Available, "Available", PublishingHistoryQuery.Cwa),
+        new(PublishingHistoryQuery.Delivered, "Delivered", PublishingHistoryQuery.Audiobookshelf),
+        new(PublishingHistoryQuery.Received, MediaTypeVisuals.KindleLabel("Submitted", "Confirmed"), PublishingHistoryQuery.Kindle),
+        new(PublishingHistoryQuery.SentUnconfirmed, MediaTypeVisuals.KindleLabel("Submitted", "Unconfirmed"), PublishingHistoryQuery.Kindle),
+        new(PublishingHistoryQuery.Cancelled, MediaTypeVisuals.KindleLabel("Cancelled"), PublishingHistoryQuery.Kindle)
+    ];
+
+    /// <summary>The statuses that can occur for the chosen destination; with all destinations, each says whose it is.</summary>
+    private IEnumerable<StatusOption> StatusOptions => destination.Length == 0
+        ? AllStatusOptions.Select(option => option with { Label = $"{option.Label} ({DestinationName(option.Destination)})" })
+        : AllStatusOptions.Where(option => option.Destination == destination);
+
+    private int PageCount => history is null ? 1 : Math.Max(1, (history.TotalCount + history.PageSize - 1) / history.PageSize);
+
+    private bool Filtered => destination.Length > 0 || status.Length > 0 || title.Trim().Length > 0;
+
+    private string Summary
+    {
+        get
+        {
+            if (history is null || history.TotalCount == 0)
+            {
+                return Filtered ? "No finished publishing matches these filters." : "No finished publishing yet.";
+            }
+
+            var first = ((history.Page - 1) * history.PageSize) + 1;
+            var last = first + history.Items.Count - 1;
+            var records = history.TotalCount == 1 ? "record" : "records";
+            return $"Showing {first}–{last} of {history.TotalCount} {records}{(Filtered ? " matching these filters" : string.Empty)}.";
+        }
+    }
+
+    private string EmptyMessage => Filtered
+        ? "Nothing in the history matches these filters. Failed or waiting items are not part of the history; they are listed above."
+        : "Nothing has finished publishing yet.";
+
+    private static string DestinationName(string value) => value switch
+    {
+        PublishingHistoryQuery.Cwa => "CWA",
+        PublishingHistoryQuery.Audiobookshelf => "Audiobookshelf",
+        _ => "Kindle"
+    };
+
+    private static string FinishedText(DateTimeOffset at) => $"finished {at.ToLocalTime():g}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Observe(LiveUpdateTopics.Publishing, ReloadAsync);
+        await RefreshLiveAsync();
+    }
+
+    /// <summary>Loads the page again with the filters as they are now, e.g. after a resend. A newer request replaces an older one still in flight.</summary>
+    public async Task ReloadAsync()
+    {
+        var version = ++loadVersion;
+        try
+        {
+            var result = await PublishingApi.GetHistoryAsync(destination, status, title.Trim(), page, pageSize);
+            if (version != loadVersion) return;
+            history = result;
+            page = result.Page;
+            loadFailed = false;
+        }
+        catch (HttpRequestException)
+        {
+            if (version == loadVersion) loadFailed = true;
+        }
+    }
+
+    private Task ChangeDestinationAsync(string value)
+    {
+        destination = value ?? string.Empty;
+        // A status the new destination never has would match nothing, so it is dropped rather than left silently filtering.
+        if (status.Length > 0 && destination.Length > 0 && !StatusOptions.Any(option => option.Value == status)) status = string.Empty;
+        return FirstPageAsync();
+    }
+
+    private Task ChangeStatusAsync(string value)
+    {
+        status = value ?? string.Empty;
+        return FirstPageAsync();
+    }
+
+    private Task ChangeTitleAsync(string? value)
+    {
+        title = value ?? string.Empty;
+        return FirstPageAsync();
+    }
+
+    private Task ChangePageSizeAsync(int value)
+    {
+        pageSize = value;
+        return FirstPageAsync();
+    }
+
+    private Task ChangePageAsync(int value)
+    {
+        page = value;
+        return ReloadAsync();
+    }
+
+    /// <summary>Any change to the filters or the page size starts again at the first page.</summary>
+    private Task FirstPageAsync()
+    {
+        page = 1;
+        return ReloadAsync();
+    }
+}

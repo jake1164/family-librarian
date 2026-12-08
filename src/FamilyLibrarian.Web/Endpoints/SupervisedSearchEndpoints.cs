@@ -1,4 +1,5 @@
 using FamilyLibrarian.Application.Acquisition;
+using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Contracts.Acquisition;
 
 namespace FamilyLibrarian.Web.Endpoints;
@@ -22,24 +23,31 @@ internal static class SupervisedSearchEndpoints
     }
 
     private static async Task<IResult> GetAsync(
-        Guid requestId, SupervisedSearchService service, CancellationToken cancellationToken) =>
-        await service.GetOverviewAsync(requestId, cancellationToken) is { } overview
-            ? Results.Ok(ToResponse(overview))
+        Guid requestId, SupervisedSearchService service, ProviderBrowserLinks links, CancellationToken cancellationToken)
+    {
+        await links.LoadAsync(cancellationToken);
+        return await service.GetOverviewAsync(requestId, cancellationToken) is { } overview
+            ? Results.Ok(ToResponse(requestId, overview, links))
             : Results.NotFound();
+    }
 
     private static async Task<IResult> SearchNowAsync(
-        Guid requestId, Guid formatId, SupervisedSearchService service, CancellationToken cancellationToken) =>
-        await service.SearchNowAsync(requestId, formatId, cancellationToken) switch
+        Guid requestId, Guid formatId, SupervisedSearchService service, ProviderBrowserLinks links,
+        CancellationToken cancellationToken)
+    {
+        var outcome = await service.SearchNowAsync(requestId, formatId, cancellationToken);
+        return outcome switch
         {
-            SupervisedSearchNowOutcome.Searched =>
-                Results.Ok(ToResponse((await service.GetOverviewAsync(requestId, cancellationToken))!)),
+            SupervisedSearchNowOutcome.Searched => await GetAsync(requestId, service, links, cancellationToken),
             SupervisedSearchNowOutcome.NotFound => Results.NotFound(),
             SupervisedSearchNowOutcome.NotWanted => Results.Conflict(
                 new { message = "That format is no longer waiting for a copy." }),
             _ => Results.Conflict(new { message = "No source is set up for supervised searches." })
         };
+    }
 
-    private static SupervisedSearchResponse ToResponse(SupervisedSearchOverview overview) => new(
+    private static SupervisedSearchResponse ToResponse(
+        Guid requestId, SupervisedSearchOverview overview, ProviderBrowserLinks links) => new(
         overview.Available,
         [.. overview.Formats.Select(format => new SupervisedFormatResponse(
             format.RequestFormatId,
@@ -49,13 +57,27 @@ internal static class SupervisedSearchEndpoints
                 source.ProviderId,
                 source.ProviderName,
                 source.CompletedAtUtc,
-                source.Error,
+                links.Text(source.ProviderId, source.Error, ProviderBrowserLinks.WithheldText),
                 source.NextAttemptAtUtc,
                 source.CanRequest,
-                [.. source.Candidates.Select(candidate => new SupervisedCandidateResponse(
-                    candidate.ProviderResultId, candidate.Title, candidate.Author, candidate.ReleaseName,
-                    candidate.Format, candidate.Language, candidate.SizeBytes, candidate.MatchBasis,
-                    candidate.ReleaseConcern, candidate.InspectionUri, candidate.SourceSummary,
-                    candidate.RequiresApproval, candidate.Availability, candidate.Reason, candidate.CostState,
-                    candidate.CostSummary, candidate.CostBytes))]))]))]);
+                [.. source.Candidates.Select(candidate => ToCandidate(requestId, format, source, candidate, links))]))]))]);
+
+    private static SupervisedCandidateResponse ToCandidate(
+        Guid requestId, SupervisedFormatOverview format, SupervisedSourceOverview source,
+        SupervisedCandidate candidate, ProviderBrowserLinks links)
+    {
+        var id = source.ProviderId;
+        return new SupervisedCandidateResponse(
+            candidate.ProviderResultId, links.Text(id, candidate.Title, "Source copy")!, links.Text(id, candidate.Author),
+            links.Text(id, candidate.ReleaseName), links.Text(id, candidate.Format), links.Text(id, candidate.Language),
+            candidate.SizeBytes, candidate.MatchBasis, links.Text(id, candidate.ReleaseConcern),
+            links.Project(id, source.RegistrationId, candidate.ProviderResultId, candidate.InspectionUri,
+                ProviderBrowserLinkEndpoints.SupervisedPath(requestId, format.RequestFormatId, source.RegistrationId,
+                    candidate.ProviderResultId)),
+            links.Text(id, candidate.SourceSummary), candidate.RequiresApproval,
+            candidate.Availability ?? nameof(ProviderCandidateAvailability.Unknown),
+            links.Text(id, candidate.Reason, ProviderBrowserLinks.WithheldText), candidate.CostState,
+            links.Text(id, candidate.CostSummary, ProviderBrowserLinks.WithheldText), candidate.CostBytes,
+            candidate.InspectionUri is not null && links.IsRestricted(id), candidate.CostObservedAtUtc);
+    }
 }

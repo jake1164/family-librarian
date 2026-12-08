@@ -9,7 +9,11 @@ public sealed record PublishingConnectionTestResponse(
     bool Succeeded,
     string Message,
     bool RequiresSftpHostKeyTrust = false,
-    string? SftpHostKeyFingerprint = null);
+    string? SftpHostKeyFingerprint = null,
+    IReadOnlyList<PublishingReadinessCheckResponse>? Checks = null);
+
+/// <summary>One named readiness result: Passed, Failed, Unverified or NotChecked, with what it means.</summary>
+public sealed record PublishingReadinessCheckResponse(string Capability, string Result, string Detail);
 
 public sealed record TrustSftpHostKeyRequest(string Fingerprint);
 
@@ -51,7 +55,8 @@ public sealed record CwaSettingsResponse(
     bool IsEreaderDeliveryEnabled = false,
     PublishingCapabilityHealthResponse? IngestHealth = null,
     PublishingCapabilityHealthResponse? OpdsHealth = null,
-    PublishingCapabilityHealthResponse? EreaderHealth = null);
+    PublishingCapabilityHealthResponse? EreaderHealth = null,
+    IReadOnlyList<PublishingReadinessCheckResponse>? Readiness = null);
 
 public sealed record SetCwaSettingsRequest(
     string TransportMode,
@@ -103,7 +108,8 @@ public sealed record AudiobookshelfSettingsResponse(
     DateTimeOffset? ApiTokenSetAtUtc,
     DateTimeOffset? LastTestedAtUtc,
     bool? LastTestSucceeded,
-    string? LastTestMessage);
+    string? LastTestMessage,
+    IReadOnlyList<PublishingReadinessCheckResponse>? Readiness = null);
 
 public sealed record SetAudiobookshelfSettingsRequest(
     string? BaseUrl, string? PublicUrl, string? LibraryId, string? FolderId);
@@ -142,6 +148,8 @@ public sealed record LibraryImportResponse(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? CompletedAtUtc);
 
+public sealed record LinkAudiobookshelfItemRequest(string? ItemId, bool Confirmed);
+
 public sealed record AudiobookshelfDeliveryResponse(
     Guid Id,
     Guid RequestId,
@@ -152,7 +160,8 @@ public sealed record AudiobookshelfDeliveryResponse(
     string? ExternalItemId,
     string? FailureReason,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset? CompletedAtUtc);
+    DateTimeOffset? CompletedAtUtc,
+    string? ExternalItemUrl = null);
 
 public sealed record DeliveryAttemptResponse(
     Guid Id,
@@ -186,3 +195,43 @@ public sealed record PublishingQueueResponse(
     IReadOnlyList<LibraryImportResponse> LibraryImports,
     IReadOnlyList<AudiobookshelfDeliveryResponse> Deliveries,
     IReadOnlyList<DeliveryAttemptResponse> DeliveryAttempts);
+
+/// <summary>
+/// One finished publishing record in the history. <see cref="Destination"/> says which of the three destination fields is set;
+/// for a Kindle send <see cref="Attempts"/> holds every attempt of the delivery, newest first, and
+/// <see cref="DeliveryAttempt"/> is the latest.
+/// </summary>
+public sealed record PublishingHistoryItemResponse(
+    string Destination,
+    LibraryImportResponse? LibraryImport,
+    AudiobookshelfDeliveryResponse? Delivery,
+    DeliveryAttemptResponse? DeliveryAttempt,
+    IReadOnlyList<DeliveryAttemptResponse> Attempts);
+
+/// <summary>One page of the publishing history. <see cref="TotalCount"/> counts every record the filter matches, not just this page.</summary>
+public sealed record PublishingHistoryResponse(
+    IReadOnlyList<PublishingHistoryItemResponse> Items,
+    int TotalCount,
+    int Page,
+    int PageSize);
+
+/// <summary>
+/// The words the history's filters and page sizes use on the wire. The host validates against the same lists, so a value
+/// the page can offer is a value the host accepts.
+/// </summary>
+public static class PublishingHistoryQuery
+{
+    public const string Cwa = "Cwa";
+    public const string Audiobookshelf = "Audiobookshelf";
+    public const string Kindle = "Kindle";
+
+    public const string Available = "Available";
+    public const string Delivered = "Delivered";
+    public const string Received = "Received";
+    public const string SentUnconfirmed = "SentUnconfirmed";
+    public const string Cancelled = "Cancelled";
+
+    public const int DefaultPageSize = 25;
+
+    public static IReadOnlyList<int> PageSizes { get; } = [25, 50, 100];
+}

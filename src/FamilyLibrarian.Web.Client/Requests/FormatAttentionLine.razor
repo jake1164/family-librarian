@@ -1,0 +1,56 @@
+@* One requested format that needs an administrator: why, what is behind it, and the supported action. The server decides
+   the reason (RequestFormatLifecycle); this only draws it. Color means status and the icon means media type, as in
+   docs/07-ui-conventions.md. *@
+
+@if (Format.Attention is { State: "Administrator" } attention)
+{
+    <div class="format-attention-line" data-attention-reason="@attention.Reason" data-media-type="@Format.MediaType">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+            <FormatStatusChip MediaType="@Format.MediaType" Status="@Format.Status" ProgressCode="@Format.ProgressCode"
+                              ProgressDescription="@Format.ProgressDescription" ExternalActionUri="@Format.ExternalActionUri" />
+            <MudText Typo="Typo.body2">@attention.AdminText</MudText>
+            @if (ShowAction)
+            {
+                <MudButton Href="@ActionHref" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning">@ActionLabel</MudButton>
+            }
+        </MudStack>
+        @if (attention.BlockedCandidateCount > 0 && attention.BlockedReasons.Count > 0)
+        {
+            <MudText Typo="Typo.caption">
+                @attention.BlockedCandidateCount blocked by policy: @string.Join(" · ", attention.BlockedReasons)
+            </MudText>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid RequestId { get; set; }
+
+    [Parameter, EditorRequired]
+    public BookRequestFormatResponse Format { get; set; } = null!;
+
+    /// <summary>False on the request's own page, where the action is already the section below.</summary>
+    [Parameter]
+    public bool ShowAction { get; set; } = true;
+
+    private string ActionLabel => Format.Attention?.Reason switch
+    {
+        "Approval" => "Review candidates",
+        "PublishingFailure" => "Retry publishing",
+        "ReadinessAction" when Format.ProgressCode == "AwaitingProviderAction" => "Open provider interactions",
+        "ReadinessAction" => "Open request",
+        _ => "Review request"
+    };
+
+    // The publishing queue is where an existing artifact is retried; a source step is taken in the provider interactions
+    // queue; everything else is decided on the request itself.
+    private string ActionHref => Format.Attention?.Reason switch
+    {
+        "Approval" => $"admin/requests/{RequestId}#supervised-copies",
+        "PublishingFailure" => "admin/publishing",
+        "ReadinessAction" when Format.ProgressCode == "AwaitingProviderAction" => "admin/provider-interactions",
+        "ReadinessAction" when Format.ProgressCode == "ApprovedHeldAction" => $"admin/requests/{RequestId}#provider-approval",
+        _ => $"admin/requests/{RequestId}"
+    };
+}

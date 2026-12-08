@@ -240,8 +240,13 @@ and catalog credentials under **CWA catalog / OPDS**. The publishing switch
 requires saved ingest and OPDS settings and a passing combined check. Each
 section saves only its own fields and credentials. Ingest, OPDS and Kindle
 have independent check results and timestamps; changing a connection or
-credential invalidates the checks that depend on it. An ingest write check
-does not prove that a book imported, and an OPDS check does not test Kindle.
+credential invalidates the checks that depend on it. The ingest check, which
+runs when you save, enable, open the page and on the periodic health pass, only
+reads: it reaches the destination, signs in and opens the ingest folder, and it
+never writes to it, so permission to add files stays **Unverified**. **Test write
+access** is the one check that writes (a small temporary file, removed again) and
+runs only when an administrator presses it. Neither an ingest check nor a write
+probe proves that a book imported, and an OPDS check does not test Kindle.
 
 Audiobookshelf is the initial permanent audiobook store. Back up its persistent
 configuration and library volumes separately from PostgreSQL, and test their
@@ -320,6 +325,31 @@ upgrade path from the M5 request-workflow schema to the current schema. As with
 all EF Core migrations, do not downgrade a production database casually: a
 rollback executes migration `Down` operations and may lose data. See
 [Microsoft's migration deployment guidance](https://learn.microsoft.com/ef/core/managing-schemas/migrations/applying).
+
+### Upgrading to Alpha 7.7
+
+1. Record the current image tags and take matching backups of PostgreSQL and any
+   companion provider's database, configuration and staged files. Keep existing
+   downloader jobs and seeding data in place.
+2. Upgrade Family Librarian before or together with the reviewed companion
+   provider. Alpha 7.7 recognizes an explicit provider policy refusal during
+   acquisition submission. Verify each service's health and inspect existing
+   approvals and deliveries after migration.
+3. Before enabling persistent approvals, verify the provider's shared check
+   budget and account grouping. Check approval, withdrawal and recovery in both
+   applications. Automatic account capacity is a provider setting that starts
+   off for saved-session connections.
+4. Enable restricted candidate inspection links only after verifying the actual
+   browser ingress, trusted reverse proxy and client ranges. Test an allowed
+   network and a denied network. Native release actions and direct provider job
+   shortcuts are deferred for this release.
+
+The PostgreSQL migrations add publishing diagnostics and upload context, provider
+withdrawal and approval state, reviewed release and account information, and
+browser-link settings. If a rollback is needed, pause new acquisitions and
+publishing, reconcile any submissions or uploads made since the backup, and use
+the previous immutable images with the matching pre-upgrade backups. Restore
+PostgreSQL to an empty database using [Restore a backup](#restore-a-backup).
 
 ### Catalog evidence migration
 
@@ -656,6 +686,45 @@ latest one. Repeated retry commands on an old attempt cannot create another send
 | Send outcome unknown | Submission may have succeeded. Check receipt and CWA activity before choosing a resend and confirming the possible duplicate (**Resend to Kindle** in Publishing activity). This state never automatically retries. |
 | Cancelled / Superseded | No send will be resumed from that row. Inspect the latest attempt and current target/account/participation settings. |
 
+#### Audiobookshelf deliveries that need review
+
+A delivery is **Needs review** when an upload may have reached Audiobookshelf but the answer was lost (a timeout, a dropped
+connection, a server error) or could not be trusted. Nothing is uploaded again by itself. **Recheck** looks for the item in the
+library, and only an item stored in exactly the folder that upload created, in the library and folder it was sent to, counts: the
+same title elsewhere does not. If the server address, library or upload folder has been changed since, or the title or author
+contains characters Audiobookshelf may rewrite in a folder name, or the library listing cannot be read completely, the delivery stays
+held and says why; restore the original destination and Recheck, or check Audiobookshelf yourself. A delivery recorded before the
+upload's destination was kept (an older "uploading" row) is held the same way. **Retry publishing…** uploads again only after you
+confirm a possible duplicate, only to the original destination, and only if the library is read completely and holds no such item.
+
+Use **Check upload status** on an uploading row to check for an interrupted upload. For **Needs review**, use **Link existing
+audiobook** when you have found the correct edition in Audiobookshelf. Copy the item ID from its address and confirm you checked
+the edition. FL reads that specific item and checks the destination library and folder, playable audio, title, author and accepted
+language before marking the delivery complete. For an older delivery without a recorded upload destination, FL uses the currently
+configured library and folder. If the item cannot be verified, the delivery stays held and the trusted files are retained. Linking
+an item sends no upload to Audiobookshelf.
+
+Only one publisher may work on an asset or bundle at a time, across hosts that share the database: an upload in progress on another
+host is left alone, and an "uploading" delivery nobody is working on is held for review rather than guessed at. This uses a
+PostgreSQL session lock, so the application must connect to PostgreSQL directly (a transaction-mode connection pooler such as
+PgBouncer does not keep it). If the database connection is lost during an upload, the delivery can be held for review while the
+upload finishes; Recheck then finds it.
+
+**Publishing activity** has two parts. **Current work** lists everything not yet
+resolved, in full and never paged or filtered: a CWA import that is not yet
+available, an Audiobookshelf delivery that is waiting, failed or held for review,
+and a Kindle delivery whose latest attempt is waiting, failed, of unknown outcome
+or reported missing. **Publishing history** lists finished publishing below it,
+newest first, 25 records per page with 25, 50 and 100 as the choices, and can be
+filtered by destination, status (Available, Delivered, Received, Sent — receipt
+unconfirmed, Cancelled) and title. The host counts, filters and pages in the
+database, so a long history costs one page, not the whole table. Paging and
+filtering only change what is shown: nothing is deleted or hidden from current
+work, and the retention of publishing records is unchanged. A Kindle send CWA
+accepted whose arrival nobody has confirmed counts as finished, so it is found in
+the history (filter **Sent — receipt unconfirmed**, or search its title), where
+**Resend to Kindle** remains available.
+
 In **Publishing activity → Ebooks → Kindle**, administrators see the stored book
 title (or library reference for older untitled rows), recipient identity, attempt
 number, submission and receipt states, receipt time, supersession and automatic
@@ -836,6 +905,16 @@ container) is silently ignored rather than trusted by default. Do not point
 this at a network wider than the actual proxy: any address inside it can then
 spoof its own client IP into request logs and the invitation rate limiter's
 per-caller partitioning.
+
+Browser networks for restricted source inspection are configured separately in
+**Settings → Sources → Browser link settings**. Enter the actual administrator
+browser IPv4 or IPv6 CIDRs, enable the restriction on the intended registration,
+and review its exact inspection page prefix. Empty browser ranges keep restricted
+links closed. Behind a reverse proxy the gate accepts one forwarded client IP
+from a known immediate proxy, which must replace the inbound client header with
+the address it observes. Verify the ingress and direct-access paths before
+enabling this policy. The check uses the client address FL sees and cannot
+establish which route the browser uses for external traffic.
 
 Set `RemoteView__AllowedOrigins__0` (and `__1`, `__2`, ... for more than one)
 to this deployment's own public HTTPS origin(s) before enabling any

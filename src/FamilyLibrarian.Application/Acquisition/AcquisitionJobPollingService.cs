@@ -41,17 +41,13 @@ public sealed class AcquisitionJobPollingService(
     ISecurityEvaluationRepository? assets = null,
     IDecisionOutcomeRecorder? outcomes = null,
     ProviderJobEventRecorder? providerEvents = null,
-    Notifications.NotificationService? notifications = null)
+    Notifications.NotificationService? notifications = null,
+    ProviderJobWithdrawalService? withdrawals = null)
 {
     private const int BatchSize = 25;
     private static readonly TimeSpan DiskSpaceRecheckDelay = TimeSpan.FromMinutes(15);
 
-    private static string FormatBytes(long bytes) => bytes switch
-    {
-        >= 1L << 30 => $"{bytes / (double)(1L << 30):0.##} GiB",
-        >= 1L << 20 => $"{bytes / (double)(1L << 20):0.##} MiB",
-        _ => $"{bytes:N0} bytes"
-    };
+    private static string FormatBytes(long bytes) => Formatting.BinarySize.Format(bytes);
 
     public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
     {
@@ -68,6 +64,13 @@ public sealed class AcquisitionJobPollingService(
         if (finished)
         {
             fulfillmentSignal?.Request();
+        }
+
+        // After the due work, so a failure here can never hold ordinary processing back: jobs whose format nobody wants
+        // any more are withdrawn durably, and the pass after this one carries the withdrawal out.
+        if (withdrawals is not null)
+        {
+            await withdrawals.RecordForUndemandedAsync(cancellationToken);
         }
 
         return due.Count;
@@ -97,6 +100,12 @@ public sealed class AcquisitionJobPollingService(
         var provider = await externalProviders.FindAsync(job.ExternalProviderId, cancellationToken);
         if (provider is null)
         {
+            if (job.IsWithdrawalPending && withdrawals is not null)
+            {
+                await withdrawals.AbandonAsync(job, cancellationToken);
+                return;
+            }
+
             await RecordFailureAsync(
                 job, "PROVIDER_INTERNAL_ERROR", "The provider registration no longer exists.",
                 retryable: false, retryAfterSeconds: null, detailsJson: null, wasWaitingForInteraction, cancellationToken);
@@ -107,6 +116,28 @@ public sealed class AcquisitionJobPollingService(
             ? protector.Unprotect(
                 ExternalProviderSecretPurposes.ApiKey, provider.ProtectedApiKey!, provider.ApiKeyFormatVersion)
             : null;
+
+        // This copy was withdrawn, either because it is no longer needed or because an administrator cancelled it.
+        // Reconcile the withdrawal before ordinary polling, timeouts or submission retries.
+        if (job.IsWithdrawalPending && withdrawals is not null)
+        {
+            if (job.ProviderJobId is not null)
+            {
+                await withdrawals.ProcessAsync(job, provider, apiKey, cancellationToken);
+                return;
+            }
+
+            // No provider id: the response to the original request was lost. The ordinary request can create a job, so it
+            // is never replayed for a copy nobody needs; the provider's recovery operation is used instead.
+            using var recoveryReservation = await ProviderAcquisitionSubmissionLock.AcquireAsync(job.Id, cancellationToken);
+            if (await jobs.ReloadAsync(job, cancellationToken) && job.NextPollAtUtc is { } recoveryDue &&
+                recoveryDue <= clock.UtcNow)
+            {
+                await withdrawals.RecoverAsync(job, provider, apiKey, cancellationToken);
+            }
+
+            return;
+        }
 
         if (HasOutlivedItsTimeLimit(job) is { } limit)
         {
@@ -154,11 +185,18 @@ public sealed class AcquisitionJobPollingService(
             {
                 var submission = await client.SubmitAcquireAsync(provider.BaseUrl, apiKey,
                     new ExternalAcquireRequest(job.AcquireRequestId, job.CandidateReference, job.CandidateRevision,
-                        job.AcquireToken, format.MediaType), job.IdempotencyKey, cancellationToken);
+                        job.AcquireToken, format.MediaType, job.AcquireWithdrawalOptIn,
+                        job.PersistentApprovalOptIn), job.IdempotencyKey, cancellationToken);
                 if (submission.Outcome == ProviderAcquireOutcome.CandidateChanged)
                 {
                     await RecordFailureAsync(job, "CANDIDATE_CHANGED", "The candidate changed before acquisition.",
                         false, null, null, wasWaitingForInteraction, cancellationToken);
+                    return;
+                }
+
+                if (submission.Outcome == ProviderAcquireOutcome.PolicyBlocked)
+                {
+                    await RecordPolicyRefusalAsync(job, submission.RefusalMessage, cancellationToken);
                     return;
                 }
                 try
@@ -170,6 +208,15 @@ public sealed class AcquisitionJobPollingService(
                 {
                     await RecordFailureAsync(job, "IDEMPOTENCY_CONFLICT", exception.Message, false, null, null,
                         wasWaitingForInteraction, cancellationToken);
+                    return;
+                }
+
+                // Nobody needs this copy any more (the withdrawal was recorded while the request was in flight). Whatever
+                // state the replay reported, the job's own status and authorization decide how that ends.
+                if (job.IsWithdrawalPending && withdrawals is not null)
+                {
+                    await jobs.SaveChangesAsync(cancellationToken);
+                    await withdrawals.ProcessAsync(job, provider, apiKey, cancellationToken);
                     return;
                 }
 
@@ -223,6 +270,9 @@ public sealed class AcquisitionJobPollingService(
                 wasWaitingForInteraction, cancellationToken);
             return;
         }
+
+        // Whatever this report means for the job, it is now the latest word on which account the job belongs to.
+        job.RecordProviderAccount(status.AccountId, clock.UtcNow);
 
         // The provider's own record of approvals, kept once each even when the job has just ended.
         if (providerEvents is not null)
@@ -351,6 +401,41 @@ public sealed class AcquisitionJobPollingService(
     private static bool EndedBeforeDownload(ProviderAcquisitionJob job, ProviderAuthorizationState? authorization) =>
         !job.IsAutomaticAcquisition && job.IsApprovalFlow && job.FirstRanAtUtc is null &&
         authorization is not (ProviderAuthorizationState.Submitted or ProviderAuthorizationState.Uncertain);
+
+    /// <summary>
+    /// The source refused a saved, still-unsubmitted intent by its own policy (protocol v2 §8's synchronous
+    /// <c>403 POLICY_BLOCKED</c>). It created no job, so the intent is settled now: not polled again, holding nothing.
+    /// This is the same refusal Family Librarian already understands when a search marks the copy blocked — not a failed
+    /// acquisition, an outage or a spent attempt — so it is recorded as found-but-not-requested and the source is left
+    /// alone for a while rather than asked again immediately.
+    /// </summary>
+    private async Task RecordPolicyRefusalAsync(
+        ProviderAcquisitionJob job, string? refusalMessage, CancellationToken cancellationToken)
+    {
+        var now = clock.UtcNow;
+        var reason = CandidatePolicy.BlockedMessage(refusalMessage);
+        if (job.IsPartSetMember && partSetFailures is not null)
+        {
+            // A set cannot complete without this part. The existing abandonment path stops the others and asks a
+            // librarian, which is the only safe outcome once one member can never be acquired.
+            await partSetFailures.FailAsync(job, reason, cancellationToken);
+            attempts.Add(new ProviderAttempt(
+                job.RequestId, job.RequestFormatId, job.ProviderId, ProviderAttemptOutcome.CandidatesFound,
+                $"{reason} The audiobook set was abandoned and the request needs a librarian.", now,
+                nextEligibleCheckAtUtc: null, providerAcquisitionJobId: job.Id));
+        }
+        else
+        {
+            job.Cancel(reason, now, CandidatePolicy.ErrorCode);
+            attempts.Add(new ProviderAttempt(
+                job.RequestId, job.RequestFormatId, job.ProviderId, ProviderAttemptOutcome.CandidatesFound,
+                reason, now, nextEligibleCheckAtUtc: now + CandidatePolicy.RetryCooldown,
+                providerAcquisitionJobId: job.Id));
+        }
+
+        await jobs.SaveChangesAsync(cancellationToken);
+        await attempts.SaveChangesAsync(cancellationToken);
+    }
 
     private async Task RecordApprovalEndedAsync(
         ProviderAcquisitionJob job, string? errorCode, string? message, DateTimeOffset now, CancellationToken cancellationToken)

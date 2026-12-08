@@ -5,7 +5,8 @@ file before proposing, changing, or reviewing code.
 
 ## Technology baseline
 
-- Target the latest stable supported .NET release and its matching latest stable C# language version. At the time this instruction was written, that is `.NET 10` / `net10.0` and `C# 14` (and .NET 10 is an LTS release).
+- Target `.NET 10` / `net10.0` and `C# 14` (an LTS release) until the owner has reviewed the code for a move to a newer .NET. Do not change the target framework, `LangVersion`, `AnalysisLevel`, runtime images or framework package majors as a side effect of other work.
+- Build with the latest stable .NET SDK (currently .NET 11). `global.json` does not pin an SDK version. Running the `net10.0` tests also needs the .NET 10 runtime.
 - Before changing .NET, C#, ASP.NET Core, Blazor, EF Core, Identity, or Docker behavior, consult the current official documentation on Microsoft Learn (`learn.microsoft.com`) and apply the documented security and framework best practices.
 - Build the browser application as Blazor WebAssembly. Keep the ASP.NET Core host/API responsible for PostgreSQL, Identity, OIDC, authorization, metadata-provider credentials, and all other secrets. Client-side authorization is presentation only; every protected operation must be authorized by the host API.
 - Use MudBlazor for application UI components. Preserve accessibility, responsive behavior, and semantic HTML rather than relying on visual components alone.

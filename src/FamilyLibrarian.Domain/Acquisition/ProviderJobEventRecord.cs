@@ -20,7 +20,8 @@ public sealed class ProviderJobEventRecord
         Guid providerAcquisitionJobId, Guid requestId, Guid requestFormatId, string providerId, string providerEventId,
         DateTimeOffset occurredAtUtc, string type, string? origin, string? actionId, bool? allowsCost,
         bool? acknowledged, string? shownCostState, string? shownCostSummary, string? observedCostState,
-        string? observedCostSummary, IReadOnlyList<string> warnings, string? message, DateTimeOffset recordedAtUtc)
+        string? observedCostSummary, IReadOnlyList<string> warnings, string? message, DateTimeOffset recordedAtUtc,
+        DateTimeOffset? observedCostAtUtc = null)
     {
         if (providerAcquisitionJobId == Guid.Empty || requestId == Guid.Empty || requestFormatId == Guid.Empty)
         {
@@ -44,6 +45,7 @@ public sealed class ProviderJobEventRecord
         ShownCostSummary = Limit(shownCostSummary, MaximumTextLength);
         ObservedCostState = Limit(observedCostState, MaximumShortLength);
         ObservedCostSummary = Limit(observedCostSummary, MaximumTextLength);
+        ObservedCostAtUtc = observedCostAtUtc;
         WarningsText = warnings.Count == 0 ? null : Limit(string.Join('\n', warnings), MaximumWarningsLength);
         Message = Limit(message, MaximumTextLength);
         RecordedAtUtc = recordedAtUtc;
@@ -83,6 +85,9 @@ public sealed class ProviderJobEventRecord
     public string? ObservedCostState { get; private set; }
 
     public string? ObservedCostSummary { get; private set; }
+
+    /// <summary>When the provider says that cost was read, which is not when the check was attempted.</summary>
+    public DateTimeOffset? ObservedCostAtUtc { get; private set; }
 
     /// <summary>The warnings shown with the choice, one per line.</summary>
     public string? WarningsText { get; private set; }

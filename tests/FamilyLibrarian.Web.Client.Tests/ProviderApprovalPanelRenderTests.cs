@@ -5,6 +5,7 @@ using FamilyLibrarian.Contracts.Acquisition;
 using FamilyLibrarian.Web.Client.Acquisition;
 using FamilyLibrarian.Web.Client.Authentication;
 using FamilyLibrarian.Web.Client.Pages.Admin;
+using FamilyLibrarian.Web.Client.Requests;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,8 +46,7 @@ public sealed class ProviderApprovalPanelRenderTests
         Assert.IsFalse(Regex.IsMatch(html, @"type=""checkbox""[^>]*\schecked"), "Nothing is preselected.");
         // So neither choice can be sent yet.
         Assert.AreEqual(2, Regex.Count(html, @"<button[^>]*\sdisabled"));
-        StringAssert.Contains(html, "rel=\"noopener noreferrer\"");
-        StringAssert.Contains(html, "Open the item page");
+        Assert.IsFalse(html.Contains("<a ", StringComparison.Ordinal), "A source's own pages are not linked from an approval.");
         StringAssert.Contains(html, "Cancel this copy");
     }
 
@@ -97,21 +97,6 @@ public sealed class ProviderApprovalPanelRenderTests
         StringAssert.Contains(html, "The acquisition queue is paused. Resume it before approving.");
         Assert.AreEqual(2, Regex.Count(html, @"<button[^>]*\sdisabled"));
         Assert.IsTrue(Regex.IsMatch(html, @"type=""checkbox""[^>]*\sdisabled|disabled[^>]*type=""checkbox"""), html);
-    }
-
-    [TestMethod]
-    [DataRow("javascript:alert(1)")]
-    [DataRow("https://source.example.test/item?download=1")]
-    [DataRow("https://user:pass@source.example.test/item")]
-    [DataRow("https://source.example.test/item#part")]
-    public async Task ALinkThatBreaksTheRulesIsNotShown(string url)
-    {
-        var offer = Offer() with { Link = new ProviderApprovalLinkResponse(url, "Open it") };
-
-        var html = await RenderAsync(new ProviderApprovalsResponse([offer], []));
-
-        Assert.IsFalse(html.Contains("Open it", StringComparison.Ordinal), html);
-        Assert.IsFalse(html.Contains("javascript:", StringComparison.OrdinalIgnoreCase));
     }
 
     [TestMethod]
@@ -180,7 +165,6 @@ public sealed class ProviderApprovalPanelRenderTests
                 "allow-cost", "Download now and count it", true, "Incurred", "Counts up to 1.2 GB.", SourceWarnings,
                 "I accept that up to 1.2 GB may count against my allowance.")
         ],
-        new ProviderApprovalLinkResponse("https://source.example.test/items/abc", "Open the item page"),
         null, null, null, true, null, false);
 
     private static ProviderApprovalActionResponse Action(
@@ -195,6 +179,8 @@ public sealed class ProviderApprovalPanelRenderTests
             .AddSingleton<NavigationManager, StubNavigation>()
             .AddSingleton(new ProviderApprovalApiClient(http, antiforgery))
             .AddSingleton(new ProviderInteractionsApiClient(http, antiforgery))
+            .AddSingleton(new AdminRequestsApiClient(http, antiforgery))
+            .AddSingleton(new MediaAssetsApiClient(http, antiforgery))
             .BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);
         return await renderer.Dispatcher.InvokeAsync(async () =>

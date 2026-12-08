@@ -56,7 +56,8 @@ public sealed class CatalogEvidenceMigrationTests
     [
         "providers.provider_catalogs", "conversation.settings", "communications.setup_guidance_settings",
         "acquisition.charges", "acquisition.control_settings", "acquisition.user_allowances",
-        "acquisition.supervised_searches", "acquisition.provider_job_events"
+        "acquisition.supervised_searches", "acquisition.provider_job_events",
+        "providers.browser_link_settings", "providers.browser_network_settings"
     ];
 
     /// <summary>

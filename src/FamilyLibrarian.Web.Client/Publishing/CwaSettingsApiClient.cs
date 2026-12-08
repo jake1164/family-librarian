@@ -85,6 +85,14 @@ public sealed class CwaSettingsApiClient(HttpClient httpClient, AntiforgeryToken
         CancellationToken cancellationToken = default) =>
         TestAsync("test", payload: null, cancellationToken);
 
+    /// <summary>
+    /// Writes a temporary file into the saved ingest folder and removes it again. The only call that writes there, so it is
+    /// made only from the explicit Test write access button.
+    /// </summary>
+    public Task<PublishingConnectionTestResponse?> TestIngestWriteAsync(
+        CancellationToken cancellationToken = default) =>
+        TestAsync("test-ingest-write", payload: null, cancellationToken);
+
     public Task<PublishingConnectionTestResponse?> TestIngestAsync(
         TestCwaIngestRequest request,
         CancellationToken cancellationToken = default) =>

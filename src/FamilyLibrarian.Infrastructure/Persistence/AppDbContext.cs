@@ -171,6 +171,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<OidcSettings> OidcSettings => Set<OidcSettings>();
 
+    public DbSet<ProviderBrowserNetworkSettings> ProviderBrowserNetworks => Set<ProviderBrowserNetworkSettings>();
+
+    public DbSet<ProviderBrowserLinkSettings> ProviderBrowserLinks => Set<ProviderBrowserLinkSettings>();
+
     public DbSet<ExternalProvider> ExternalProviders => Set<ExternalProvider>();
 
 
@@ -1123,6 +1127,26 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(setting => setting.Version).HasColumnName("xmin").IsRowVersion();
         });
 
+        builder.Entity<ProviderBrowserNetworkSettings>(entity =>
+        {
+            entity.ToTable("browser_network_settings", "providers");
+            entity.HasKey(settings => settings.Id);
+            entity.Property(settings => settings.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(settings => settings.Networks).HasColumnName("networks").HasMaxLength(2_048);
+            entity.HasData(new ProviderBrowserNetworkSettings());
+        });
+
+        builder.Entity<ProviderBrowserLinkSettings>(entity =>
+        {
+            entity.ToTable("browser_link_settings", "providers");
+            entity.HasKey(settings => settings.RegistrationId);
+            entity.Property(settings => settings.RegistrationId).HasColumnName("registration_id").ValueGeneratedNever();
+            entity.Property(settings => settings.Restricted).HasColumnName("restricted");
+            entity.Property(settings => settings.InspectionBase).HasColumnName("inspection_base").HasMaxLength(512);
+            entity.HasOne<ExternalProvider>().WithOne()
+                .HasForeignKey<ProviderBrowserLinkSettings>(settings => settings.RegistrationId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         builder.Entity<ExternalProvider>(entity =>
         {
             entity.ToTable("external_providers", "providers");
@@ -1140,7 +1164,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 // let the database store the default instead.
                 .HasDefaultValue(ExternalProvider.DefaultInconclusiveSourceGraceMinutes).ValueGeneratedNever();
             entity.Property(provider => provider.ConfidenceLevel).HasColumnName("confidence_level")
-                .HasConversion<string>().HasMaxLength(16).HasDefaultValue(ProviderConfidenceLevel.Standard);
+                .HasConversion<string>().HasMaxLength(16).HasDefaultValue(ProviderConfidenceLevel.Standard)
+                // Enum is 1-based and the entity initialises to Strict, so 0 is never a real value:
+                // the column default only backfilled existing rows. Naming the sentinel keeps that
+                // and silences EF's "database-generated default has no sentinel" warning.
+                .HasSentinel((ProviderConfidenceLevel)0);
             entity.Property(provider => provider.EbookConfidenceLevel).HasColumnName("ebook_confidence_level")
                 .HasConversion<string>().HasMaxLength(16);
             entity.Property(provider => provider.AudiobookConfidenceLevel).HasColumnName("audiobook_confidence_level")
@@ -1156,6 +1184,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(provider => provider.CachedCapabilities).HasColumnName("cached_capabilities").HasMaxLength(512);
             entity.Property(provider => provider.CachedInstanceId).HasColumnName("cached_instance_id").HasMaxLength(256);
             entity.Property(provider => provider.InstanceReplacedSincePreviousTest).HasColumnName("instance_replaced_since_previous_test");
+            entity.Property(provider => provider.HistoryDoubtedAtUtc).HasColumnName("history_doubted_at_utc")
+                .HasColumnType("timestamp with time zone");
+            entity.Property(provider => provider.HistoryDoubtNote).HasColumnName("history_doubt_note")
+                .HasMaxLength(ExternalProvider.MaximumHistoryDoubtNoteLength);
             entity.Property(provider => provider.CachedHealthStatus).HasColumnName("cached_health_status").HasMaxLength(32);
             entity.Property(provider => provider.CachedSearchOperationStatus).HasColumnName("cached_search_operation_status").HasMaxLength(32);
             entity.Property(provider => provider.CachedAcquireOperationStatus).HasColumnName("cached_acquire_operation_status").HasMaxLength(32);
@@ -1294,6 +1326,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(record => record.ShownCostSummary).HasColumnName("shown_cost_summary").HasMaxLength(ProviderJobEventRecord.MaximumTextLength);
             entity.Property(record => record.ObservedCostState).HasColumnName("observed_cost_state").HasMaxLength(ProviderJobEventRecord.MaximumShortLength);
             entity.Property(record => record.ObservedCostSummary).HasColumnName("observed_cost_summary").HasMaxLength(ProviderJobEventRecord.MaximumTextLength);
+            entity.Property(record => record.ObservedCostAtUtc).HasColumnName("observed_cost_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(record => record.WarningsText).HasColumnName("warnings_text").HasMaxLength(ProviderJobEventRecord.MaximumWarningsLength);
             entity.Property(record => record.Message).HasColumnName("message").HasMaxLength(ProviderJobEventRecord.MaximumTextLength);
             entity.Property(record => record.RecordedAtUtc).HasColumnName("recorded_at_utc").HasColumnType("timestamp with time zone");
@@ -1317,7 +1350,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(job => job.ProviderId).HasColumnName("provider_id").HasMaxLength(128).IsRequired();
             entity.Property(job => job.ProviderInstanceId).HasColumnName("provider_instance_id").HasMaxLength(256);
             entity.Property(job => job.IdempotencyKey).HasColumnName("idempotency_key").HasMaxLength(256).IsRequired();
+            entity.Property(job => job.AcquireWithdrawalOptIn).HasColumnName("acquire_withdrawal_opt_in").HasDefaultValue(false);
+            entity.Property(job => job.PersistentApprovalOptIn).HasColumnName("persistent_approval_opt_in").HasDefaultValue(false);
+            entity.Property(job => job.ApprovalHold).HasColumnName("approval_hold").HasConversion<string>().HasMaxLength(16)
+                .HasDefaultValue(Domain.Acquisition.ProviderJobApprovalHold.None);
             entity.Property(job => job.ProviderJobId).HasColumnName("provider_job_id").HasMaxLength(512);
+            entity.Property(job => job.ProviderAccountId).HasColumnName("provider_account_id").HasMaxLength(128);
             entity.Property(job => job.LocalAcquisitionJobId).HasColumnName("local_acquisition_job_id");
             entity.Property(job => job.CandidateReference).HasColumnName("candidate_reference").HasMaxLength(512).IsRequired();
             entity.Property(job => job.CandidateRevision).HasColumnName("candidate_revision").HasMaxLength(512);
@@ -1361,6 +1399,18 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(job => job.FormatHold).HasColumnName("format_hold").HasConversion<string>()
                 .HasMaxLength(32).HasDefaultValue(ProviderJobFormatHold.None).HasSentinel(ProviderJobFormatHold.None);
             entity.Property(job => job.FormatHoldExpiresAtUtc).HasColumnName("format_hold_expires_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.WithdrawalState).HasColumnName("withdrawal_state").HasConversion<string>()
+                .HasMaxLength(32).HasDefaultValue(ProviderJobWithdrawalState.None)
+                .HasSentinel(ProviderJobWithdrawalState.None);
+            entity.Property(job => job.WithdrawalReason).HasColumnName("withdrawal_reason").HasConversion<string>().HasMaxLength(32);
+            entity.Property(job => job.WithdrawalRequestedAtUtc).HasColumnName("withdrawal_requested_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.WithdrawalSettledAtUtc).HasColumnName("withdrawal_settled_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.WithdrawalAttempts).HasColumnName("withdrawal_attempts").HasDefaultValue(0);
+            entity.Property(job => job.WithdrawalLastAttemptAtUtc).HasColumnName("withdrawal_last_attempt_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(job => job.WithdrawalEvidence).HasColumnName("withdrawal_evidence")
+                .HasMaxLength(ProviderAcquisitionJob.MaximumWithdrawalEvidenceLength);
+            entity.Property(job => job.WithdrawalReceiptRecovered).HasColumnName("withdrawal_receipt_recovered").HasDefaultValue(false);
+            entity.Property(job => job.ReviewedReleaseJson).HasColumnName("reviewed_release_json");
             entity.Property(job => job.Version).HasColumnName("xmin").IsRowVersion();
 
             // The background poller's due-work query; the restart-recovery
@@ -1902,6 +1952,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(settings => settings.IngestLastTestedAtUtc).HasColumnName("ingest_last_tested_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(settings => settings.IngestLastTestSucceeded).HasColumnName("ingest_last_test_succeeded");
             entity.Property(settings => settings.IngestLastTestMessage).HasColumnName("ingest_last_test_message").HasMaxLength(512);
+            entity.Property(settings => settings.IngestConnectionResult).HasColumnName("ingest_connection_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.IngestFolderAccessResult).HasColumnName("ingest_folder_access_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.IngestWriteResult).HasColumnName("ingest_write_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.IngestWriteTestedAtUtc).HasColumnName("ingest_write_tested_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(settings => settings.IngestWriteMessage).HasColumnName("ingest_write_message").HasMaxLength(512);
             entity.Property(settings => settings.OpdsLastTestedAtUtc).HasColumnName("opds_last_tested_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(settings => settings.OpdsLastTestSucceeded).HasColumnName("opds_last_test_succeeded");
             entity.Property(settings => settings.OpdsLastTestMessage).HasColumnName("opds_last_test_message").HasMaxLength(512);
@@ -1915,7 +1970,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(settings => settings.SftpPort).HasColumnName("sftp_port");
             entity.Property(settings => settings.SftpUsername).HasColumnName("sftp_username").HasMaxLength(256);
             entity.Property(settings => settings.SftpIngestPath).HasColumnName("sftp_ingest_path").HasMaxLength(1_024);
-            entity.Property(settings => settings.SftpAuthenticationMode).HasColumnName("sftp_authentication_mode").HasConversion<string>().HasMaxLength(32).HasDefaultValue(CwaSftpAuthenticationMode.PrivateKey);
+            entity.Property(settings => settings.SftpAuthenticationMode).HasColumnName("sftp_authentication_mode").HasConversion<string>().HasMaxLength(32).HasDefaultValue(CwaSftpAuthenticationMode.PrivateKey)
+                // 1-based enum, constructor sets PrivateKey: 0 never occurs. See ConfidenceLevel above.
+                .HasSentinel((CwaSftpAuthenticationMode)0);
             entity.Property(settings => settings.ProtectedSftpPrivateKey).HasColumnName("protected_sftp_private_key").HasMaxLength(8_192);
             entity.Property(settings => settings.SftpPrivateKeyFormatVersion).HasColumnName("sftp_private_key_format_version");
             entity.Property(settings => settings.SftpPrivateKeyHint).HasColumnName("sftp_private_key_hint").HasMaxLength(8);
@@ -1968,6 +2025,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(settings => settings.LastTestedAtUtc).HasColumnName("last_tested_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(settings => settings.LastTestSucceeded).HasColumnName("last_test_succeeded");
             entity.Property(settings => settings.LastTestMessage).HasColumnName("last_test_message").HasMaxLength(512);
+            entity.Property(settings => settings.LastConnectionResult).HasColumnName("last_connection_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.LastLibraryAccessResult).HasColumnName("last_library_access_result").HasConversion<string>().HasMaxLength(16);
+            entity.Property(settings => settings.LastUploadPermissionResult).HasColumnName("last_upload_permission_result").HasConversion<string>().HasMaxLength(16);
             entity.Property(settings => settings.UpdatedByUserId).HasColumnName("updated_by_user_id");
             entity.Property(settings => settings.CreatedAtUtc).HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(settings => settings.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
@@ -2010,6 +2070,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(delivery => delivery.FailureReason).HasColumnName("failure_reason").HasMaxLength(2_000);
             entity.Property(delivery => delivery.CreatedAtUtc).HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(delivery => delivery.CompletedAtUtc).HasColumnName("completed_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(delivery => delivery.UploadDestination).HasColumnName("upload_destination").HasMaxLength(512);
+            entity.Property(delivery => delivery.UploadLibraryId).HasColumnName("upload_library_id").HasMaxLength(128);
+            entity.Property(delivery => delivery.UploadFolderId).HasColumnName("upload_folder_id").HasMaxLength(128);
+            entity.Property(delivery => delivery.UploadTitle).HasColumnName("upload_title").HasMaxLength(1_024);
+            entity.Property(delivery => delivery.UploadAuthor).HasColumnName("upload_author").HasMaxLength(1_024);
             entity.Property(delivery => delivery.Version).HasColumnName("xmin").IsRowVersion();
 
             entity.HasIndex(delivery => delivery.AssetId);

@@ -133,7 +133,7 @@ public sealed class AcquisitionLimitStore(AppDbContext database) : IAcquisitionL
             .ToArrayAsync(cancellationToken);
         var audiobooks = await assets
             .Where(asset => database.Deliveries.Any(delivery =>
-                delivery.Status == AudiobookshelfDeliveryStatus.Failed &&
+                (delivery.Status == AudiobookshelfDeliveryStatus.Failed || delivery.Status == AudiobookshelfDeliveryStatus.NeedsReview) &&
                 (delivery.AssetId == asset.Id || asset.BundleId != null && delivery.BundleId == asset.BundleId)))
             .Select(asset => asset.AssociatedRequestFormatId)
             .ToArrayAsync(cancellationToken);

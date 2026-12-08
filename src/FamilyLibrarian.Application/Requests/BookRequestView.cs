@@ -60,7 +60,8 @@ public sealed record RequestFormatView(
     RequestMediaType MediaType,
     RequestFormatStatus Status,
     RequestFormatProgressView? Progress = null,
-    Uri? ExternalActionUri = null);
+    Uri? ExternalActionUri = null,
+    FormatAttentionView? Attention = null);
 
 /// <summary>
 /// The viewer's own most recent Kindle delivery attempt for this request --
@@ -105,7 +106,8 @@ public sealed record AdminRequestReviewCandidateView(
     string? InspectionUri,
     string? ReleaseName = null,
     bool TitleIsRequestFallback = false,
-    string? SourceSummary = null);
+    string? SourceSummary = null,
+    DateTimeOffset? CreatedAtUtc = null);
 
 public sealed record RequestParticipantView(string DisplayName, string Email, string? Note, bool Withdrawn);
 

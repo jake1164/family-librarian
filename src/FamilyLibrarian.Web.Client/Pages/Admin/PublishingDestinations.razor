@@ -55,7 +55,14 @@ else
             <SettingSwitch Value="cwa.IsEnabled" Changing="SetCwaEnabledAsync" Disabled="@cwaBusy" AlignEnd="true" Label="@(cwa.IsEnabled ? "Enabled" : "Disabled")" WorkingText="Testing saved publishing settings…" aria-label="CWA" />
         </MudStack>
         <MudText Typo="Typo.body2" Class="my-2">Place approved ebooks in CWA's watched ingest directory using a mounted path or SFTP. Enabling publishing also requires the OPDS catalog below. This switch does not control Kindle delivery.</MudText>
-        <PublishingHealth Enabled="cwa.IsEnabled" Configured="cwa.IsIngestConfigured" Health="cwa.IngestHealth" Checking="cwaHealthChecking" DraftChanged="IngestDirty" PassedLabel="Ingest writable" />
+        <PublishingHealth Enabled="cwa.IsEnabled" Configured="cwa.IsIngestConfigured" Health="cwa.IngestHealth" Checking="cwaHealthChecking" DraftChanged="IngestDirty" PassedLabel="Ingest reachable" />
+        <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Publishing readiness</MudText>
+        <MudText Typo="Typo.caption" Class="d-block mb-2">
+            Checks of the saved settings, kept apart because none of the first four proves publishing works. The automatic checks
+            only read: they never write to the ingest folder, so write permission shows Unverified until you choose Test write
+            access. Only a real publish proves the last step.
+        </MudText>
+        <PublishingReadinessChecks Checks="@cwa.Readiness" />
         <MudButton Color="Color.Primary" OnClick="@(() => ToggleSetup("cwa"))" aria-expanded="@expandedSetup.Contains("cwa")">Configure ebook publishing</MudButton>
         @if (expandedSetup.Contains("cwa"))
         {
@@ -138,16 +145,26 @@ else
                 <MudButton Variant="Variant.Outlined" Disabled="@cwaBusy"
                            OnClick="SaveAndTestCwaIngestAsync">@CwaIngestTestButtonLabel</MudButton>
             </MudStack>
+            <MudText Typo="Typo.caption" Class="d-block mt-1">This reads only: it reaches the destination and opens the ingest folder with the values in this form, without saving them or writing anything.</MudText>
             @if (cwaIngestTestResult is not null)
             {
                 <MudAlert Severity="@(cwaIngestTestResult.Succeeded ? Severity.Success : Severity.Warning)" Class="mt-3">
                     @cwaIngestTestResult.Message
                 </MudAlert>
+                <div class="mt-2"><PublishingReadinessChecks Checks="@cwaIngestTestResult.Checks" /></div>
             }
-            <MudButton Variant="Variant.Outlined" Disabled="@(cwaBusy || IngestDirty || ConnectionDirty || OpdsDirty)" OnClick="TestCwaConnectionAsync">Test publishing setup</MudButton>
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mt-4">
+                <MudButton Variant="Variant.Outlined" Disabled="@(cwaBusy || IngestDirty || ConnectionDirty || OpdsDirty)" OnClick="TestCwaConnectionAsync">Test publishing setup</MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="@(cwaBusy || IngestDirty || !cwa.IsIngestConfigured)" OnClick="TestCwaWriteAsync">Test write access</MudButton>
+            </MudStack>
+            <MudText Typo="Typo.caption" Class="d-block mt-1">Test publishing setup reads only. Test write access is the one check that writes: it puts a small temporary file in the saved ingest folder and removes it again. Nothing else ever does, and it is not run automatically.</MudText>
             @if (cwaConnectionTestResult is not null)
             {
                 <MudAlert Severity="@(cwaConnectionTestResult.Succeeded ? Severity.Success : Severity.Warning)" Class="mt-3">@cwaConnectionTestResult.Message</MudAlert>
+            }
+            @if (cwaWriteTestResult is not null)
+            {
+                <MudAlert Severity="@(cwaWriteTestResult.Succeeded ? Severity.Success : Severity.Warning)" Class="mt-3" data-cwa-write-test-result>@cwaWriteTestResult.Message</MudAlert>
             }
         }
     </MudPaper>
@@ -324,10 +341,16 @@ else
         <MudButton Variant="Variant.Outlined" Disabled="@audiobookshelfBusy" OnClick="TestAudiobookshelfAsync">Test connection</MudButton>
         @if (audiobookshelfTestResult is not null)
         {
-            <MudAlert Severity="@(audiobookshelfTestResult.Succeeded ? Severity.Success : Severity.Warning)" Class="mt-3">
+            <MudAlert Severity="@(audiobookshelfTestResult.Succeeded && AllReadinessChecksPassed(audiobookshelfTestResult.Checks) ? Severity.Success : Severity.Warning)" Class="mt-3">
                 @audiobookshelfTestResult.Message
             </MudAlert>
         }
+        <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Publishing readiness</MudText>
+        <MudText Typo="Typo.caption" Class="d-block mb-2">
+            Read-only checks of the saved settings. Nothing is uploaded to test them, so an account whose upload permission cannot be read
+            shows Unverified, and only a real publish proves the last step.
+        </MudText>
+        <PublishingReadinessChecks Checks="@(audiobookshelfTestResult?.Checks ?? audiobookshelf.Readiness)" />
         }
     </MudPaper>
 }
@@ -369,7 +392,7 @@ else
     private string cwaTransportMode = "Local", cwaSftpAuthenticationMode = "PrivateKey";
     private string? cwaLocalIngestPath, cwaSftpHost, cwaSftpUsername, cwaSftpIngestPath, cwaSftpPrivateKeyDraft, cwaSftpPassphraseDraft, cwaSftpPasswordDraft, cwaPendingSftpHostKeyFingerprint, cwaApprovedSftpHostKeyFingerprint, cwaOpdsBaseUrl, cwaPublicUrl, cwaOpdsUsername, cwaOpdsPasswordDraft, cwaEreaderServiceAccountUsername, cwaEreaderServiceAccountPasswordDraft;
     private int? cwaSftpPort;
-    private PublishingConnectionTestResponse? cwaIngestTestResult, cwaConnectionTestResult;
+    private PublishingConnectionTestResponse? cwaIngestTestResult, cwaConnectionTestResult, cwaWriteTestResult;
     private AudiobookshelfSettingsResponse? audiobookshelf;
     private bool audiobookshelfLoadFailed, audiobookshelfBusy;
     private string? audiobookshelfBaseUrl, audiobookshelfPublicUrl, audiobookshelfLibraryId, audiobookshelfFolderId, audiobookshelfApiTokenDraft;
@@ -589,6 +612,7 @@ else
                 case "ingest":
                     cwaSftpPrivateKeyDraft = cwaSftpPassphraseDraft = cwaSftpPasswordDraft = cwaApprovedSftpHostKeyFingerprint = null;
                     cwaIngestTestResult = null;
+                    cwaWriteTestResult = null;
                     draft.Accept(section, IngestFields);
                     break;
                 case "opds":
@@ -708,6 +732,31 @@ else
         }
     }
 
+    private async Task TestCwaWriteAsync()
+    {
+        cwaBusy = true;
+        try
+        {
+            cwaWriteTestResult = await CwaApi.TestIngestWriteAsync();
+            if (cwaWriteTestResult is null)
+            {
+                Snackbar.Failed("The write test could not be run.");
+                return;
+            }
+
+            // The probe's result is saved with the settings, so reload to show it in the readiness list.
+            cwa = await CwaApi.GetAsync();
+        }
+        catch (HttpRequestException)
+        {
+            Snackbar.Failed("The write test could not be run. Try again.");
+        }
+        finally
+        {
+            cwaBusy = false;
+        }
+    }
+
     private string? CurrentCwaSftpHostKeyFingerprint
     {
         get
@@ -813,6 +862,9 @@ else
             if (await RunAudiobookshelfAsync(() => AudiobookshelfApi.ClearApiTokenAsync())) Snackbar.Saved("API token removed.");
         }
     }
+
+    private static bool AllReadinessChecksPassed(IReadOnlyList<PublishingReadinessCheckResponse>? checks) =>
+        checks is null || checks.Where(check => check.Capability != "Publishing").All(check => check.Result == "Passed");
 
     private async Task TestAudiobookshelfAsync()
     {

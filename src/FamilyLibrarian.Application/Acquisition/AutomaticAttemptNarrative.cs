@@ -100,10 +100,5 @@ public static class AutomaticAttemptNarrative
         return cleaned.Length <= maxLength ? cleaned : cleaned[..(maxLength - 1)] + "...";
     }
 
-    private static string FormatSize(long bytes) => bytes switch
-    {
-        >= 1_000_000_000 => $"{bytes / 1_000_000_000d:0.#} GB",
-        >= 1_000_000 => $"{bytes / 1_000_000d:0.#} MB",
-        _ => $"{Math.Max(1, bytes / 1_000d):0.#} KB"
-    };
+    private static string FormatSize(long bytes) => Formatting.BinarySize.Format(bytes);
 }

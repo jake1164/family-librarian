@@ -14,6 +14,56 @@ public sealed class ProviderAttemptRepository(AppDbContext database) : IProvider
             .OrderByDescending(attempt => attempt.AttemptedAtUtc)
             .ToArrayAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<ProviderAttempt>> ListLedgerForHistoryAsync(
+        Guid requestId,
+        CancellationToken cancellationToken) =>
+        await database.ProviderAttempts
+            .AsNoTracking()
+            .Where(attempt => attempt.RequestId == requestId)
+            .ToArrayAsync(cancellationToken);
+
+    public async Task<ProviderAttemptRunPage?> ListRunPageAsync(
+        Guid requestId, Guid firstEntryId, Guid lastEntryId, int page, int pageSize, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+
+        var ends = await database.ProviderAttempts
+            .AsNoTracking()
+            .Where(attempt => attempt.RequestId == requestId && (attempt.Id == firstEntryId || attempt.Id == lastEntryId))
+            .ToArrayAsync(cancellationToken);
+        var first = ends.SingleOrDefault(attempt => attempt.Id == firstEntryId);
+        var last = ends.SingleOrDefault(attempt => attempt.Id == lastEntryId);
+        if (first is null || last is null ||
+            first.RequestFormatId != last.RequestFormatId || first.ProviderId != last.ProviderId ||
+            ProviderAttemptOrder.Compare(first, last) > 0)
+        {
+            return null;
+        }
+
+        // The run is every row of this request, format and source from the first through the last in (time, id) order. The
+        // time bounds use the (format, source, time) index; the id comparisons only matter for rows at the two end instants.
+        var firstAt = first.AttemptedAtUtc;
+        var lastAt = last.AttemptedAtUtc;
+        var run = database.ProviderAttempts
+            .AsNoTracking()
+            .Where(attempt => attempt.RequestId == requestId &&
+                attempt.RequestFormatId == first.RequestFormatId && attempt.ProviderId == first.ProviderId &&
+                attempt.AttemptedAtUtc >= firstAt && attempt.AttemptedAtUtc <= lastAt &&
+                (attempt.AttemptedAtUtc > firstAt || attempt.Id.CompareTo(firstEntryId) >= 0) &&
+                (attempt.AttemptedAtUtc < lastAt || attempt.Id.CompareTo(lastEntryId) <= 0));
+
+        var total = await run.CountAsync(cancellationToken);
+        var effectivePage = Math.Min(page, Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)));
+        var rows = await run
+            .OrderByDescending(attempt => attempt.AttemptedAtUtc)
+            .ThenByDescending(attempt => attempt.Id)
+            .Skip((effectivePage - 1) * pageSize)
+            .Take(pageSize)
+            .ToArrayAsync(cancellationToken);
+        return new ProviderAttemptRunPage(rows, total, effectivePage);
+    }
+
     public async Task<IReadOnlyList<ProviderAttempt>> ListRecentAsync(
         int maximumCount,
         CancellationToken cancellationToken)

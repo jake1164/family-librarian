@@ -355,7 +355,7 @@ public sealed class ExternalCandidateAvailabilityChecker(
             options.Where(option =>
                 (option.MatchBasis is Matching.BookMatchBasis.StrictTitleAuthor or Matching.BookMatchBasis.StrictTitle) &&
                 (!option.RequiresReleaseConfirmation || option.ReleaseConcern == Providers.ExternalReleasePolicy.UnknownDrmConfirmationReason) &&
-                !option.RequiresLanguageConfirmation && !option.RequiresApproval &&
+                !option.RequiresLanguageConfirmation && !option.RequiresApproval && !Providers.CandidatePolicy.IsBlocked(option) &&
                 exclusions?.Excludes(option) != true),
             mediaType);
         if (strictCandidates.Count == 0)

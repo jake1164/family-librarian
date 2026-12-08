@@ -24,7 +24,8 @@ public sealed class ProviderInteractionService(
     IProviderInteractionClaimStore claimStore,
     IUserAccountStore accounts,
     IAuditWriter audit,
-    IClock clock)
+    IClock clock,
+    ProviderJobWithdrawalService withdrawals)
 {
     /// <summary>
     /// <paramref name="forUserId"/> is the viewer, used only to set
@@ -95,11 +96,35 @@ public sealed class ProviderInteractionService(
         // Never at the same time as an approval or a status poll of the same job: each reads the job, calls the
         // provider and saves it, and a withdrawal must see the approval it is withdrawing.
         using var commandReservation = await ProviderJobCommandLock.AcquireAsync(job.Id, cancellationToken);
-        await jobs.ReloadAsync(job, cancellationToken);
+        if (!await jobs.ReloadAsync(job, cancellationToken))
+        {
+            return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.NotFound);
+        }
+
+        if (command == ProviderInteractionCommand.Cancel &&
+            (job.IsWithdrawalPending || job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting &&
+                (job.IsApprovalFlow || job.FormatHold != ProviderJobFormatHold.None)))
+        {
+            // Serialize the withdrawal intent with a competing format's last check before it starts.
+            using var formatReservation = await DirectAcquisitionService.ExternalSubmissionLock.AcquireAsync(
+                job.RequestFormatId, cancellationToken);
+            if (!await withdrawals.RequestAsync(job, ProviderJobWithdrawalReason.AdministratorCancelled, cancellationToken))
+            {
+                if (!job.RetryWithdrawalNow(clock.UtcNow))
+                {
+                    return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.NotWaiting);
+                }
+
+                await jobs.SaveChangesAsync(cancellationToken);
+            }
+
+            viewSessions.RequestClose(job.Id);
+            return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.WithdrawalPending);
+        }
 
         if (job.LifecycleState != ProviderAcquisitionJobLifecycleState.Waiting ||
             string.IsNullOrWhiteSpace(job.InteractionType) ||
-            string.IsNullOrWhiteSpace(job.ProviderJobId))
+            string.IsNullOrWhiteSpace(job.ProviderJobId) || job.IsWithdrawalPending)
         {
             return ProviderInteractionCommandOutcome.Of(ProviderInteractionCommandResult.NotWaiting);
         }
@@ -196,6 +221,7 @@ public sealed class ProviderInteractionService(
 
     private void ApplyStatus(ProviderAcquisitionJob job, ExternalProviderJobStatus status)
     {
+        job.RecordProviderAccount(status.AccountId, clock.UtcNow);
         job.ApplyStatus(
             status.State, status.Phase, status.Interaction?.Type, status.Interaction?.Message,
             status.Interaction?.ExpiresAtUtc, status.Interaction?.ResumeSupported, status.Interaction?.ActionUrl,
@@ -265,6 +291,10 @@ public enum ProviderInteractionCommandResult
     Expired,
     Unsupported,
     ProviderUnavailable,
+
+    /// <summary>The cancellation is saved and being carried out, but the source has not confirmed it yet.</summary>
+    WithdrawalPending,
+
     /// <summary>Another administrator holds a live claim (HUMAN-ACQ-1 D7). See <see cref="ProviderInteractionCommandOutcome.ClaimedByDisplayName"/>.</summary>
     ClaimedByAnother
 }

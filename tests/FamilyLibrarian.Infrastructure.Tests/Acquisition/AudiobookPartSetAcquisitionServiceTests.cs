@@ -211,6 +211,10 @@ public sealed class AudiobookPartSetAcquisitionServiceTests
 
         public void Add(ProviderAcquisitionJob job) => Jobs.Add(job);
 
+        public Task<bool> TrySettleWithdrawalWithoutReceiptAsync(
+            ProviderAcquisitionJob job, uint providerVersion, string evidence, DateTimeOffset atUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 

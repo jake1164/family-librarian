@@ -7,6 +7,22 @@ public interface IProviderAttemptRepository
 {
     Task<IReadOnlyList<ProviderAttempt>> ListForRequestAsync(Guid requestId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The request's whole ledger for the history projection: read-only (nothing is tracked), oldest-to-newest order is the
+    /// caller's to impose. This is the one read that is not bounded by the page asked for; see
+    /// <see cref="ProviderActivityService"/>.
+    /// </summary>
+    Task<IReadOnlyList<ProviderAttempt>> ListLedgerForHistoryAsync(Guid requestId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One page, newest first, of the lookups from <paramref name="firstEntryId"/> through <paramref name="lastEntryId"/> in
+    /// the same request, format and source: a repeat group's members. Reads only that page and a count (the stream's
+    /// (format, source, time) index bounds the range). Null when either record is not in the request, they are not the same
+    /// format and source, or the first is after the last. A page past the end returns the last page.
+    /// </summary>
+    Task<ProviderAttemptRunPage?> ListRunPageAsync(
+        Guid requestId, Guid firstEntryId, Guid lastEntryId, int page, int pageSize, CancellationToken cancellationToken);
+
     /// <summary>Recent entries from the append-only source lookup ledger, for
     /// the administrator's cross-request operational view.</summary>
     Task<IReadOnlyList<ProviderAttempt>> ListRecentAsync(int maximumCount, CancellationToken cancellationToken);
@@ -50,3 +66,6 @@ public interface IProviderAttemptRepository
 
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }
+
+/// <summary>A page of a run of lookups: the rows (newest first), how many the run holds, and the page actually returned.</summary>
+public sealed record ProviderAttemptRunPage(IReadOnlyList<ProviderAttempt> Rows, int Total, int Page);

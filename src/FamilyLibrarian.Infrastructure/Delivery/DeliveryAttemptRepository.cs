@@ -27,49 +27,74 @@ public sealed class DeliveryAttemptRepository(AppDbContext database) : IDelivery
             .OrderByDescending(attempt => attempt.CreatedAtUtc)
             .ToArrayAsync(cancellationToken);
 
-    public async Task<IReadOnlyList<DeliveryAttemptView>> ListRecentAsync(CancellationToken cancellationToken)
-    {
-        // Left join to BookRequest -- the existing-book fast path has none --
-        // and requester identity is always available via UserId directly,
-        // mirroring RequestRepository.ProjectAdminViews' admin-only user join.
-        var query =
-            from attempt in database.DeliveryAttempts
-            join user in database.Users on attempt.UserId equals user.Id
-            join target in database.DeliveryTargets on attempt.DeliveryTargetId equals target.Id into targetJoin
-            from target in targetJoin.DefaultIfEmpty()
-            join request in database.BookRequests on attempt.RequestId equals request.Id into requestJoin
-            from request in requestJoin.DefaultIfEmpty()
-            join work in database.Works on request.WorkId equals work.Id into workJoin
-            from work in workJoin.DefaultIfEmpty()
-            orderby attempt.CreatedAtUtc descending
-            select new DeliveryAttemptView(
-                attempt.Id,
-                attempt.RequestId,
-                request == null ? (Guid?)null : request.WorkId,
-                attempt.BookTitle ?? (work == null ? null : work.CanonicalTitle),
-                user.DisplayName,
-                user.Email!,
-                attempt.ExternalBookId,
-                attempt.Status,
-                attempt.AttemptNumber,
-                attempt.FailureReason,
-                attempt.CreatedAtUtc,
-                attempt.CompletedAtUtc,
-                attempt.DeliveryId,
-                attempt.ConfirmationStatus,
-                attempt.ConfirmedAtUtc,
-                !database.DeliveryAttempts.Any(later => later.DeliveryId == attempt.DeliveryId &&
-                    later.AttemptNumber > attempt.AttemptNumber),
-                attempt.IsRetryable,
-                attempt.Provider,
-                attempt.BookFormat,
-                attempt.Convert,
-                attempt.StartedAtUtc,
-                target == null ? null : target.Address,
-                target == null ? (bool?)null : target.IsEnabled);
+    public async Task<IReadOnlyList<DeliveryAttemptView>> ListRecentAsync(CancellationToken cancellationToken) =>
+        await Project(database.DeliveryAttempts).ToArrayAsync(cancellationToken);
 
-        return await query.ToArrayAsync(cancellationToken);
+    public async Task<IReadOnlyList<DeliveryAttemptView>> ListUnresolvedAsync(CancellationToken cancellationToken)
+    {
+        // The delivery's latest attempt decides; every attempt of that delivery comes back so its history stays with it.
+        var unresolvedDeliveries = database.DeliveryAttempts
+            .Where(latest => !database.DeliveryAttempts.Any(later => later.DeliveryId == latest.DeliveryId &&
+                later.AttemptNumber > latest.AttemptNumber))
+            .Where(KindleResolution.IsUnresolved)
+            .Select(latest => latest.DeliveryId);
+        return await Project(database.DeliveryAttempts.Where(attempt => unresolvedDeliveries.Contains(attempt.DeliveryId)))
+            .ToArrayAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<DeliveryAttemptView>> ListChainsForAsync(
+        IReadOnlyCollection<Guid> attemptIds, CancellationToken cancellationToken)
+    {
+        if (attemptIds.Count == 0)
+        {
+            return [];
+        }
+
+        var deliveries = database.DeliveryAttempts.Where(attempt => attemptIds.Contains(attempt.Id)).Select(attempt => attempt.DeliveryId);
+        return await Project(database.DeliveryAttempts.Where(attempt => deliveries.Contains(attempt.DeliveryId)))
+            .ToArrayAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The one projection of an attempt for display. Left join to BookRequest -- the existing-book fast path has none -- and
+    /// requester identity is always available via UserId directly, mirroring RequestRepository.ProjectAdminViews' admin-only
+    /// user join. <see cref="Publishing.PublishingHistoryIndex"/> keeps the same joins for the title, so what it counts is what this shows.
+    /// </summary>
+    private IQueryable<DeliveryAttemptView> Project(IQueryable<DeliveryAttempt> attempts) =>
+        from attempt in attempts
+        join user in database.Users on attempt.UserId equals user.Id
+        join target in database.DeliveryTargets on attempt.DeliveryTargetId equals target.Id into targetJoin
+        from target in targetJoin.DefaultIfEmpty()
+        join request in database.BookRequests on attempt.RequestId equals request.Id into requestJoin
+        from request in requestJoin.DefaultIfEmpty()
+        join work in database.Works on request.WorkId equals work.Id into workJoin
+        from work in workJoin.DefaultIfEmpty()
+        orderby attempt.CreatedAtUtc descending, attempt.Id descending
+        select new DeliveryAttemptView(
+            attempt.Id,
+            attempt.RequestId,
+            request == null ? (Guid?)null : request.WorkId,
+            attempt.BookTitle ?? (work == null ? null : work.CanonicalTitle),
+            user.DisplayName,
+            user.Email!,
+            attempt.ExternalBookId,
+            attempt.Status,
+            attempt.AttemptNumber,
+            attempt.FailureReason,
+            attempt.CreatedAtUtc,
+            attempt.CompletedAtUtc,
+            attempt.DeliveryId,
+            attempt.ConfirmationStatus,
+            attempt.ConfirmedAtUtc,
+            !database.DeliveryAttempts.Any(later => later.DeliveryId == attempt.DeliveryId &&
+                later.AttemptNumber > attempt.AttemptNumber),
+            attempt.IsRetryable,
+            attempt.Provider,
+            attempt.BookFormat,
+            attempt.Convert,
+            attempt.StartedAtUtc,
+            target == null ? null : target.Address,
+            target == null ? (bool?)null : target.IsEnabled);
 
     public async Task<IReadOnlyList<DeliveryAttempt>> ListRetryableFailedAsync(
         DateTimeOffset olderThanUtc, int maxAttemptNumber, CancellationToken cancellationToken) =>

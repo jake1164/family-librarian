@@ -1,5 +1,6 @@
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Domain.Acquisition;
+using FamilyLibrarian.Domain.Requests;
 using FamilyLibrarian.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -40,11 +41,42 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
             .ToArrayAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<ProviderAcquisitionJob>> ListForRequestAsync(
+        Guid requestId, CancellationToken cancellationToken) =>
+        await database.ProviderAcquisitionJobs
+            .AsNoTracking()
+            .Where(job => job.RequestId == requestId)
+            .OrderBy(job => job.CreatedAtUtc)
+            .ToArrayAsync(cancellationToken);
+
+    public async Task<IReadOnlyDictionary<Guid, Guid>> ListCurrentAcquisitionsAsync(
+        IReadOnlyCollection<Guid> requestFormatIds, CancellationToken cancellationToken)
+    {
+        var rows = await database.MediaAssets
+            .AsNoTracking()
+            .Where(asset => requestFormatIds.Contains(asset.AssociatedRequestFormatId))
+            .Select(asset => new
+            {
+                asset.AssociatedRequestFormatId,
+                asset.CreatedAtUtc,
+                AcquisitionJobId = database.Set<AcquisitionCandidate>()
+                    .Where(candidate => candidate.Id == asset.SourceAcquisitionCandidateId)
+                    .Select(candidate => (Guid?)candidate.AcquisitionJobId)
+                    .FirstOrDefault()
+            })
+            .ToArrayAsync(cancellationToken);
+        return rows
+            .GroupBy(row => row.AssociatedRequestFormatId)
+            .Select(group => new { FormatId = group.Key, group.OrderByDescending(row => row.CreatedAtUtc).First().AcquisitionJobId })
+            .Where(row => row.AcquisitionJobId is not null)
+            .ToDictionary(row => row.FormatId, row => row.AcquisitionJobId!.Value);
+    }
+
     public async Task<IReadOnlyList<ProviderAcquisitionJob>> ListWaitingForInteractionAsync(
         CancellationToken cancellationToken) =>
         await database.ProviderAcquisitionJobs
             .Where(job => job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting &&
-                job.InteractionType != null)
+                job.InteractionType != null && job.WithdrawalState != ProviderJobWithdrawalState.Pending)
             .OrderBy(job => job.InteractionExpiresAtUtc)
             .ThenBy(job => job.CreatedAtUtc)
             .ToArrayAsync(cancellationToken);
@@ -100,13 +132,74 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
 
     public async Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatAsync(
         Guid requestFormatId, CancellationToken cancellationToken) =>
-        await database.ProviderAcquisitionJobs
+        await ActiveForFormat(requestFormatId)
             .Include(job => job.Outputs)
+            .ToArrayAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatSnapshotAsync(
+        Guid requestFormatId, CancellationToken cancellationToken) =>
+        await ActiveForFormat(requestFormatId).AsNoTracking().ToArrayAsync(cancellationToken);
+
+    private IQueryable<ProviderAcquisitionJob> ActiveForFormat(Guid requestFormatId) =>
+        database.ProviderAcquisitionJobs
             .Where(job => job.RequestFormatId == requestFormatId &&
                 (job.LifecycleState == ProviderAcquisitionJobLifecycleState.Queued ||
                  job.LifecycleState == ProviderAcquisitionJobLifecycleState.Running ||
-                 job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting))
+                 job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting));
+
+    public async Task<IReadOnlyList<ProviderJobWithoutDemand>> ListWithoutDemandAsync(
+        int maximumCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumCount);
+
+        // Demand is "an active participant of the request wants this media type", read from the rows themselves. A job
+        // that has staged a file or created a local acquisition is past this: that copy is arriving, not wasted.
+        var candidates = await (
+                from job in database.ProviderAcquisitionJobs
+                join format in database.RequestFormats on job.RequestFormatId equals format.Id
+                join request in database.BookRequests on format.RequestId equals request.Id
+                where (job.LifecycleState == ProviderAcquisitionJobLifecycleState.Queued ||
+                       job.LifecycleState == ProviderAcquisitionJobLifecycleState.Running ||
+                       job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting) &&
+                      job.WithdrawalState == ProviderJobWithdrawalState.None &&
+                      job.LocalAcquisitionJobId == null &&
+                      !job.Outputs.Any(output => output.MediaAssetId != null)
+                let wanted = request.Participants.Any(participant => participant.WithdrawnAtUtc == null &&
+                    (format.MediaType == RequestMediaType.Ebook ? participant.WantsEbook : participant.WantsAudiobook))
+                where !(wanted && format.Status == RequestFormatStatus.Requested &&
+                        (request.Status == RequestStatus.PendingAcquisition || request.Status == RequestStatus.NeedsReview))
+                select new
+                {
+                    Job = job,
+                    RequestStatus = request.Status,
+                    FormatStatus = format.Status,
+                    Wanted = wanted
+                })
+            .OrderBy(candidate => candidate.Job.CreatedAtUtc)
             .ToArrayAsync(cancellationToken);
+
+        var result = new List<ProviderJobWithoutDemand>();
+        foreach (var candidate in candidates)
+        {
+            ProviderJobWithdrawalReason? reason =
+                candidate.FormatStatus == RequestFormatStatus.Available ? ProviderJobWithdrawalReason.FormatFulfilled
+                : candidate.FormatStatus != RequestFormatStatus.Requested ||
+                  candidate.RequestStatus is not (RequestStatus.PendingAcquisition or RequestStatus.NeedsReview)
+                    ? ProviderJobWithdrawalReason.RequestClosed
+                : !candidate.Wanted ? ProviderJobWithdrawalReason.NoRemainingDemand
+                : null;
+            if (reason is { } found)
+            {
+                result.Add(new ProviderJobWithoutDemand(candidate.Job, found));
+                if (result.Count == maximumCount)
+                {
+                    break;
+                }
+            }
+        }
+
+        return result;
+    }
 
     public void Add(ProviderAcquisitionJob job) => database.ProviderAcquisitionJobs.Add(job);
 
@@ -118,6 +211,28 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
             .Select(job => new SourceJobActivity(job.ProviderId, job.RequestFormatId,
                 job.LifecycleState, job.Phase, job.InteractionType != null))
             .ToArrayAsync(cancellationToken);
+
+    public async Task<bool> TrySettleWithdrawalWithoutReceiptAsync(
+        ProviderAcquisitionJob job, uint providerVersion, string evidence, DateTimeOffset atUtc, CancellationToken cancellationToken)
+    {
+        // Hold the row through the job save. Re-reading without a lock leaves a window for a restore mark to commit.
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var versions = await database.Database.SqlQuery<long>($"""
+            SELECT xmin::text::bigint
+            FROM providers.external_providers
+            WHERE id = {job.ExternalProviderId} AND history_doubted_at_utc IS NULL
+            FOR SHARE
+            """).ToListAsync(cancellationToken);
+        if (versions is not [var version] || version != providerVersion)
+        {
+            return false;
+        }
+
+        job.SettleWithdrawalCancelled(evidence, atUtc);
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
 
     public Task SaveChangesAsync(CancellationToken cancellationToken) => database.SaveChangesAsync(cancellationToken);
 }

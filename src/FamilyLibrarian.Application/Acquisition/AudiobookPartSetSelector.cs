@@ -113,7 +113,7 @@ public static class AudiobookPartSetSelector
         total is >= 2 and <= MaxParts &&
         part.Number >= 1 && part.Number <= total &&
         option.FragmentOnlyConcern &&
-        !option.RequiresLanguageConfirmation && !option.RequiresApproval &&
+        !option.RequiresLanguageConfirmation && !option.RequiresApproval && !CandidatePolicy.IsBlocked(option) &&
         option.HasPlausibleTitle &&
         IsStrictBasis(option.MatchBasis) &&
         option.AuthorAffinity?.Kind != AuthorAffinityKind.Conflict &&

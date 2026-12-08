@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Acquisition;
+using FamilyLibrarian.Contracts.Providers;
 using FamilyLibrarian.Web.Client.Authentication;
 
 namespace FamilyLibrarian.Web.Client.Acquisition;
@@ -15,6 +16,21 @@ public sealed class ProviderApprovalApiClient(HttpClient httpClient, Antiforgery
 
     public async Task<ProviderApprovalsResponse?> GetAsync(Guid requestId, CancellationToken cancellationToken = default) =>
         await httpClient.GetFromJsonAsync<ProviderApprovalsResponse>($"{BasePath}/{requestId}/approvals", cancellationToken);
+
+    /// <summary>Information beside a waiting copy. Null when it could not be read here; approval does not depend on it.</summary>
+    public async Task<ProviderCopyAccountResponse?> GetAccountAsync(Guid jobId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await httpClient.GetFromJsonAsync<ProviderCopyAccountResponse>(
+                $"{BasePath}/provider-interactions/{jobId}/account", cancellationToken);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or NotSupportedException
+            or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 
     public Task<ProviderApprovalOutcome> ApproveAsync(
         Guid jobId, ApproveProviderCopyRequest choice, CancellationToken cancellationToken = default) =>

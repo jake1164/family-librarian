@@ -11,12 +11,7 @@ public sealed record SeriesIdentityEvidence(
 /// <summary>Extracts positive identity and known structure; unclassified text is neutral.</summary>
 public static partial class ExternalReleaseNameEvidence
 {
-    private static readonly HashSet<string> Formats = new(StringComparer.Ordinal)
-    {
-        "EPUB", "EPUBC", "MOBI", "AZW", "AZW1", "AZW3", "AZW4", "KFX", "KF8", "PRC", "KEPUB",
-        "FB2", "FBZ", "LIT", "PDB", "PDF", "RTF", "TXT", "DOC", "DOCX", "DJVU", "CBZ", "CBR",
-        "M4B", "M4A", "MP3", "AAC", "OGG", "OGA", "OPUS", "FLAC", "WMA", "ALAC", "ZIP", "RAR", "7Z", "ISO"
-    };
+    private static readonly HashSet<string> Formats = ReleaseLanguageFormatSuffix.Formats;
     private static readonly HashSet<string> Packaging = new(StringComparer.Ordinal)
     { "BY", "REQ", "RETAIL", "REPACK", "PROPER", "REMASTERED", "EBOOK", "EBOOKS", "AUDIOBOOK", "AUDIOBOOKS", "EDITION", "ANNIVERSARY", "REVISED", "REPRINT" };
 
@@ -173,7 +168,8 @@ public static partial class ExternalReleaseNameEvidence
             DeterministicBookMatcher.NormalizeWords(match.Value).ToUpperInvariant()).Distinct(StringComparer.Ordinal)
             .Where(value => title?.Observed is null || !(" " + title.Observed + " ").Contains(" " + value + " ", StringComparison.Ordinal)).ToArray();
         var conditions = qualifiers.Where(value => value != "UNABRIDGED").Select(value => new ReleaseCondition(ReleaseConditionKind.EditionReview, $"Release qualifier requires completeness or edition review: {value}.", EvidenceReasonCodes.CandidateCondition.QualifierReview)).ToList();
-        if (part.Name.Contains('/', StringComparison.Ordinal) || Regex.IsMatch(name, @"\s&\s", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+        // A trailing "[ENG / MP3]" tag separates a language from a format, not two works; any other slash still counts.
+        if (ReleaseLanguageFormatSuffix.Remove(part.Name).Contains('/', StringComparison.Ordinal) || Regex.IsMatch(name, @"\s&\s", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
             conditions.Add(new(ReleaseConditionKind.EditionReview, "Combined-work or slash-separated release needs review.", EvidenceReasonCodes.CandidateCondition.CombinedWork));
         if (part.Evidence is { Total: not 1 } fragment) conditions.Add(new(ReleaseConditionKind.CompanionParts, $"{fragment.Description}: companion completeness must be resolved.", EvidenceReasonCodes.CandidateCondition.CompanionParts));
         if (part.Evidence is null && PartLikeMarker().IsMatch(name)) conditions.Add(new(ReleaseConditionKind.MalformedStructure, "Part numbering is malformed or ambiguous.", EvidenceReasonCodes.CandidateCondition.MalformedPartNumbering));

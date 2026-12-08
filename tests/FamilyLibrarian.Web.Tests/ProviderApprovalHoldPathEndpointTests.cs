@@ -148,8 +148,12 @@ public sealed class ApprovalHoldBackgroundEndpointTests
         switch (how)
         {
             case "cancelled-by-an-administrator":
-                (await scenario.Harness.Admin.PostAsync(
-                    $"/api/v1/admin/requests/provider-interactions/{jobId}/cancel", null)).EnsureSuccessStatusCode();
+                Assert.AreEqual(HttpStatusCode.Accepted, (await scenario.Harness.Admin.PostAsync(
+                    $"/api/v1/admin/requests/provider-interactions/{jobId}/cancel", null)).StatusCode);
+                client.StatusOverride = id => new ExternalProviderJobStatus(
+                    id, ProviderAcquisitionJobLifecycleState.Cancelled, null, null, null, null, null,
+                    new ProviderAuthorization(ProviderAuthorizationState.Ended));
+                await scenario.Harness.PollAsync();
                 break;
             case "cancelled-at-the-provider":
             case "failed-at-the-provider":

@@ -17,6 +17,9 @@
 #   docker compose -f compose.yaml -f compose.debug-attach.yaml up -d --build --wait
 services:
   family-librarian:
+    environment:
+      # compose.yaml defaults to Production; the local debug stack wants Development.
+      ASPNETCORE_ENVIRONMENT: Development
     build:
       context: .
       target: debug

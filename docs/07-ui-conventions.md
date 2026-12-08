@@ -54,10 +54,157 @@ Publishing settings use `Publishing/PublishingHealth.razor`, with labels and
 colors in `MediaTypeVisuals.PublishingHealthLabel` / `PublishingHealthColor`.
 Off is neutral, missing setup is amber, checking is blue, a failed check is red,
 and a passed check is green. Each capability names the evidence: **Ingest
-writable**, **Catalog reachable**, or **Service sign-in passed**. These are
+reachable**, **Catalog reachable**, or **Service sign-in passed**. These are
 checks of saved settings, not evidence of book import, SMTP success or device
 receipt. Show when a draft differs from the checked settings and keep the
 capabilities' results separate.
+
+Audiobookshelf's readiness list (`Publishing/PublishingReadinessChecks.razor`,
+colors and labels in `MediaTypeVisuals.ReadinessCheckColor` / `ReadinessCheckLabel`)
+keeps four results apart: **Connection and sign-in**, **Library access**, **Upload
+permission** and **Publishing** (the latest real outcome). Passed is green, failed
+is red, **Unverified** is amber, and not checked is neutral. Unverified means the
+server did not state the answer; never show it as passed. A passing read check does
+not imply upload permission, and nothing is uploaded to find out.
+
+The CWA ebook panel uses the same list with five results: **Ingest connection
+and sign-in**, **Ingest folder access**, **Write permission**, **Catalog (OPDS) read**
+and **Publishing** (the latest real import). Only the first two come from the
+automatic read-only checks, so **Write permission** shows **Unverified** until an
+administrator presses **Test write access**, the only action that writes to the
+ingest folder. A passing catalog read is labelled as reading only. The list
+describes the saved settings and never replaces the real publish result.
+
+Delivery rows in Publishing activity use `MediaTypeVisuals.AudiobookshelfDeliveryColor`
+/ `AudiobookshelfDeliveryLabel`. **Needs review** (amber) means an upload may have
+reached Audiobookshelf, so nothing is sent again automatically. A failed delivery
+offers **Retry publishing**; a delivery awaiting verification or needing review
+offers **Recheck**, and a needs-review item may also offer **Retry publishing…**,
+which states that the item could be uploaded twice before it can be confirmed.
+
+### Current work and publishing history
+
+The Publishing activity page (`Pages/Admin/LibraryPublishing.razor`) shows **Current work** first and
+**Publishing history** below it (`Publishing/PublishingHistoryPanel.razor`). The split is one rule, defined once in
+`Infrastructure/Delivery/KindleResolution.cs` and the repositories: a record is *current* until it is resolved (a CWA
+import is Available, an Audiobookshelf delivery is Delivered, a Kindle delivery's latest attempt is Received, Sent with the
+receipt unconfirmed, or Cancelled), and *history* afterwards. Every record is in exactly one of the two. Current work is
+never paged or filtered, so a failure, a held delivery or a send whose outcome is unknown cannot be pushed off the page by
+newer history.
+
+The history is a filterable, paged list, not a table of chips: newest first, 25 per page with 25/50/100 offered in a
+**Per page** select, **Destination**, **Status** and **Title** filters (the status choices follow the destination; a status the
+chosen destination never has is dropped), a count ("Showing 1–25 of 132 records") announced politely, and a
+`MudPagination` only when there is more than one page. Any filter or page-size change returns to the first page. Rows reuse
+the same status chips (`MediaTypeVisuals.LibraryImportColor`, `AudiobookshelfDeliveryColor`, `KindleStatusChip`) and a
+Kindle row is the same `Delivery/KindleAttemptCard.razor` as in current work, so **Resend to Kindle** asks for the same
+confirmation in both places. A history row never offers **Retry publishing** or **Recheck**: those belong to unresolved work.
+
+## Needs attention
+
+Tasks and the request queue share one definition of "this format needs an administrator". It is decided on the server,
+per requested format, by `RequestFormatLifecycle` (extending `RequestFormatProgress`) from facts already stored; nothing is
+persisted and no page derives it. A format is counted once however many candidates it has, and an ebook and an audiobook
+are always separate. The queue's **Needs attention** filter and the Tasks **Needs approval** / **Needs attention** counts
+read the same projection, so a count and its list agree.
+
+Reasons (the queue's reason filters): **Approval** (a copy or provider offer waits for approval), **Review** (a person must
+choose or identify a copy), **Publishing** (a received file failed to publish; retrying reuses it) and **Source action** (a
+provider step only a person can take, or a paused/failed acquisition). Each reason has one supported action, drawn by
+`Requests/FormatAttentionLine.razor`.
+
+An approval already given that the source reports as held until a person acts (**Approved, needs you**) is a **Source
+action**.
+
+What never counts: routine waiting, an approval already recorded (**Approved, waiting**), a hold the source clears by itself
+(**Approved, held**), an automatic condition the source explains, an uncertain submission being reconciled (**Confirming with source**), copies all blocked by source policy
+(**Blocked by source policy**, with reasons and no action), and a requester's open question. These stay blue or neutral.
+Chip colour keeps its single meaning: amber is an administrator action, blue is the system working. A requester only ever
+sees generic wording (**A librarian is reviewing this** or **This is being arranged**); approval, policy, hold and source
+facts are administrator-only and travel only in the administrator's responses.
+
+## Request page: decisions first, provider activity second
+
+The administrator's request page (`Pages/Admin/RequestDetail.razor`) is ordered by what a person has to do. The request's
+own status and why it needs a person come first, then approval, candidate review and copies awaiting approval, then
+**Where each source stands**, then the rarely used actions (**Review action**, **Files**, **Librarian note**), the status
+timeline, and last the collapsed **Advanced diagnostics** (the live-search debug tool; nothing in it is saved or acquired).
+`Pages/Admin/ProviderActivityPanel.razor` draws the two provider-activity parts; the host decides everything they show
+(`ProviderActivityProjection`, served by `GET /api/v1/admin/requests/{id}/provider-activity`), so the page never re-derives it.
+
+**Where each source stands** is one compact row per source, requested format and search mode (a source that needs your approval
+is its own **Approval source** row beside the same source's normal one). It is never filtered, paged or collapsed, so an
+actionable state cannot be hidden by what the history is showing. The row's outcome uses `ProviderAttemptChip`; the times
+keep two facts apart:
+
+- **Last attempt** is when the newest row was recorded. A failure, a block or a "nothing found" that was not confirmed
+  complete is an *attempt*.
+- **Last complete answer** (shown as **Answered** when the newest row is itself one) is when the source last answered a search
+  to the end: it offered copies, started a download, or was searched completely and had nothing eligible. The last case is
+  recorded either as "nothing found" or, when every offered copy was tried and none worked, as **Failed** with the ledger's
+  `FoundNoEligibleSource` flag; both count, and the outcome shown stays **Failed** because a finished search is not a successful
+  acquisition. A failed, blocked, paused or partial row without that flag is never an answer, and a newer one never replaces
+  the last answer; "no complete answer on record" is said plainly.
+- **Earliest next check** is shown only when the newest ledger row stored a next-eligible time, and says it is the earliest the
+  schedule allows, not a promised run. A supervised search shows its stored retry time, or that it is not repeated
+  automatically. A lookup row with no stored time says "No next check time is recorded"; a time is never inferred from an
+  interval, a cooldown the row does not hold, or a page refresh.
+
+**Provider history** is a native `<details>` disclosure, collapsed by default. Inside it: **Source**, **Format** and **Outcome**
+filters (their choices come from the whole history, so a filter can always be changed) and **Per page** (25 by default, 25/50/100),
+newest first, with a polite count line and a pager only when there is more than one page. Any filter or page-size change returns
+to the first page; **Clear filters** appears while one is set. Identical consecutive results for one source and format (same
+outcome, same words, same completeness) are folded into one line, "repeated N times"; a different result in between ends the
+run, and another source's rows do not. A history page carries at most 25/50/100 lines and **no** members: a line gives its
+count, its time span and its two end records. **Show the N lookups** reads the members one page at a time (25 a page, newest
+first, its own pager) from `GET /api/v1/admin/requests/{id}/provider-activity/groups/{groupId}/entries?through={lastEntryId}`,
+which reads one page and a count straight from the database by (format, source, time) range and returns 404 for records that
+are not the same request, format and source. So every individual record stays reachable and nothing is truncated, whatever
+the group's size. The raw ledger (`/provider-attempts`) is unchanged and still holds every row. Supervised searches keep one
+record per source and format, so they appear in the latest rows and not in the history.
+
+What is bounded, and what is not: the *response* is (lines per page, members per page). Finding the lines is not yet bounded
+in the database: `GET .../provider-activity` still reads the request's own ledger rows once (one indexed, untracked query over
+one request), because a line is a run of consecutive rows with the same *display* outcome and a row's display outcome depends
+on later rows and on its download job's current state (`ProviderAttemptDisplay`), so it cannot be paged in SQL without porting
+that rule to SQL or storing the run key on the row. That is deliberate remaining scope (see the delivery plan), not a claim of
+database-bounded history.
+
+State follows the record, not the position: rows and groups are keyed (a group by its oldest record, which does not change when
+an identical result joins it), the filters, page and which lines are open survive a live refresh (an open line reads again only
+when it grew), and moving to another request clears all of them and the data of the previous one. A slower earlier response,
+for the history or for one line's members, never replaces a newer one.
+
+## One approval card per chosen copy
+
+A copy that needs approval has one card in the request page's Approval section,
+and that card stays with the same provider job from review to delivery or
+withdrawal. The host decides the stage; the page does not re-derive it.
+
+- Reviewing a copy sends nothing. Asking the source for its choices is a separate,
+  explained button, because it makes the source hold a waiting job. Asking again
+  returns that job.
+- Closing the choices approves nothing and clears what was ticked. Ticks belong to
+  one offer and are never carried to a changed one.
+- The status chip is the shared `FormatStatusChip`, with the host's status,
+  progress code and wording.
+- A fact the source did not give is written as “Unknown” or left out. Progress,
+  last-check and next-check times appear only when reported. A delivery link
+  appears only once the library reports the item.
+- **Last checked** is the newest check attempt; **Cost last read** is when the
+  source says it read the cost. They are separate facts, and a check that read
+  nothing moves only the first.
+- A counted choice shows its exact ceiling before consent. An approval is said to
+  have no end only when the source reports it as persistent.
+- An automatic hold, a hold that needs an administrator and an unconfirmed
+  submission are all shown on the same card. A confirmation the source asks for
+  is its own block, apart from the approval choices, and says it approves
+  nothing new.
+- While a copy is active, the format's other copies are collapsed. They keep no
+  start button when nothing else may start; an approved copy still waiting leaves
+  the button, followed by the existing competing-copy acknowledgement. Blocked
+  copies stay inspectable by reason, with no action.
+- A source's own pages are not linked from the card.
 
 ## Availability badges are a separate vocabulary from status
 
@@ -136,7 +283,8 @@ The ledger is append-only, so a `Submitted` or `Retrying` row is never updated w
 copy is tried. The server works out what each row means *now* when the list is loaded (`ProviderAttemptDisplay`, using
 the job the row is linked to, or a later row for the same source when the row predates the link) and sends it as
 `DisplayOutcome`; pages draw `DisplayOutcome ?? Outcome`. `Finished` and `MovedOn` exist only there: they are never
-stored and never count as an issue. The request page groups rows by format, with one "now / next" line each.
+stored and never count as an issue. The administrator's request page reads the ledger through the provider-activity
+projection described next, not row by row.
 
 The rule worth protecting is that **red means a person must act**. The retry
 loop deliberately moves on from a bad copy by itself, so that step is
@@ -252,7 +400,10 @@ Administrator request-review provenance may include the optional provider-author
 `sourceSummary` beside the source name and record identifier. It is bounded plain
 text, rendered with normal Razor HTML encoding; it is never a decision signal or
 requester/family content. Inspection anchors use primary color and an underline
-so they remain visibly recognizable as links.
+so they remain visibly recognizable as links. Show the search's recorded time and
+the provider's explicit cost observation as separate facts. A missing cost time
+stays unavailable. The approval timeline reports the provider's last check and
+next scheduled check separately from cost observations.
 
 For a legacy review saved before those records were retained, suppress any
 one-row requester action rather than presenting a false choice; the admin view
@@ -342,6 +493,25 @@ and database names keep "matrix". Do not call the feature "chat" or "alerts":
 Setup instructions live in `Setup/` components shared by the setup guide and the
 matching settings page, so the two cannot drift apart. Add to those components
 instead of writing the steps again in a page.
+
+## Release sizes and blocked candidates
+
+**Sizes** shown for a release or candidate use binary units and name them: bytes, KiB, MiB, GiB, TiB, one decimal
+(`79,272,345` bytes is `75.6 MiB`). Never label a 1024-based value "MB". The wire and storage keep exact bytes; only
+the label is rounded. A missing, zero or negative size is "Size not provided", not `0`. Server text uses
+`Application/Formatting/BinarySize.cs` and the browser uses `Web.Client/Formatting/BinarySize.cs` (the client cannot
+reference Application, so the two implement one convention and run the same boundary table). Do not add another size
+formatter for release sizes.
+
+**Policy-blocked candidates** are collapsed by default under an accurate count, using
+`Pages/Admin/BlockedCandidateGroup.razor` (a native `<details>`/`<summary>` disclosure, so it is keyboard and
+screen-reader operable) and `BlockedCandidateReason.razor`. Only an explicit `Blocked` availability counts; a missing
+or unknown availability is never hidden. A blocked row keeps its source, release details and the source's reason, shows
+the time the source reported it, and has **no** request, approval or acquire control (not a disabled one). The reason
+is an observation, not current policy: do not word it as "currently blocked". The host refuses a blocked acquisition
+regardless of what is shown. Today only supervised-search results can carry a blocked copy to a screen (the normal
+review path filters blocked copies out before they are stored); a new screen that lists candidates should reuse these
+two components. This is not a chip; blocked is a list state, so no status color is involved.
 
 ## Adding a new status or media type
 

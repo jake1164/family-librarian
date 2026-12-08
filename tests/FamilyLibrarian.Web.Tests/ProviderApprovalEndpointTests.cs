@@ -44,7 +44,6 @@ public sealed class ProviderApprovalEndpointTests
         Assert.AreEqual("Counts up to 1.2 GB.", shown.Actions[1].CostSummary);
         CollectionAssert.AreEqual(CountedWarnings, shown.Actions[1].Warnings.ToArray());
         Assert.AreEqual(ApprovalScenario.CountedStatement, shown.Actions[1].Acknowledgement);
-        Assert.AreEqual("https://source.example.test/items/abc", shown.Link!.Url);
 
         using var member = scenario.Harness.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         var path = $"/api/v1/admin/requests/{scenario.Request.Id}/approvals";
@@ -205,13 +204,18 @@ public sealed class ProviderApprovalEndpointTests
     }
 
     [TestMethod]
-    public async Task ALinkThatBreaksTheRulesIsNeverReturned()
+    public async Task TheSourcesOwnPageIsNeverSentToTheBrowser()
     {
         await using var scenario = await ApprovalScenario.CreateAsync();
-        scenario.Link = new ProviderActionLink(new Uri("https://source.example.test/items/abc?download=1"), "Open");
+        scenario.Link = new ProviderActionLink(new Uri("https://source.example.test/items/abc"), "Open the item page");
         await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
 
-        Assert.IsNull((await scenario.GetAsync()).Approvals.Single().Link);
+        using var response = await scenario.Harness.Admin.GetAsync($"/api/v1/admin/requests/{scenario.Request.Id}/approvals");
+        var body = await response.Content.ReadAsStringAsync();
+
+        StringAssert.Contains(body, "offer-1");
+        Assert.IsFalse(body.Contains("source.example.test", StringComparison.OrdinalIgnoreCase), body);
+        Assert.IsFalse(body.Contains("Open the item page", StringComparison.Ordinal), body);
     }
 
     [TestMethod]
@@ -433,17 +437,35 @@ public sealed class ProviderApprovalOutcomeEndpointTests
     }
 
     [TestMethod]
-    public async Task CancellingAnApprovedCopyReleasesTheFormatAndRulesNothingOut()
+    public async Task CancellingAnApprovedCopyWaitsForSourceEvidenceThenReleasesTheFormatAndRulesNothingOut()
     {
         await using var scenario = await ApprovalScenario.CreateAsync();
         await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
         await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
 
-        (await scenario.Harness.Admin.PostAsync(
-            $"/api/v1/admin/requests/provider-interactions/{scenario.Job.Id}/cancel", null)).EnsureSuccessStatusCode();
+        using var response = await scenario.Harness.Admin.PostAsync(
+            $"/api/v1/admin/requests/provider-interactions/{scenario.Job.Id}/cancel", null);
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, (await scenario.ReloadJobAsync()).WithdrawalState);
+        Assert.IsEmpty(scenario.Client.CancelRequests);
+
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Cancelled, null, null, null, null, null);
+        await scenario.PollAsync();
+        var pending = await scenario.ReloadJobAsync();
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, pending.WithdrawalState);
+        Assert.IsTrue(pending.HoldsFormat(DateTimeOffset.UtcNow));
+        CollectionAssert.Contains(scenario.Client.CancelRequests, pending.ProviderJobId);
+
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Cancelled, null, null, null, null, null,
+            new ProviderAuthorization(ProviderAuthorizationState.Ended));
+        await scenario.PollAsync();
 
         var job = await scenario.ReloadJobAsync();
         Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
+        Assert.AreEqual(RequestStatus.PendingAcquisition, (await scenario.Harness.ReadAsync(database =>
+            database.BookRequests.Where(request => request.Id == scenario.Request.Id).Select(request => request.Status).SingleAsync())));
         Assert.IsFalse(job.HoldsFormat(DateTimeOffset.UtcNow));
         Assert.AreEqual(0, await scenario.Harness.ReadAsync(database => database.DeclinedRequestCandidates.CountAsync()));
         scenario.Client.Script = search => [WaitingRecheckClient.Identifier("normal-copy", search)];
@@ -468,14 +490,24 @@ public sealed class ProviderApprovalOutcomeEndpointTests
         };
 
         var approved = await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
-        (await cancel!).EnsureSuccessStatusCode();
+        Assert.AreEqual(HttpStatusCode.Accepted, (await cancel!).StatusCode);
 
         Assert.AreEqual("Applied", approved.Body!.Outcome);
         Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Waiting, stateDuring, "The withdrawal waited its turn.");
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, (await scenario.ReloadJobAsync()).WithdrawalState);
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Running, null, null, null, null, null,
+            new ProviderAuthorization(ProviderAuthorizationState.Submitted));
+        await scenario.PollAsync();
         var job = await scenario.ReloadJobAsync();
-        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
-        Assert.IsFalse(job.HoldsFormat(DateTimeOffset.UtcNow));
+        Assert.AreEqual(ProviderJobWithdrawalState.NotRecalled, job.WithdrawalState);
+        Assert.AreNotEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
+        Assert.IsTrue(job.HoldsFormat(DateTimeOffset.UtcNow));
+        Assert.IsEmpty(scenario.Client.DeletedJobs);
         Assert.AreEqual(1, scenario.Client.Approvals.Count);
+
+        await scenario.PollAsync();
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Running, (await scenario.ReloadJobAsync()).LifecycleState);
     }
 
     [TestMethod]
@@ -580,6 +612,9 @@ internal sealed class ApprovalScenario : IAsyncDisposable
     /// <summary>The candidate the waiting job is for.</summary>
     public string Reference { get; set; } = "approved-copy";
 
+    /// <summary>What the supervised search says about where its copy comes from.</summary>
+    public string? SourceSummary { get; set; }
+
     public HoldScenario Hold { get; }
 
     public WaitingHarness Harness => Hold.Harness;
@@ -645,7 +680,8 @@ internal sealed class ApprovalScenario : IAsyncDisposable
     {
         await SupervisedSetup.EnableAsync(Harness, graceMinutes: 0);
         Client.SubmitState = ProviderAcquisitionJobLifecycleState.Waiting;
-        Client.Script = SupervisedSetup.OnlyWhenAskedForSupervisedCopies;
+        Client.Script = search => SupervisedSetup.OnlyWhenAskedForSupervisedCopies(search)
+            .Select(candidate => candidate with { SourceSummary = SourceSummary }).ToArray();
         Assert.AreEqual(1, await SupervisedSetup.PassAsync(Harness), "The supervised search ran.");
         var response = await Harness.Admin.PostAsync(
             $"/api/v1/admin/requests/{Request.Id}/formats/{Request.Formats.Single().FormatId}" +

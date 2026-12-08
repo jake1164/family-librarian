@@ -36,7 +36,9 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          global-json-file: global.json
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - uses: actions/cache@v6
         with:
@@ -89,6 +91,9 @@ jobs:
           FAMILY_LIBRARIAN_AI_DIAGNOSTICS_BROWSER_TESTS: "1"
           FAMILY_LIBRARIAN_CATALOG_BROWSE_BROWSER_TESTS: "1"
           FAMILY_LIBRARIAN_SOURCE_LOOKUP_BROWSER_TESTS: "1"
+          FAMILY_LIBRARIAN_ATTENTION_BROWSER_TESTS: "1"
+          FAMILY_LIBRARIAN_WITHDRAWAL_BROWSER_TESTS: "1"
+          FAMILY_LIBRARIAN_PROVIDER_ACTIVITY_BROWSER_TESTS: "1"
           FAMILY_LIBRARIAN_CHAT_ANSWER_BROWSER_TESTS: "1"
           FAMILY_LIBRARIAN_SEARCH_BROWSER_TESTS: "1"
           FAMILY_LIBRARIAN_E2E_BASE_URL: http://localhost:8080

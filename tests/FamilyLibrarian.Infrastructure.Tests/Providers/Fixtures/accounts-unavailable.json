@@ -1,0 +1,8 @@
+{
+  "total": 1,
+  "accounts": [{
+    "accountId": "acct-81b2",
+    "observation": { "state": "unavailable", "lastAttemptAt": "2026-12-04T15:02:11Z", "lastErrorCode": "not-authorized" },
+    "facts": { "bonusPoints": 1 }
+  }]
+}

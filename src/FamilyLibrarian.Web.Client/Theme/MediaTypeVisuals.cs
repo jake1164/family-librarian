@@ -31,6 +31,49 @@ public static class MediaTypeVisuals
             _ => Color.Default
         };
 
+    /// <summary>One named readiness check (Passed, Failed, Unverified, NotChecked). Unverified is amber: not shown as passed, not claimed as failed.</summary>
+    public static Color ReadinessCheckColor(string result) => result switch
+    {
+        "Passed" => Color.Success,
+        "Failed" => Color.Error,
+        "Unverified" => Color.Warning,
+        _ => Color.Default
+    };
+
+    public static string ReadinessCheckLabel(string result) => result switch
+    {
+        "Passed" => "Passed",
+        "Failed" => "Failed",
+        "Unverified" => "Unverified",
+        _ => "Not checked"
+    };
+
+    /// <summary>A CWA import: available is done (green), failed is red, waiting for the library is amber.</summary>
+    public static Color LibraryImportColor(string status) => status switch
+    {
+        "Available" => Color.Success,
+        "Failed" => Color.Error,
+        "AwaitingVerification" or "Publishing" => Color.Warning,
+        _ => Color.Default
+    };
+
+    /// <summary>An Audiobookshelf delivery on the publishing activity page. NeedsReview means the upload may have arrived: amber, never red.</summary>
+    public static Color AudiobookshelfDeliveryColor(string status) => status switch
+    {
+        "Delivered" => Color.Success,
+        "Failed" => Color.Error,
+        "NeedsReview" => Color.Warning,
+        "Uploading" or "Verifying" => Color.Info,
+        _ => Color.Default
+    };
+
+    public static string AudiobookshelfDeliveryLabel(string status) => status switch
+    {
+        "NeedsReview" => "Needs review",
+        "Verifying" => "Waiting for library",
+        _ => status
+    };
+
     public static Color GutenbergCatalogColor(string status) => status switch
     {
         "Queued" or "CheckingUpdates" or "Downloading" or "Decompressing" or "Parsing" or "Importing" or "Purging" => Color.Info,
@@ -234,7 +277,7 @@ public static class MediaTypeVisuals
         // Moving on to the next copy is the system working, not a failure.
         // A book no source has yet is waiting, not failed.
         "AcquisitionRetrying" or "AwaitingSource" => Color.Info,
-        "AwaitingApproval" or "SecurityReviewRequired" or "IdentityReviewRequired" or "AwaitingProviderAction" or "AcquisitionPaused" or "NoAcceptableCopy" or "AcquisitionQuestionOpen" => Color.Warning,
+        "AwaitingApproval" or "SecurityReviewRequired" or "IdentityReviewRequired" or "AwaitingProviderAction" or "AcquisitionPaused" or "NoAcceptableCopy" or "AcquisitionQuestionOpen" or "ApprovedHeldAction" => Color.Warning,
         "Available" => Color.Success,
         _ => Color.Info
     };

@@ -124,20 +124,43 @@ public sealed partial class ExternalProviderClient
             return new ProviderCost(ProviderCostState.Unknown);
         }
 
-        long? bytes = cost["bytes"] is JsonValue size && size.TryGetValue<long>(out var count) && count >= 0
-            ? count
-            : null;
+        var bytes = ReadAmount(cost["bytes"], minimum: 0);
+        var state = ReadText(cost["state"])?.ToLowerInvariant() switch
+        {
+            "none" => ProviderCostState.None,
+            "incurred" => ProviderCostState.Incurred,
+            _ => ProviderCostState.Unknown
+        };
+        // An out-of-range number reads as infinity rather than failing, so finiteness is checked too.
+        double? fraction = null;
+        if (cost["countedFraction"] is { } counted)
+        {
+            if (counted is not JsonValue number || !number.TryGetValue<double>(out var share) ||
+                !double.IsFinite(share) || share is < 0 or > 1)
+            {
+                return new ProviderCost(ProviderCostState.Unknown);
+            }
+
+            fraction = share;
+        }
+
+        // Evidence that contradicts itself says nothing; in particular it never says the download is free.
+        if (state == ProviderCostState.None && (fraction > 0 || bytes > 0) ||
+            state == ProviderCostState.Incurred && fraction == 0)
+        {
+            return new ProviderCost(ProviderCostState.Unknown);
+        }
 
         return new ProviderCost(
-            ReadText(cost["state"])?.ToLowerInvariant() switch
-            {
-                "none" => ProviderCostState.None,
-                "incurred" => ProviderCostState.Incurred,
-                _ => ProviderCostState.Unknown
-            },
+            state,
             SanitizeText(ReadText(cost["summary"]), MaxApprovalNoteLength),
-            bytes);
+            bytes,
+            ReadTime(cost["observedAt"]));
     }
+
+    /// <summary>A byte count: a JSON integer in range, or nothing. Text, booleans and fractions are not amounts.</summary>
+    private static long? ReadAmount(JsonNode? node, long minimum) =>
+        node is JsonValue value && value.TryGetValue<long>(out var amount) && amount >= minimum ? amount : null;
 
     /// <summary>
     /// The offer in a waiting interaction, or null when nothing can safely be offered. A choice that cannot be shown
@@ -213,8 +236,17 @@ public sealed partial class ExternalProviderClient
             }
         }
 
+        // A confirmation of a hold that cannot be read must not be left looking like an ordinary approval.
+        string? acknowledges = null;
+        if (action["acknowledges"] is { } answered &&
+            (acknowledges = ReadIdentifier(answered, MaxActionIdLength)) is null)
+        {
+            return null;
+        }
+
         return new ProviderApprovalAction(
-            id, label, allowsCost.Value, ParseCost(action["cost"]), warnings, acknowledgement);
+            id, label, allowsCost.Value, ParseCost(action["cost"]), warnings, acknowledgement,
+            ReadAmount(action["maxCostBytes"], minimum: 1), acknowledges);
     }
 
     internal static ProviderActionLink? ParseActionLink(JsonNode? node)
@@ -249,7 +281,7 @@ public sealed partial class ExternalProviderClient
 
         if (node is not JsonObject authorization)
         {
-            return new ProviderAuthorization(ProviderAuthorizationState.Uncertain);
+            return new ProviderAuthorization(ProviderAuthorizationState.Uncertain, Profile: ProviderApprovalProfile.Unreadable);
         }
 
         return new ProviderAuthorization(
@@ -265,7 +297,34 @@ public sealed partial class ExternalProviderClient
             ReadIdentifier(authorization["actionId"], MaxActionIdLength),
             ReadFlag(authorization["allowsCost"]),
             ReadTime(authorization["approvedAt"]),
-            ReadTime(authorization["expiresAt"]));
+            ReadTime(authorization["expiresAt"]),
+            authorization["profile"] is not { } profile
+                ? ProviderApprovalProfile.Finite
+                : ReadText(profile) switch
+                {
+                    "finite" => ProviderApprovalProfile.Finite,
+                    "persistent-approval" => ProviderApprovalProfile.Persistent,
+                    _ => ProviderApprovalProfile.Unreadable
+                },
+            ReadAmount(authorization["maxCostBytes"], minimum: 1),
+            ParseHold(authorization["hold"]));
+    }
+
+    private static ProviderAuthorizationHold? ParseHold(JsonNode? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (node is not JsonObject hold || ReadIdentifier(hold["code"], MaxActionIdLength) is not { } code ||
+            ReadFlag(hold["automatic"]) is not { } automatic)
+        {
+            return new ProviderAuthorizationHold();
+        }
+
+        return new ProviderAuthorizationHold(
+            code, SanitizeText(ReadText(hold["message"]), MaxApprovalNoteLength), automatic, ReadTime(hold["since"]));
     }
 
     internal static IReadOnlyList<ProviderJobEvent>? ParseJobEvents(JsonNode? node)

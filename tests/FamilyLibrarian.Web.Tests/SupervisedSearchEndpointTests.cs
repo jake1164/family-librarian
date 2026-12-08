@@ -65,6 +65,7 @@ public sealed class SupervisedSearchWaitEndpointTests
         Assert.AreEqual("approval-1", candidate.ProviderResultId);
         Assert.IsTrue(candidate.RequiresApproval);
         Assert.AreEqual("Incurred", candidate.CostState);
+        Assert.AreEqual(new DateTimeOffset(2026, 11, 30, 14, 5, 0, TimeSpan.Zero), candidate.CostObservedAtUtc);
 
         // Completed: not repeated, however many passes follow.
         Assert.AreEqual(0, await SupervisedSetup.PassAsync(harness));
@@ -84,6 +85,55 @@ public sealed class SupervisedSearchWaitEndpointTests
 [TestClass]
 public sealed class SupervisedSearchProofEndpointTests
 {
+    /// <summary>
+    /// A stored search keeps each copy's availability and the source's reason, so a blocked copy can be shown, collapsed,
+    /// after the original response is gone. Nothing needed a new column: they travel with the stored candidates.
+    /// </summary>
+    [TestMethod]
+    public async Task AStoredSearchKeepsEachCopysAvailabilityAndReasonAndReadsOlderRecordsAsUnknown()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var harness = await WaitingHarness.CreateAsync(fixture);
+        await SupervisedSetup.EnableAsync(harness, graceMinutes: 60);
+        harness.Client.Script = search => search.Fallback
+            ?
+            [
+                WaitingRecheckClient.Identifier("blocked-1", search) with
+                {
+                    Acquisition = new ProviderCandidateAcquisition(
+                        true, ProviderCandidateAvailability.Blocked, "Excluded by this source's policy.")
+                },
+                WaitingRecheckClient.Identifier("conditional-1", search) with
+                {
+                    Acquisition = new ProviderCandidateAcquisition(
+                        true, ProviderCandidateAvailability.Conditional, "Needs approval.")
+                }
+            ]
+            : [];
+        var request = await harness.RequestHobbitAsync();
+        await SupervisedSetup.AgeRequestsAsync(harness, TimeSpan.FromMinutes(61));
+        Assert.AreEqual(1, await SupervisedSetup.PassAsync(harness));
+
+        var stored = (await SupervisedSetup.OverviewAsync(harness, request.Id)).Formats.Single().Sources.Single();
+        var blocked = stored.Candidates.Single(candidate => candidate.ProviderResultId == "blocked-1");
+        var conditional = stored.Candidates.Single(candidate => candidate.ProviderResultId == "conditional-1");
+        Assert.AreEqual("Blocked", blocked.Availability);
+        Assert.AreEqual("Excluded by this source's policy.", blocked.Reason);
+        Assert.AreEqual("Conditional", conditional.Availability);
+        Assert.IsNotNull(stored.SearchedAtUtc, "The observation time is when the search was made.");
+
+        // A record written before availability was kept has no such fields: it reads as not blocked, never as an error.
+        await harness.ReadAsync(database => database.SupervisedSearches.ExecuteUpdateAsync(set => set.SetProperty(
+            search => search.CandidatesJson,
+            """[{"providerResultId":"legacy-1","title":"The Hobbit","requiresApproval":true}]""")));
+        var legacy = (await SupervisedSetup.OverviewAsync(harness, request.Id)).Formats.Single().Sources.Single()
+            .Candidates.Single();
+        Assert.AreEqual("legacy-1", legacy.ProviderResultId);
+        Assert.AreEqual("Unknown", legacy.Availability, "An older record is unknown, never blocked or allowed by guess.");
+        Assert.IsNull(legacy.Reason);
+        Assert.IsEmpty(harness.Client.SubmittedCandidates);
+    }
+
     [TestMethod]
     public async Task AFormatAwaitingASourceIsSearchedAtOnce()
     {
@@ -260,7 +310,8 @@ internal static class SupervisedSetup
                 {
                     Acquisition = new ProviderCandidateAcquisition(
                         true, ProviderCandidateAvailability.Conditional, "Needs approval.",
-                        new ProviderCost(ProviderCostState.Incurred, "Counts against an allowance.", 4096))
+                        new ProviderCost(ProviderCostState.Incurred, "Counts against an allowance.", 4096,
+                            new DateTimeOffset(2026, 11, 30, 14, 5, 0, TimeSpan.Zero)))
                 }
             ]
             : [];

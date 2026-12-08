@@ -37,6 +37,33 @@ public sealed class KeyedAsyncLock<TKey> where TKey : notnull
         return new Releaser(this, key, entry);
     }
 
+    /// <summary>
+    /// Takes the key only if nobody holds or awaits it right now; null otherwise. For work that should be skipped, not
+    /// queued behind, an operation already in progress.
+    /// </summary>
+    public IDisposable? TryAcquire(TKey key)
+    {
+        Entry entry;
+        lock (entries)
+        {
+            if (!entries.TryGetValue(key, out entry!))
+            {
+                entry = new Entry();
+                entries[key] = entry;
+            }
+
+            entry.Users++;
+        }
+
+        if (entry.Gate.Wait(0))
+        {
+            return new Releaser(this, key, entry);
+        }
+
+        Leave(key, entry, release: false);
+        return null;
+    }
+
     /// <summary>Keys currently held or awaited (for tests).</summary>
     public int ActiveKeys
     {

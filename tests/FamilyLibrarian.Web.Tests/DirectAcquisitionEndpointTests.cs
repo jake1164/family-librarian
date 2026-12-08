@@ -627,8 +627,8 @@ public sealed class DirectAcquisitionEndpointTests
             Assert.AreEqual("The Hobbit (Edition 2)", candidates[1].Title);
             Assert.IsFalse(candidates[0].TitleIsRequestFallback);
             Assert.AreEqual("J. R. R. Tolkien", candidates[0].Author);
-            Assert.AreEqual("EPUB · Published 2014 · Example Press · 1.5 MB", candidates[0].Details);
-            Assert.AreEqual("EPUB · Published 2016 · Archive House · 2 MB", candidates[1].Details);
+            Assert.AreEqual("EPUB · Published 2014 · Example Press · 1.5 MiB", candidates[0].Details);
+            Assert.AreEqual("EPUB · Published 2016 · Archive House · 2 MiB", candidates[1].Details);
             firstCandidateId = candidates[0].Id;
         }
 

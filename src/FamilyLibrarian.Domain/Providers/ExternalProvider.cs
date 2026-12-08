@@ -190,6 +190,49 @@ public sealed class ExternalProvider
     /// </summary>
     public bool InstanceReplacedSincePreviousTest { get; private set; }
 
+    /// <summary>
+    /// When Family Librarian first had reason to doubt that this provider's job history is continuous (a job it was given
+    /// is no longer known to it, a different instance answered, or an administrator restored it from a backup). While set,
+    /// a "no job exists for this key" answer is not accepted as proof that an original request never arrived. Cleared only
+    /// by an administrator confirming the history was reconciled.
+    /// </summary>
+    public DateTimeOffset? HistoryDoubtedAtUtc { get; private set; }
+
+    /// <summary>Short plain reason for <see cref="HistoryDoubtedAtUtc"/>; never provider-supplied text.</summary>
+    public string? HistoryDoubtNote { get; private set; }
+
+    public const int MaximumHistoryDoubtNoteLength = 200;
+
+    /// <summary>Records doubt about the provider's history. The first reason is kept; repeating it changes nothing.</summary>
+    public bool DoubtHistory(string note, Guid? actorUserId, DateTimeOffset atUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(note);
+        if (HistoryDoubtedAtUtc is not null)
+        {
+            return false;
+        }
+
+        HistoryDoubtedAtUtc = atUtc;
+        var trimmed = note.Trim();
+        HistoryDoubtNote = trimmed.Length <= MaximumHistoryDoubtNoteLength ? trimmed : trimmed[..MaximumHistoryDoubtNoteLength];
+        Touch(actorUserId, atUtc);
+        return true;
+    }
+
+    /// <summary>An administrator confirms the provider's history was reconciled, so its answers about it can be relied on.</summary>
+    public bool ConfirmHistoryIntact(Guid? actorUserId, DateTimeOffset atUtc)
+    {
+        if (HistoryDoubtedAtUtc is null)
+        {
+            return false;
+        }
+
+        HistoryDoubtedAtUtc = null;
+        HistoryDoubtNote = null;
+        Touch(actorUserId, atUtc);
+        return true;
+    }
+
 
     /// <summary>
     /// Coarse overall health from the provider's last successful test, per
@@ -346,6 +389,10 @@ public sealed class ExternalProvider
                 !string.IsNullOrWhiteSpace(instanceId) &&
                 !string.Equals(CachedInstanceId, instanceId, StringComparison.Ordinal);
             CachedInstanceId = instanceId ?? CachedInstanceId;
+            if (InstanceReplacedSincePreviousTest)
+            {
+                DoubtHistory("A different instance answered than the one previously tested.", actorUserId, testedAtUtc);
+            }
         }
 
         Touch(actorUserId, testedAtUtc);

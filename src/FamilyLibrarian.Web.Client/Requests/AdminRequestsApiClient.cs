@@ -18,7 +18,7 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
         CancellationToken cancellationToken = default) =>
         await httpClient.GetFromJsonAsync<AdminRequestAttentionResponse>(
             "api/v1/admin/requests/attention", cancellationToken)
-        ?? new AdminRequestAttentionResponse(0, [], []);
+        ?? new AdminRequestAttentionResponse(new AdminAttentionCountsResponse(0, 0, 0, 0, 0), [], []);
 
     /// <summary>This request's own waiting provider interaction, or null if none is waiting.</summary>
     public Task<ProviderInteractionResponse?> GetProviderInteractionAsync(
@@ -27,13 +27,27 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
         httpClient.GetFromJsonAsync<ProviderInteractionResponse>(
             $"api/v1/admin/requests/{requestId}/provider-interaction", cancellationToken);
 
+    /// <param name="attention">
+    /// <c>any</c> or one Needs attention reason (<c>Approval</c>, <c>MatchReview</c>, <c>PublishingFailure</c>,
+    /// <c>ReadinessAction</c>); the server filters so the list always agrees with the counts.
+    /// </param>
     public async Task<IReadOnlyList<AdminBookRequestResponse>> GetQueueAsync(
         string? status,
+        string? attention = null,
         CancellationToken cancellationToken = default)
     {
-        var path = string.IsNullOrWhiteSpace(status)
-            ? "api/v1/admin/requests/"
-            : $"api/v1/admin/requests/?status={Uri.EscapeDataString(status)}";
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            query.Add($"status={Uri.EscapeDataString(status)}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(attention))
+        {
+            query.Add($"attention={Uri.EscapeDataString(attention)}");
+        }
+
+        var path = query.Count == 0 ? "api/v1/admin/requests/" : $"api/v1/admin/requests/?{string.Join('&', query)}";
         var response = await httpClient.GetFromJsonAsync<AdminBookRequestListResponse>(path, cancellationToken);
         return response?.Requests ?? [];
     }
@@ -44,11 +58,34 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
         httpClient.GetFromJsonAsync<AdminBookRequestResponse>(
             $"api/v1/admin/requests/{requestId}", cancellationToken);
 
-    public async Task<IReadOnlyList<ProviderAttemptResponse>> GetProviderAttemptsAsync(
-        Guid requestId,
+    /// <summary>
+    /// The latest outcome per source, format and search mode, and one page of the grouped history. Blank filters mean
+    /// "any"; the host filters, groups and pages, and returns the last page when the requested one is past the end.
+    /// </summary>
+    public async Task<ProviderActivityResponse> GetProviderActivityAsync(
+        Guid requestId, string provider, string format, string outcome, int page, int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new List<string> { $"page={page}", $"pageSize={pageSize}" };
+        if (!string.IsNullOrWhiteSpace(provider)) query.Add($"provider={Uri.EscapeDataString(provider)}");
+        if (!string.IsNullOrWhiteSpace(format)) query.Add($"format={Uri.EscapeDataString(format)}");
+        if (!string.IsNullOrWhiteSpace(outcome)) query.Add($"outcome={Uri.EscapeDataString(outcome)}");
+        var response = await httpClient.GetFromJsonAsync<ProviderActivityResponse>(
+            $"api/v1/admin/requests/{requestId}/provider-activity?{string.Join('&', query)}", cancellationToken);
+        return response ?? new ProviderActivityResponse(
+            [], new ProviderHistoryResponse([], 0, 0, 1, pageSize, new ProviderHistoryOptionsResponse([], [], [])));
+    }
+
+    /// <summary>
+    /// One page, newest first, of a repeat group's recorded lookups. <paramref name="groupId"/> and <paramref name="lastEntryId"/>
+    /// are the group's two end records as the history page returned them.
+    /// </summary>
+    public async Task<ProviderHistoryEntriesResponse> GetProviderActivityGroupEntriesAsync(
+        Guid requestId, Guid groupId, Guid lastEntryId, int page, int pageSize,
         CancellationToken cancellationToken = default) =>
-        await httpClient.GetFromJsonAsync<ProviderAttemptResponse[]>(
-            $"api/v1/admin/requests/{requestId}/provider-attempts", cancellationToken) ?? [];
+        await httpClient.GetFromJsonAsync<ProviderHistoryEntriesResponse>(
+            $"api/v1/admin/requests/{requestId}/provider-activity/groups/{groupId}/entries?through={lastEntryId}&page={page}&pageSize={pageSize}",
+            cancellationToken) ?? new ProviderHistoryEntriesResponse([], 0, 1, pageSize);
 
     public async Task<IReadOnlyList<SearchVariantSummaryResponse>> GetSearchVariantsAsync(
         Guid requestId,
@@ -122,6 +159,26 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
             $"api/v1/admin/requests/{requestId}/transitions",
             new ChangeBookRequestStatusRequest(status, reason, expectedVersion),
             cancellationToken);
+
+    /// <summary>Asks for a format's pending withdrawal to be tried again now.</summary>
+    public async Task<WithdrawalRetryOutcome> RetryWithdrawalAsync(
+        Guid requestId, Guid formatId, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, $"api/v1/admin/requests/{requestId}/formats/{formatId}/withdrawal/retry");
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        if (response.IsSuccessStatusCode)
+        {
+            return new WithdrawalRetryOutcome(true, null);
+        }
+
+        return new WithdrawalRetryOutcome(
+            false,
+            response.StatusCode == HttpStatusCode.Conflict
+                ? await ReadConflictAsync(response, cancellationToken)
+                : await ReadErrorAsync(response, cancellationToken));
+    }
 
     public async Task<RecheckOutcome> RecheckNeedsReviewAsync(
         string? providerId,
@@ -259,6 +316,8 @@ public sealed record AdminRequestActionOutcome(
     bool Succeeded,
     AdminBookRequestResponse? Request,
     string? Error);
+
+public sealed record WithdrawalRetryOutcome(bool Succeeded, string? Error);
 
 public sealed record RecheckOutcome(
     bool Succeeded,

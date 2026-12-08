@@ -52,6 +52,17 @@ public sealed class AudiobookshelfSettings
 
     public string? LastTestMessage { get; private set; }
 
+    /// <summary>
+    /// The separate results of the last test: reaching Audiobookshelf with the token, reading the configured library, and
+    /// whether the account is allowed to upload. <c>null</c> until a test has run. A passing read says nothing about upload
+    /// permission, so that check is recorded on its own and may be <see cref="PublishingCheckResult.Unverified"/>.
+    /// </summary>
+    public PublishingCheckResult? LastConnectionResult { get; private set; }
+
+    public PublishingCheckResult? LastLibraryAccessResult { get; private set; }
+
+    public PublishingCheckResult? LastUploadPermissionResult { get; private set; }
+
     public Guid? UpdatedByUserId { get; private set; }
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
@@ -110,11 +121,21 @@ public sealed class AudiobookshelfSettings
         Touch(actorUserId, updatedAtUtc);
     }
 
-    public void RecordTestResult(bool succeeded, string? message, Guid? actorUserId, DateTimeOffset testedAtUtc)
+    public void RecordTestResult(
+        bool succeeded,
+        string? message,
+        Guid? actorUserId,
+        DateTimeOffset testedAtUtc,
+        PublishingCheckResult? connection = null,
+        PublishingCheckResult? libraryAccess = null,
+        PublishingCheckResult? uploadPermission = null)
     {
         LastTestedAtUtc = testedAtUtc;
         LastTestSucceeded = succeeded;
         LastTestMessage = Truncate(message, 512);
+        LastConnectionResult = connection;
+        LastLibraryAccessResult = libraryAccess;
+        LastUploadPermissionResult = uploadPermission;
         Touch(actorUserId, testedAtUtc);
     }
 
@@ -123,6 +144,9 @@ public sealed class AudiobookshelfSettings
         LastTestedAtUtc = null;
         LastTestSucceeded = null;
         LastTestMessage = null;
+        LastConnectionResult = null;
+        LastLibraryAccessResult = null;
+        LastUploadPermissionResult = null;
     }
 
     private void Touch(Guid? actorUserId, DateTimeOffset updatedAtUtc)

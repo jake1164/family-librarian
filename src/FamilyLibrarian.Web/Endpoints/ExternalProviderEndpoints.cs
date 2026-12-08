@@ -16,7 +16,8 @@ internal static class ExternalProviderEndpoints
     {
         var adminExternalProviders = app.MapGroup("/api/v1/admin/external-providers")
             .RequireAuthorization("Admin")
-            .AddEndpointFilter<AntiforgeryEndpointFilter>();
+            .AddEndpointFilter<AntiforgeryEndpointFilter>()
+            .AddEndpointFilter(ProjectBrowserLinksAsync);
 
         adminExternalProviders.MapGet("/", ListExternalProvidersAsync);
         adminExternalProviders.MapPost("/", CreateExternalProviderAsync);
@@ -25,6 +26,7 @@ internal static class ExternalProviderEndpoints
         adminExternalProviders.MapPut("/{id:guid}/enabled", SetExternalProviderEnabledAsync);
         adminExternalProviders.MapPut("/{id:guid}/recheck-schedule", SetExternalProviderRecheckScheduleAsync);
         adminExternalProviders.MapPut("/{id:guid}/automatic-attempt-limit", SetExternalProviderAutomaticAttemptLimitAsync);
+        adminExternalProviders.MapPut("/{id:guid}/history-continuity", SetExternalProviderHistoryContinuityAsync);
         adminExternalProviders.MapPut("/{id:guid}/confidence-level", SetExternalProviderConfidenceLevelAsync);
         adminExternalProviders.MapPut("/{id:guid}/fallback-search", SetExternalProviderFallbackSearchAsync);
         adminExternalProviders.MapPut("/{id:guid}/api-key", SetExternalProviderApiKeyAsync);
@@ -32,6 +34,36 @@ internal static class ExternalProviderEndpoints
         adminExternalProviders.MapPost("/{id:guid}/test", TestExternalProviderAsync);
         adminExternalProviders.MapDelete("/{id:guid}", RemoveExternalProviderAsync);
     }
+
+    private static async ValueTask<object?> ProjectBrowserLinksAsync(
+        EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+    {
+        var result = await next(invocation);
+        if (result is IValueHttpResult { Value: ExternalProviderResponse or ExternalProviderResponse[] } value)
+        {
+            var links = invocation.HttpContext.RequestServices.GetRequiredService<ProviderBrowserLinks>();
+            await links.LoadAsync(invocation.HttpContext.RequestAborted);
+            return value.Value is ExternalProviderResponse provider
+                ? Results.Ok(FilterProvider(provider, links))
+                : Results.Ok(((ExternalProviderResponse[])value.Value).Select(row => FilterProvider(row, links)).ToArray());
+        }
+
+        return result;
+    }
+
+    private static ExternalProviderResponse FilterProvider(ExternalProviderResponse row, ProviderBrowserLinks links) =>
+        links.IsRestricted(row.ProviderId)
+            ? row with
+            {
+                CachedManagementUrl = null,
+                CachedDocumentationUrl = null,
+                LastTestMessage = links.Text(row.ProviderId, row.LastTestMessage, ProviderBrowserLinks.WithheldText),
+                CachedHealthIssues = row.CachedHealthIssues.Select(issue => issue with
+                {
+                    Message = links.Text(row.ProviderId, issue.Message, ProviderBrowserLinks.WithheldText)!
+                }).ToArray()
+            }
+            : row;
 
     private static async Task<IResult> ListExternalProvidersAsync(
         ExternalProviderAdminService service, CancellationToken cancellationToken) =>
@@ -84,6 +116,11 @@ internal static class ExternalProviderEndpoints
         Guid id, SetExternalProviderAutomaticAttemptLimitRequest request, ExternalProviderAdminService service,
         CancellationToken cancellationToken) =>
         ToExternalProviderResult(await service.SetAutomaticAttemptLimitAsync(id, request.Limit, cancellationToken));
+
+    private static async Task<IResult> SetExternalProviderHistoryContinuityAsync(
+        Guid id, SetExternalProviderHistoryContinuityRequest request, ExternalProviderAdminService service,
+        CancellationToken cancellationToken) =>
+        ToExternalProviderResult(await service.SetHistoryContinuityAsync(id, request.Intact, cancellationToken));
 
     private static async Task<IResult> SetExternalProviderConfidenceLevelAsync(
         Guid id, SetExternalProviderConfidenceLevelRequest request, ExternalProviderAdminService service,
@@ -167,5 +204,6 @@ internal static class ExternalProviderEndpoints
             .Select(issue => new ExternalProviderHealthIssueResponse(issue.Operation, issue.Code, issue.Message))
             .ToList(),
         status.ConfidenceLevel, status.EbookConfidenceLevel, status.AudiobookConfidenceLevel, status.ConfidenceReviewed,
-        status.SupportsFallbackSearch, status.FallbackSearchEnabled, status.InconclusiveSourceGraceMinutes);
+        status.SupportsFallbackSearch, status.FallbackSearchEnabled, status.InconclusiveSourceGraceMinutes,
+        status.HistoryDoubtedAtUtc, status.HistoryDoubtNote);
 }

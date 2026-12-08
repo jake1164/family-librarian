@@ -42,6 +42,8 @@ public static class ProviderFormatHolds
     public static void Apply(ProviderAcquisitionJob job, ExternalProviderJobStatus status, DateTimeOffset atUtc)
     {
         ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(status);
+        job.RecordApprovalHold(ProviderApprovalTerms.HoldKind(status.Authorization), atUtc);
         if (From(status) is { } report)
         {
             job.RecordFormatHold(report.Hold, report.ExpiresAtUtc, atUtc);

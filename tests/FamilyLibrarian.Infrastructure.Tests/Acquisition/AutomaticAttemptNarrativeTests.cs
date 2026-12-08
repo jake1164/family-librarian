@@ -69,7 +69,7 @@ public sealed class AutomaticAttemptNarrativeTests
         var label = AutomaticAttemptNarrative.DescribeCandidate(
             "Ray.Bradbury-Fahrenheit.451", null, "mp3", 269_285_000);
 
-        Assert.AreEqual("Ray.Bradbury-Fahrenheit.451 (MP3, 269.3 MB)", label);
+        Assert.AreEqual("Ray.Bradbury-Fahrenheit.451 (MP3, 256.8 MiB)", label, "269,285,000 bytes is 256.8 MiB; sizes use binary units.");
     }
 
     [TestMethod]
@@ -102,6 +102,6 @@ public sealed class AutomaticAttemptNarrativeTests
         Assert.DoesNotContain("\u0007", label);
         Assert.StartsWith("Evil Name", label);
         Assert.IsLessThan(160, label.Length);
-        Assert.Contains("5 MB", label);
+        Assert.Contains("4.8 MiB", label);
     }
 }

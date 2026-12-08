@@ -51,7 +51,7 @@ public sealed class ProviderInteractionsApiClient(HttpClient httpClient, Antifor
         await antiforgery.AttachAsync(request, cancellationToken);
         using var response = await httpClient.SendAsync(request, cancellationToken);
         return response.IsSuccessStatusCode
-            ? new ProviderInteractionCommandOutcome(true, null)
+            ? new ProviderInteractionCommandOutcome(true, null, response.StatusCode == System.Net.HttpStatusCode.Accepted)
             : new ProviderInteractionCommandOutcome(false, await ReadErrorAsync(response, cancellationToken));
     }
 
@@ -76,4 +76,4 @@ public sealed class ProviderInteractionsApiClient(HttpClient httpClient, Antifor
     private sealed record ErrorPayload(string? Message);
 }
 
-public sealed record ProviderInteractionCommandOutcome(bool Succeeded, string? Error);
+public sealed record ProviderInteractionCommandOutcome(bool Succeeded, string? Error, bool WithdrawalPending = false);

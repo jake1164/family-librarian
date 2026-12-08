@@ -1,0 +1,34 @@
+@* Administrator-only. Policy-blocked copies are collapsed by default under an accurate count (owner decision Q10).
+   Native <details>/<summary> keeps the disclosure keyboard- and screen-reader-operable. Each caller renders its own
+   rows, and never an approval or acquisition control for them: a blocked copy has no functioning action here, and the
+   host refuses one regardless of what is shown. *@
+@if (Count > 0)
+{
+    <details class="mt-1" open="@Expanded" data-blocked-candidates="@Count">
+        <summary>@Summary(Count)</summary>
+        <MudText Typo="Typo.caption" Class="mt-1">
+            The source's policy does not allow these copies to be requested, so none can be. This is what the source
+            reported when it found them; the source decides again whenever a request is made.
+        </MudText>
+        <MudStack Spacing="1" Class="mt-1">
+            @ChildContent
+        </MudStack>
+    </details>
+}
+
+@code {
+    /// <summary>How many blocked copies the disclosure holds.</summary>
+    [Parameter, EditorRequired] public int Count { get; set; }
+
+    /// <summary>Starts open when true; the default is collapsed.</summary>
+    [Parameter] public bool Expanded { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>True only for an explicit Blocked; a missing or unknown availability is never a block.</summary>
+    public static bool IsBlocked(string? availability) =>
+        string.Equals(availability, "Blocked", StringComparison.OrdinalIgnoreCase);
+
+    public static string Summary(int count) =>
+        count == 1 ? "1 copy blocked by the source's policy" : $"{count} copies blocked by the source's policy";
+}

@@ -9,6 +9,10 @@ namespace FamilyLibrarian.Web.Endpoints;
 /// protection: nothing else, no background service, assistant or message reply, reaches these actions. The source's
 /// own rules still apply to it; these checks govern this application's administrators.
 /// </summary>
+/// <remarks>
+/// A source's own page for a copy (the offer's link) is not sent to the browser: opening such a page has to be limited
+/// to trusted networks first, and until that exists no response carries the address.
+/// </remarks>
 internal static class ProviderApprovalEndpoints
 {
     internal static IEndpointRouteBuilder MapProviderApprovalEndpoints(this IEndpointRouteBuilder app)
@@ -25,24 +29,36 @@ internal static class ProviderApprovalEndpoints
     }
 
     private static async Task<IResult> GetAsync(
-        Guid requestId, ProviderApprovalService service, CancellationToken cancellationToken) =>
-        Results.Ok(ToResponse(await service.GetAsync(requestId, cancellationToken)));
+        Guid requestId, ProviderApprovalService service, ProviderBrowserLinks links, CancellationToken cancellationToken)
+    {
+        await links.LoadAsync(cancellationToken);
+        return Results.Ok(ToResponse(await service.GetAsync(requestId, cancellationToken), links));
+    }
 
     private static async Task<IResult> ApproveAsync(
-        Guid jobId, ApproveProviderCopyRequest request, ProviderApprovalService service, CancellationToken cancellationToken) =>
-        ToResult(await service.ApproveAsync(
+        Guid jobId, ApproveProviderCopyRequest request, ProviderApprovalService service, ProviderBrowserLinks links,
+        CancellationToken cancellationToken)
+    {
+        await links.LoadAsync(cancellationToken);
+        return ToResult(await service.ApproveAsync(
             jobId, new ProviderApprovalRequest(request.OfferId, request.ActionId, request.Confirmed, request.Acknowledged),
-            cancellationToken));
+            cancellationToken), links);
+    }
 
     private static async Task<IResult> CheckAsync(
-        Guid jobId, ProviderApprovalService service, CancellationToken cancellationToken) =>
-        ToResult(await service.CheckAsync(jobId, cancellationToken));
+        Guid jobId, ProviderApprovalService service, ProviderBrowserLinks links, CancellationToken cancellationToken)
+    {
+        await links.LoadAsync(cancellationToken);
+        return ToResult(await service.CheckAsync(jobId, cancellationToken), links);
+    }
 
-    private static IResult ToResult(ProviderApprovalCommandOutcome outcome)
+    private static IResult ToResult(ProviderApprovalCommandOutcome outcome, ProviderBrowserLinks links)
     {
         var body = new ProviderApprovalCommandResponse(
-            outcome.Outcome.ToString(), outcome.Message, outcome.Code, outcome.RetryAfterSeconds,
-            outcome.View is null ? null : ToResponse(outcome.View));
+            outcome.Outcome.ToString(),
+            links.Text(outcome.View?.ProviderId ?? string.Empty, outcome.Message, ProviderBrowserLinks.WithheldText),
+            outcome.Code, outcome.RetryAfterSeconds,
+            outcome.View is null ? null : ToResponse(outcome.View, links));
         return outcome.Outcome switch
         {
             ProviderApprovalOutcome.Applied or ProviderApprovalOutcome.Unknown => Results.Ok(body),
@@ -55,34 +71,53 @@ internal static class ProviderApprovalEndpoints
         };
     }
 
-    /// <summary>
-    /// A page an administrator may open, from text the source supplied. The client library drops one that breaks these
-    /// rules; they are checked again here, and again in the browser.
-    /// </summary>
-    internal static bool IsSafe(Uri uri) =>
-        uri.IsAbsoluteUri && uri.Scheme is "http" or "https" && string.IsNullOrEmpty(uri.UserInfo) &&
-        string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment);
-
-    private static ProviderApprovalsResponse ToResponse(ProviderApprovalSummary summary) => new(
-        [.. summary.Approvals.Select(ToResponse)],
+    private static ProviderApprovalsResponse ToResponse(ProviderApprovalSummary summary, ProviderBrowserLinks links) => new(
+        [.. summary.Approvals.Select(view => ToResponse(view, links))],
         [.. summary.History.Select(record => new ProviderApprovalEventResponse(
             record.ProviderAcquisitionJobId, record.OccurredAtUtc, record.Type, record.Origin, record.ActionId,
-            record.AllowsCost, record.Acknowledged, record.ShownCostSummary, record.Warnings,
-            record.ObservedCostSummary, record.Message))]);
+            record.AllowsCost, record.Acknowledged, links.Text(record.ProviderId, record.ShownCostSummary),
+            [.. record.Warnings.Select(warning => links.Text(record.ProviderId, warning, ProviderBrowserLinks.WithheldText)!)],
+            links.Text(record.ProviderId, record.ObservedCostSummary), links.Text(record.ProviderId, record.Message)))],
+        [.. summary.Copies.Select(copy => ToResponse(copy, links))]);
 
-    private static ProviderApprovalResponse ToResponse(ProviderApprovalView view) => new(
-        view.JobId, view.RequestFormatId, view.ProviderName, view.Phase, view.Message, view.Offer?.OfferId,
-        view.Offer?.Confirmation,
-        [.. (view.Offer?.Actions ?? []).Select(action => new ProviderApprovalActionResponse(
-            action.Id, action.Label, action.AllowsCost, action.Cost?.State.ToString(), action.Cost?.Summary,
-            action.Warnings, action.Acknowledgement))],
-        view.Link is { } link && IsSafe(link.Uri) ? new ProviderApprovalLinkResponse(link.Uri.AbsoluteUri, link.Label) : null,
-        view.NextCheckAtUtc,
-        view.Check is { } check ? new ProviderApprovalCheckResponse(check.Available, check.AvailableAtUtc, check.Remaining) : null,
-        view.Authorization is { } authorization
-            ? new ProviderApprovalAuthorizationResponse(
-                authorization.State.ToString(), authorization.ActionId, authorization.AllowsCost,
-                authorization.ApprovedAtUtc, authorization.ExpiresAtUtc)
-            : null,
-        view.CanApprove, view.CannotApproveReason, view.Unreachable);
+    private static ProviderCopyResponse ToResponse(ProviderCopyView copy, ProviderBrowserLinks links)
+    {
+        string? Text(string? value) => links.Text(copy.ProviderId, value, ProviderBrowserLinks.WithheldText);
+        return new(
+            copy.JobId, copy.RequestFormatId, copy.MediaType.ToString(), copy.ProviderId, copy.ProviderName,
+            copy.CandidateReference,
+            copy.Release is { } release
+                ? new ProviderCopyReleaseResponse(
+                    Text(release.Title), Text(release.Author), Text(release.ReleaseName), Text(release.Format),
+                    Text(release.Language), release.SizeBytes, Text(release.SourceSummary), Text(release.ReleaseConcern),
+                    release.Availability, Text(release.PolicyReason), release.CostState, Text(release.CostSummary),
+                    release.CostBytes, release.ObservedAtUtc, release.CostObservedAtUtc)
+                : null,
+            copy.Stage.Stage, copy.Stage.ChipStatus, copy.Stage.ProgressCode, copy.Stage.Label, Text(copy.Stage.Explanation)!,
+            copy.Stage.Alternatives.ToString(), copy.Stage.CanCancel, copy.Stage.CanRetryWithdrawal,
+            copy.ProgressPercent, copy.BytesCompleted, copy.BytesTotal, copy.ApprovedAtUtc, copy.LastCheckedAtUtc,
+            copy.NextCheckAtUtc, Text(copy.ObservedCost), copy.ObservedCostAtUtc, copy.Stage.DeliveryUri?.ToString(),
+            Text(copy.HoldMessage), copy.HoldSinceUtc, copy.WithdrawalTriedAtUtc);
+    }
+
+    private static ProviderApprovalResponse ToResponse(ProviderApprovalView view, ProviderBrowserLinks links)
+    {
+        string? Text(string? value) => links.Text(view.ProviderId, value, ProviderBrowserLinks.WithheldText);
+        return new(
+            view.JobId, view.RequestFormatId, view.ProviderName, view.Phase, Text(view.Message), view.Offer?.OfferId,
+            Text(view.Offer?.Confirmation),
+            [.. (view.Offer?.Actions ?? []).Select(action => new ProviderApprovalActionResponse(
+                action.Id, Text(action.Label)!, action.AllowsCost, action.Cost?.State.ToString(), Text(action.Cost?.Summary),
+                [.. action.Warnings.Select(warning => Text(warning)!)], Text(action.Acknowledgement),
+                action.MaxCostBytes, action.Acknowledges is not null))],
+            view.NextCheckAtUtc,
+            view.Check is { } check ? new ProviderApprovalCheckResponse(check.Available, check.AvailableAtUtc, check.Remaining) : null,
+            view.Authorization is { } authorization
+                ? new ProviderApprovalAuthorizationResponse(
+                    authorization.State.ToString(), authorization.ActionId, authorization.AllowsCost,
+                    authorization.ApprovedAtUtc, authorization.ExpiresAtUtc, authorization.Profile.ToString(),
+                    authorization.MaxCostBytes)
+                : null,
+            view.CanApprove, Text(view.CannotApproveReason), view.Unreachable, Text(view.WithheldReason));
+    }
 }

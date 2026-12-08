@@ -1,0 +1,52 @@
+@using FamilyLibrarian.Contracts.Providers
+@using FamilyLibrarian.Web.Client.Acquisition
+@inject ProviderApprovalApiClient Approvals
+
+@* Account facts beside a waiting copy. It loads on its own, so a slow or failing read never delays the approval
+   choices, and it changes none of them. *@
+@if (match is { State: "Matched", Account: { } account })
+{
+    <MudPaper Outlined="true" Class="pa-2" data-copy-account>
+        <ProviderAccountFacts Account="account" Compact="true" />
+        <MudText Typo="Typo.caption">Information only. It approves nothing and does not replace a confirmation the source asks for.</MudText>
+    </MudPaper>
+}
+else if (match?.State is "Unmatched" or "Unavailable")
+{
+    <MudText Typo="Typo.caption" data-copy-account>
+        @(match.State == "Unavailable"
+            ? "Account information could not be read from the source."
+            : "Account information is not shown: this copy cannot be matched to exactly one account. See Sources.")
+    </MudText>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid JobId { get; set; }
+
+    /// <summary>Changes each time the approval cards have been read again.</summary>
+    [Parameter] public int Revision { get; set; }
+
+    private ProviderCopyAccountResponse? match;
+    private (Guid, int)? loaded;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var wanted = (JobId, Revision);
+        if (loaded == wanted)
+        {
+            return;
+        }
+
+        if (loaded?.Item1 != JobId)
+        {
+            match = null;
+        }
+
+        loaded = wanted;
+        var response = await Approvals.GetAccountAsync(JobId);
+        if (loaded == wanted)
+        {
+            match = response;
+        }
+    }
+}

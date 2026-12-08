@@ -39,7 +39,13 @@ public sealed record CwaStatus(
     bool IsEreaderDeliveryEnabled = false,
     CwaCapabilityHealth? IngestHealth = null,
     CwaCapabilityHealth? OpdsHealth = null,
-    CwaCapabilityHealth? EreaderHealth = null)
+    CwaCapabilityHealth? EreaderHealth = null,
+    PublishingCheckResult? IngestConnectionResult = null,
+    PublishingCheckResult? IngestFolderAccessResult = null,
+    PublishingCheckResult? IngestWriteResult = null,
+    DateTimeOffset? IngestWriteTestedAtUtc = null,
+    string? IngestWriteMessage = null,
+    CwaPublishOutcome? LatestPublishOutcome = null)
 {
     /// <summary>
     /// True once ingest delivery has enough to enable. Mirrors the ingest part of

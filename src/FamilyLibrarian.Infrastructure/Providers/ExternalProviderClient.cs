@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Domain.Acquisition;
@@ -668,6 +669,14 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
             Content = JsonContent.Create(payload)
         };
         httpRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+        if (request.AcquireWithdrawal)
+        {
+            // Announced on the original request and on every retry of it, so the provider records which job accepted the
+            // key, and under which approval terms the job was created.
+            httpRequest.Headers.Add(FeaturesHeader, request.PersistentApproval
+                ? $"{AcquireWithdrawalFeature}, {PersistentApprovalFeature}"
+                : AcquireWithdrawalFeature);
+        }
 
         using var response = await client.SendAsync(httpRequest, cancellationToken);
         if (response.StatusCode == HttpStatusCode.Conflict)
@@ -682,6 +691,17 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
                 "The provider rejected the idempotency-key replay because it does not match the original request.");
         }
 
+        // A provider that refuses this exact copy by its own policy has created no job. Only that one exact answer is
+        // definite; every other non-success may have reached the provider, so it stays a thrown failure to replay.
+        if (response.StatusCode == HttpStatusCode.Forbidden)
+        {
+            var (isRefusal, refusalMessage) = await ReadPolicyRefusalAsync(response, cancellationToken);
+            if (isRefusal)
+            {
+                return ExternalProviderAcquireSubmission.PolicyBlocked(refusalMessage);
+            }
+        }
+
         response.EnsureSuccessStatusCode();
         var json = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken))
             ?? throw new HttpRequestException("The acquire response was not valid JSON.");
@@ -693,6 +713,80 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
             ParseLifecycleState(json["state"]?.GetValue<string>()),
             json["phase"]?.GetValue<string>(),
             ParsePollAfterSeconds(response, json));
+    }
+
+    /// <summary>The announced feature a submission opts in with, and the header that carries it.</summary>
+    internal const string FeaturesHeader = "Family-Librarian-Features";
+
+    internal const string AcquireWithdrawalFeature = "acquire-withdrawal";
+
+    internal const string PersistentApprovalFeature = "persistent-approval";
+
+    public async Task<ExternalProviderAcquireWithdrawal> WithdrawAcquireAsync(
+        string baseUrl, string? apiKey, string idempotencyKey, CancellationToken cancellationToken)
+    {
+        using var client = CreateClient(baseUrl, apiKey);
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "acquire/withdraw");
+        httpRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+        using var response = await client.SendAsync(httpRequest, cancellationToken);
+
+        // 204 is the provider closing the key with no acceptance receipt; 200 names the job that accepted it. Every other
+        // status (404 from a provider without the operation, 409, 5xx, a stray 202) concludes nothing.
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            return new ExternalProviderAcquireWithdrawal(null);
+        }
+
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            throw new HttpRequestException(
+                $"The withdrawal answered {(int)response.StatusCode}, which says neither that a job exists nor that none does.",
+                null, response.StatusCode);
+        }
+
+        try
+        {
+            var json = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) as JsonObject;
+            var jobId = ReadText(json?["jobId"]);
+            return string.IsNullOrWhiteSpace(jobId)
+                ? throw new ExternalProviderProtocolException("The withdrawal answered 200 without naming a job.")
+                : new ExternalProviderAcquireWithdrawal(jobId);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
+        {
+            // A truncated or misshapen body is an unreadable answer, not a conclusion and not a crash.
+            throw new ExternalProviderProtocolException("The withdrawal answer could not be read.", exception);
+        }
+    }
+
+    /// <summary>The protocol's one definite synchronous policy refusal (protocol v2 §8).</summary>
+    internal const string PolicyBlockedCode = "POLICY_BLOCKED";
+
+    /// <summary>
+    /// Whether a <c>403</c> answer is exactly the protocol's <c>POLICY_BLOCKED</c> refusal, and the provider's cleaned
+    /// message when it is. Only that exact code counts: a JSON body that cannot be read, a different code, or any other
+    /// status leaves the submission unknown, because it may have reached the provider and created a job. A refusal
+    /// without a readable message is still a refusal.
+    /// </summary>
+    private static async Task<(bool IsRefusal, string? Message)> ReadPolicyRefusalAsync(
+        HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        JsonObject? problem;
+        try
+        {
+            problem = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return (false, null);
+        }
+
+        if (!string.Equals(ReadText(problem?["code"]), PolicyBlockedCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, null);
+        }
+
+        return (true, SanitizeText(ReadText(problem?["message"]), MaxApprovalNoteLength));
     }
 
     public async Task<ExternalProviderJobStatus> GetAcquireStatusAsync(
@@ -777,7 +871,8 @@ public sealed partial class ExternalProviderClient(IHttpClientFactory httpClient
             jobId, state, json["phase"]?.GetValue<string>(), interaction, progress, error,
             ParsePollAfterSeconds(response, json),
             ParseAuthorization(json["authorization"]),
-            ParseJobEvents(json["events"]));
+            ParseJobEvents(json["events"]),
+            ReadIdentifier(json["accountId"], MaxApprovalIdLength));
     }
 
     public async Task<IReadOnlyList<ExternalProviderOutput>> ListOutputsAsync(

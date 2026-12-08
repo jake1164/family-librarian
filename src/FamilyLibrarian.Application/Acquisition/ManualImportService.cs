@@ -171,6 +171,28 @@ public sealed record ManualImportResult(
             "Another copy of this format is already approved for download. If this one arrives first, the approved " +
             "download is cancelled, and anything already spent to make it eligible is not recovered.");
 
+    /// <summary>
+    /// The source's own policy refuses this candidate: <c>availability: blocked</c> at search time, or the synchronous
+    /// <c>403 POLICY_BLOCKED</c> when the submission is made. Nothing was downloaded and nothing was started, so it is
+    /// neither a failed acquisition nor a failed source: it must never be recorded as one.
+    /// <paramref name="message"/> is <see cref="Providers.CandidatePolicy.BlockedMessage(Catalog.FulfillmentOption)"/>.
+    /// </summary>
+    public static ManualImportResult PolicyBlocked(string message) =>
+        new(ManualImportOutcome.PolicyBlocked, null, null, message);
+
+    /// <summary>
+    /// True when nothing was started and nothing went wrong: the queue is full, a person is asked to confirm or
+    /// acknowledge something, or the source's own policy refused the copy before it was sent. None of these is source
+    /// activity, so none may be recorded in the provider ledger as a failed acquisition. A new outcome must be classified
+    /// here deliberately.
+    /// </summary>
+    public bool IsQuestionOrRefusalNotFailure => Outcome is
+        ManualImportOutcome.Deferred
+        or ManualImportOutcome.CompetingDownloadAcknowledgementRequired
+        or ManualImportOutcome.LowConfidenceMatchConfirmationRequired
+        or ManualImportOutcome.ReleaseConfirmationRequired
+        or ManualImportOutcome.PolicyBlocked;
+
     /// <summary>Set only for <see cref="ManualImportOutcome.AcquisitionInProgress"/> — see <see cref="AcquisitionInProgress"/>.</summary>
     public Guid? ProviderAcquisitionJobId { get; init; }
 }
@@ -186,5 +208,6 @@ public enum ManualImportOutcome
     AcquisitionInProgress,
     ReleaseConfirmationRequired,
     Deferred,
-    CompetingDownloadAcknowledgementRequired
+    CompetingDownloadAcknowledgementRequired,
+    PolicyBlocked
 }

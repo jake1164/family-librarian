@@ -1,5 +1,6 @@
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Matching;
+using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Domain.Requests;
 
 namespace FamilyLibrarian.Infrastructure.Tests.Providers;
@@ -18,6 +19,21 @@ public sealed class ApprovalRequiredSelectionTests
         // Listed first, so that without the rule it would win and leave the ordinary copy with no confirmed basis.
         var selected = ExternalCandidateAvailabilityChecker.SelectOneStrictCandidate(
             [Option("a") with { RequiresApproval = true }, Option("b")], RequestMediaType.Ebook, exclusions: null);
+
+        Assert.AreEqual(
+            BookMatchBasis.StrictTitleAuthor, selected.Single(option => option.ProviderResultId == "b").MatchBasis);
+    }
+
+    [TestMethod]
+    public void ABlockedCandidateNeverTakesTheStrictWinnersPlaceEither()
+    {
+        var blocked = Option("a") with
+        {
+            AcquisitionTerms = new ProviderCandidateAcquisition(false, ProviderCandidateAvailability.Blocked, "Policy.")
+        };
+
+        var selected = ExternalCandidateAvailabilityChecker.SelectOneStrictCandidate(
+            [blocked, Option("b")], RequestMediaType.Ebook, exclusions: null);
 
         Assert.AreEqual(
             BookMatchBasis.StrictTitleAuthor, selected.Single(option => option.ProviderResultId == "b").MatchBasis);

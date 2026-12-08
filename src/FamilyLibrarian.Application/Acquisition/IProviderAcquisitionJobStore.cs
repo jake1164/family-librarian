@@ -54,9 +54,25 @@ public interface IProviderAcquisitionJobStore
     Task<IReadOnlyList<SourceJobActivity>> ListSourceActivityAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<SourceJobActivity>>([]);
 
+    /// <summary>Every job of one request in any state, oldest first. Read-only: the result is not tracked for saving.</summary>
+    Task<IReadOnlyList<ProviderAcquisitionJob>> ListForRequestAsync(Guid requestId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ProviderAcquisitionJob>>([]);
+
+    /// <summary>
+    /// For each of these formats that has a received file, the local acquisition that produced the newest one: the file
+    /// the format's progress describes. Formats whose newest file came from no recorded acquisition are absent.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, Guid>> ListCurrentAcquisitionsAsync(
+        IReadOnlyCollection<Guid> requestFormatIds, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyDictionary<Guid, Guid>>(new Dictionary<Guid, Guid>());
+
     /// <summary>Jobs for this format that have not finished: queued, running or waiting on a person.</summary>
     Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatAsync(Guid requestFormatId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<ProviderAcquisitionJob>>([]);
+
+    /// <summary>Fresh state for an acquisition decision, independent of any jobs previously tracked by this command.</summary>
+    Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatSnapshotAsync(Guid requestFormatId, CancellationToken cancellationToken) =>
+        ListActiveForFormatAsync(requestFormatId, cancellationToken);
 
     /// <summary>Jobs that have a provider-side job id, in any state: what an administrator reset must ask providers to release.</summary>
     Task<IReadOnlyList<ProviderAcquisitionJob>> ListWithProviderJobAsync(int maximumCount, CancellationToken cancellationToken) =>
@@ -70,8 +86,22 @@ public interface IProviderAcquisitionJobStore
         IReadOnlyCollection<Guid> jobIds, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<AttemptJobFacts>>([]);
 
+    /// <summary>
+    /// Unfinished jobs, not yet withdrawn, whose requested format no active participant wants any more, with why. Jobs
+    /// already receiving files are left out: their copy is being delivered, not wasted. Read from stored request and
+    /// participant facts, so it needs no event to have been seen and survives a restart.
+    /// </summary>
+    Task<IReadOnlyList<ProviderJobWithoutDemand>> ListWithoutDemandAsync(int maximumCount, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ProviderJobWithoutDemand>>([]);
+
+    /// <summary>Settles the withdrawal atomically with checking the source registration used for the no-receipt reply.</summary>
+    Task<bool> TrySettleWithdrawalWithoutReceiptAsync(
+        ProviderAcquisitionJob job, uint providerVersion, string evidence, DateTimeOffset atUtc, CancellationToken cancellationToken);
+
     Task SaveChangesAsync(CancellationToken cancellationToken);
 }
+
+public sealed record ProviderJobWithoutDemand(ProviderAcquisitionJob Job, ProviderJobWithdrawalReason Reason);
 
 public sealed record SourceJobActivity(string ProviderId, Guid RequestFormatId,
     ProviderAcquisitionJobLifecycleState State, string? Phase, bool NeedsInteraction);

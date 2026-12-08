@@ -531,6 +531,7 @@ public sealed class DirectAcquisitionServiceTests
     public async Task AnAdministratorIsAskedBeforeStartingBesideAnApprovalAndMayThenProceed()
     {
         var (context, request, format) = await WaitingApprovalContextAsync();
+        context.ExternalProviderClient.Status = ReportedStatus(ProviderAuthorizationState.Active);
         context.ProviderAcquisitionJobs.Jobs.Single()
             .RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddHours(1), Now);
 
@@ -547,6 +548,25 @@ public sealed class DirectAcquisitionServiceTests
         Assert.AreEqual(ManualImportOutcome.Success, proceeded.Outcome);
         Assert.AreEqual(1, context.Audit.Entries.Count(entry =>
             entry.Action == AuditActions.ProviderApprovalHoldOverridden));
+    }
+
+    [TestMethod]
+    public async Task AWithdrawalRecordedDuringCandidateSearchBlocksAnAcknowledgedCompetingCopy()
+    {
+        var (context, request, format) = await WaitingApprovalContextAsync(supportsApproval: true);
+        var heldJob = context.ProviderAcquisitionJobs.Jobs.Single();
+        heldJob.RecordFormatHold(ProviderJobFormatHold.Approved, Now.AddHours(1), Now);
+        context.ExternalProviderClient.Status = ReportedStatus(ProviderAuthorizationState.Active);
+        context.ExternalProviderClient.OnSearch = () =>
+            heldJob.RequestWithdrawal(ProviderJobWithdrawalReason.AdministratorCancelled, Now);
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-2", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true, acknowledgeCompetingDownload: true);
+
+        Assert.AreEqual(ManualImportOutcome.Deferred, result.Outcome);
+        Assert.AreEqual(1, context.ExternalProviderClient.SubmitCount);
+        Assert.IsFalse(context.Audit.Entries.Any(entry => entry.Action == AuditActions.ProviderApprovalHoldOverridden));
     }
 
     [TestMethod]
@@ -671,6 +691,137 @@ public sealed class DirectAcquisitionServiceTests
 
         Assert.AreEqual(ManualImportOutcome.AcquisitionInProgress, result.Outcome);
         Assert.IsFalse(context.ProviderAcquisitionJobs.Jobs.Single().IsAutomaticAcquisition);
+    }
+
+    // A source's `availability: blocked` is enforced here, not by a disabled button: whoever asks, however the page was
+    // reached, nothing is saved and the provider is never sent an acquisition.
+    [TestMethod]
+    [DataRow(true, false, false, true, DisplayName = "automatic")]
+    [DataRow(false, true, false, true, DisplayName = "a requester's or reviewer's confirmation")]
+    [DataRow(false, false, true, true, DisplayName = "an administrator")]
+    [DataRow(false, true, true, true, DisplayName = "a confirmed administrator")]
+    [DataRow(false, true, true, false, DisplayName = "an administrator, source says no approval is needed")]
+    public async Task ABlockedCopyIsRefusedBeforeAnythingIsSentWhoeverAsks(
+        bool automatic, bool confirmed, bool administrator, bool requiresApproval)
+    {
+        var (context, request, format) = CandidateContext(
+            new ProviderCandidateAcquisition(requiresApproval, ProviderCandidateAvailability.Blocked, "Excluded by source policy."));
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: confirmed, isAutomaticAcquisition: automatic, administratorInitiated: administrator);
+
+        Assert.AreEqual(ManualImportOutcome.PolicyBlocked, result.Outcome);
+        StringAssert.Contains(result.Error, "Excluded by source policy");
+        Assert.AreEqual(0, context.ExternalProviderClient.SubmitCount, "the provider must not be asked to acquire it");
+        Assert.AreEqual(0, context.ProviderAcquisitionJobs.Jobs.Count, "no job may be saved for it");
+    }
+
+    [TestMethod]
+    public async Task ABlockedCopyWithNoReasonStillGetsAnExplanation()
+    {
+        var (context, request, format) = CandidateContext(
+            new ProviderCandidateAcquisition(true, ProviderCandidateAvailability.Blocked));
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true);
+
+        Assert.AreEqual(ManualImportOutcome.PolicyBlocked, result.Outcome);
+        StringAssert.Contains(result.Error, "policy");
+        Assert.AreEqual(0, context.ExternalProviderClient.SubmitCount);
+    }
+
+    // The same policy refusal, discovered a moment later: the candidate was not blocked when Family Librarian checked it,
+    // but the provider's policy changed before POST /acquire. The intent already saved must be settled there and then, or
+    // the poller repeats the same refused submission indefinitely.
+    [TestMethod]
+    public async Task AProviderPolicyRefusalAtSubmitSettlesTheSavedIntentAndIsNotAFailure()
+    {
+        var (context, request, format) = CandidateContext(
+            new ProviderCandidateAcquisition(true, ProviderCandidateAvailability.Conditional));
+        context.ExternalProviderClient.SubmitResult = ExternalProviderAcquireSubmission.PolicyBlocked(
+            "Excluded by this source's policy: the title ends with a marker it never downloads.");
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true);
+
+        Assert.AreEqual(ManualImportOutcome.PolicyBlocked, result.Outcome);
+        StringAssert.Contains(result.Error, "Excluded by this source's policy");
+        Assert.AreEqual(1, context.ExternalProviderClient.SubmitCount);
+        var job = context.ProviderAcquisitionJobs.Jobs.Single();
+        Assert.IsNull(job.ProviderJobId, "The provider created no job.");
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Cancelled, job.LifecycleState);
+        Assert.AreEqual("POLICY_BLOCKED", job.ErrorCode);
+        Assert.IsNull(job.NextPollAtUtc, "A settled intent is never polled or resubmitted.");
+        Assert.IsEmpty(
+            await context.ProviderAcquisitionJobs.ListActiveForFormatAsync(format.Id, CancellationToken.None),
+            "A settled intent holds nothing.");
+    }
+
+    [TestMethod]
+    public async Task AProviderPolicyRefusalWithoutAReasonStillExplainsItself()
+    {
+        var (context, request, format) = CandidateContext(
+            new ProviderCandidateAcquisition(true, ProviderCandidateAvailability.Conditional));
+        context.ExternalProviderClient.SubmitResult = ExternalProviderAcquireSubmission.PolicyBlocked(null);
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true);
+
+        Assert.AreEqual(ManualImportOutcome.PolicyBlocked, result.Outcome);
+        StringAssert.Contains(result.Error!.ToLowerInvariant(), "policy");
+        Assert.IsEmpty(
+            await context.ProviderAcquisitionJobs.ListActiveForFormatAsync(format.Id, CancellationToken.None));
+    }
+
+    // A transport failure may have reached the provider. It stays an unconfirmed submission to replay, never a refusal.
+    [TestMethod]
+    public async Task ATransportFailureAtSubmitIsStillReplayedRatherThanSettled()
+    {
+        var (context, request, format) = CandidateContext(
+            new ProviderCandidateAcquisition(true, ProviderCandidateAvailability.Conditional));
+        context.ExternalProviderClient.SubmitFailure = new HttpRequestException("The connection was reset.");
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true);
+
+        Assert.AreEqual(ManualImportOutcome.AcquisitionInProgress, result.Outcome);
+        var job = context.ProviderAcquisitionJobs.Jobs.Single();
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Queued, job.LifecycleState);
+        Assert.IsNotNull(job.NextPollAtUtc);
+        Assert.IsNull(job.ProviderJobId);
+    }
+
+    [TestMethod]
+    [DataRow(ProviderCandidateAvailability.Available, false)]
+    [DataRow(ProviderCandidateAvailability.Unknown, true)]
+    [DataRow(ProviderCandidateAvailability.Conditional, true)]
+    public async Task ACopyThatIsNotBlockedStillStartsAsBefore(ProviderCandidateAvailability availability, bool requiresApproval)
+    {
+        var (context, request, format) = CandidateContext(new ProviderCandidateAcquisition(requiresApproval, availability));
+
+        var result = await context.Service.AcquireAsync(
+            request.Id, format.Id, "custom-source", "ref-1", CancellationToken.None,
+            confirmLowConfidenceMatch: true, administratorInitiated: true);
+
+        Assert.AreEqual(ManualImportOutcome.AcquisitionInProgress, result.Outcome);
+        Assert.AreEqual(1, context.ExternalProviderClient.SubmitCount);
+        Assert.AreEqual(1, context.ProviderAcquisitionJobs.Jobs.Count);
+    }
+
+    private static (TestContext Context, BookRequest Request, RequestFormat Format) CandidateContext(
+        ProviderCandidateAcquisition acquisition)
+    {
+        var (context, request, format) = ApprovalCandidateContext();
+        context.ExternalProviderClient.Candidates =
+        [
+            CandidateWithIsbn("ref-1", "The Hobbit", "J. R. R. Tolkien", "9780618260300") with { Acquisition = acquisition }
+        ];
+        return (context, request, format);
     }
 
     /// <summary>One job for "ref-1", waiting at the provider, with a second copy and the built-in source on offer.</summary>
@@ -997,6 +1148,10 @@ public sealed class DirectAcquisitionServiceTests
 
         public void Add(ProviderAcquisitionJob job) => Jobs.Add(job);
 
+        public Task<bool> TrySettleWithdrawalWithoutReceiptAsync(
+            ProviderAcquisitionJob job, uint providerVersion, string evidence, DateTimeOffset atUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
@@ -1107,6 +1262,15 @@ public sealed class DirectAcquisitionServiceTests
         public Action? OnSearch { get; set; }
         public IReadOnlyList<ExternalProviderCandidate> Candidates { get; set; } = [];
 
+        /// <summary>What the provider answers the submission with, or null for the ordinary acceptance.</summary>
+        public ExternalProviderAcquireSubmission? SubmitResult { get; set; }
+
+        /// <summary>When set, the submission gets no usable answer at all, as when the response is lost.</summary>
+        public Exception? SubmitFailure { get; set; }
+
+        /// <summary>Every idempotency key sent, so a replay is visible as the same key.</summary>
+        public List<string> SubmittedKeys { get; } = [];
+
         public Task<ExternalProviderManifest> GetManifestAsync(
             string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
@@ -1133,7 +1297,13 @@ public sealed class DirectAcquisitionServiceTests
             CancellationToken cancellationToken)
         {
             SubmitCount++;
-            return Task.FromResult(ExternalProviderAcquireSubmission.Accepted(
+            SubmittedKeys.Add(idempotencyKey);
+            if (SubmitFailure is not null)
+            {
+                return Task.FromException<ExternalProviderAcquireSubmission>(SubmitFailure);
+            }
+
+            return Task.FromResult(SubmitResult ?? ExternalProviderAcquireSubmission.Accepted(
                 $"fake-job-{SubmitCount}", ProviderAcquisitionJobLifecycleState.Queued, phase: null, pollAfterSeconds: null));
         }
 

@@ -32,7 +32,9 @@ public sealed class ProviderAcquisitionJob
         Guid? acquireRequestId = null,
         bool isAutomaticAcquisition = false,
         string? candidateFingerprint = null,
-        bool identityPreConfirmed = false)
+        bool identityPreConfirmed = false,
+        bool acquireWithdrawalOptIn = false,
+        bool persistentApprovalOptIn = false)
     {
         if (requestId == Guid.Empty)
         {
@@ -73,6 +75,14 @@ public sealed class ProviderAcquisitionJob
         IsAutomaticAcquisition = isAutomaticAcquisition;
         CandidateFingerprint = string.IsNullOrWhiteSpace(candidateFingerprint) ? null : candidateFingerprint;
         IdentityPreConfirmed = identityPreConfirmed;
+        AcquireWithdrawalOptIn = acquireWithdrawalOptIn;
+        if (persistentApprovalOptIn && (!acquireWithdrawalOptIn || CandidateRevision is null))
+        {
+            throw new ArgumentException(
+                "A persistent approval needs withdrawal support and an exact candidate revision.", nameof(persistentApprovalOptIn));
+        }
+
+        PersistentApprovalOptIn = persistentApprovalOptIn;
         LifecycleState = ProviderAcquisitionJobLifecycleTransitions.InitialState;
         // Poll immediately — the caller submits and the poller picks it up
         // on its very next pass rather than waiting a full interval.
@@ -95,6 +105,21 @@ public sealed class ProviderAcquisitionJob
     public string? ProviderInstanceId { get; private set; }
 
     public string IdempotencyKey { get; private set; } = null!;
+
+    /// <summary>
+    /// Whether the original <c>POST /acquire</c> (and every retry of it) announced <c>acquire-withdrawal</c>, saved with the
+    /// intent before anything was sent. Only a submission that opted in leaves the provider a receipt of which job accepted
+    /// the key, so only then can a later "no job" answer prove that nothing was accepted. A legacy submission, and every
+    /// row from before this existed, is false: its absence of a job proves nothing.
+    /// </summary>
+    public bool AcquireWithdrawalOptIn { get; private set; }
+
+    /// <summary>
+    /// Whether the original <c>POST /acquire</c> also announced <c>persistent-approval</c>, saved with the intent and
+    /// repeated on every retry. It says what was asked for, never what was granted: the terms in force are the profile
+    /// the provider reports for the job.
+    /// </summary>
+    public bool PersistentApprovalOptIn { get; private set; }
 
     /// <summary>The provider's own job id, set once <c>POST /acquire</c> is accepted.</summary>
     public string? ProviderJobId { get; private set; }
@@ -126,6 +151,20 @@ public sealed class ProviderAcquisitionJob
     /// <see cref="MediaAsset.IdentityPreConfirmed"/> for why this matters.
     /// </summary>
     public bool IdentityPreConfirmed { get; private set; }
+
+    /// <summary>
+    /// What the administrator was shown about the release when they asked for a copy that needs approval, kept so the
+    /// same description follows the copy to delivery even after a later search no longer lists it. Null for every other
+    /// job and for jobs from before it was recorded. Never holds a link.
+    /// </summary>
+    public string? ReviewedReleaseJson { get; private set; }
+
+    /// <summary>Records the reviewed release once, before the job is first saved.</summary>
+    public void RecordReviewedRelease(string json)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        ReviewedReleaseJson ??= json;
+    }
 
     public long? PeerMedianSizeBytes { get; private set; }
 
@@ -294,19 +333,90 @@ public sealed class ProviderAcquisitionJob
     /// <summary>When an <see cref="ProviderJobFormatHold.Approved"/> hold lapses; null when the provider stated none.</summary>
     public DateTimeOffset? FormatHoldExpiresAtUtc { get; private set; }
 
+    /// <summary>
+    /// Whether Family Librarian has durably withdrawn its demand for this job's format, and how that ended. Kept apart
+    /// from the lifecycle state on purpose: the job stays exactly as the provider last reported it (and keeps holding
+    /// its format) until the provider confirms the outcome, so a cancellation that was only requested, or timed out,
+    /// never reads as one that happened.
+    /// </summary>
+    public ProviderJobWithdrawalState WithdrawalState { get; private set; }
+
+    public ProviderJobWithdrawalReason? WithdrawalReason { get; private set; }
+
+    public DateTimeOffset? WithdrawalRequestedAtUtc { get; private set; }
+
+    public DateTimeOffset? WithdrawalSettledAtUtc { get; private set; }
+
+    /// <summary>How many times the provider has been asked to stop this job for the withdrawal.</summary>
+    public int WithdrawalAttempts { get; private set; }
+
+    public DateTimeOffset? WithdrawalLastAttemptAtUtc { get; private set; }
+
+    /// <summary>
+    /// What the provider last reported when the withdrawal was worked on, as short plain text for an administrator and
+    /// for resolving an uncertain add later. Never provider-supplied prose.
+    /// </summary>
+    public string? WithdrawalEvidence { get; private set; }
+
+    public bool IsWithdrawalPending => WithdrawalState == ProviderJobWithdrawalState.Pending;
+
+    /// <summary>The provider named this job in response to withdrawal by idempotency key.</summary>
+    public bool WithdrawalReceiptRecovered { get; private set; }
+
+    public bool IsWithdrawalRecoveryPending => IsWithdrawalPending && (ProviderJobId is null || WithdrawalReceiptRecovered);
+
+    public bool HoldsFormatDuringWithdrawal => IsWithdrawalPending &&
+        (IsWithdrawalRecoveryPending || FormatHold != ProviderJobFormatHold.None ||
+         WithdrawalReason == ProviderJobWithdrawalReason.AdministratorCancelled);
+
     public uint Version { get; private set; }
 
     public IReadOnlyCollection<ProviderAcquisitionJobOutput> Outputs => _outputs;
 
     /// <summary>
     /// An approved hold lapses at its expiry, so an unreachable provider cannot hold a format for ever. An unconfirmed
-    /// one does not: the download may have started.
+    /// one does not: the download may have started. Nor does an approved one once its withdrawal is pending, because
+    /// time passing does not say whether the add happened; only the source's answer releases it.
     /// </summary>
     public bool HoldsFormat(DateTimeOffset atUtc) =>
         !IsTerminal(LifecycleState) &&
-        (FormatHold == ProviderJobFormatHold.Unconfirmed ||
+        (HoldsFormatDuringWithdrawal || FormatHold == ProviderJobFormatHold.Unconfirmed ||
          FormatHold == ProviderJobFormatHold.Approved &&
          (FormatHoldExpiresAtUtc is null || FormatHoldExpiresAtUtc > atUtc));
+
+    /// <summary>
+    /// Whether the provider says an approval it holds cannot proceed yet. Kept so the request lists can tell an approval
+    /// that needs an administrator from one that is only waiting, without asking the provider.
+    /// </summary>
+    public ProviderJobApprovalHold ApprovalHold { get; private set; }
+
+    /// <summary>
+    /// The account the provider's latest accepted status put this job in (docs/04 §8d): opaque, and only for showing
+    /// that account's information beside the job. Null when the latest status named none.
+    /// </summary>
+    public string? ProviderAccountId { get; private set; }
+
+    public void RecordProviderAccount(string? accountId, DateTimeOffset atUtc)
+    {
+        if (IsTerminal(LifecycleState) || string.Equals(ProviderAccountId, accountId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ProviderAccountId = accountId;
+        UpdatedAtUtc = atUtc;
+    }
+
+    public void RecordApprovalHold(ProviderJobApprovalHold hold, DateTimeOffset atUtc)
+    {
+        if (IsTerminal(LifecycleState) || ApprovalHold == hold)
+        {
+            return;
+        }
+
+        ApprovalHold = hold;
+        UpdatedAtUtc = atUtc;
+    }
 
     /// <summary>Records what the provider's latest report means for the hold. An ended job takes none.</summary>
     public void RecordFormatHold(ProviderJobFormatHold hold, DateTimeOffset? expiresAtUtc, DateTimeOffset atUtc)
@@ -344,6 +454,24 @@ public sealed class ProviderAcquisitionJob
             : initialState, phase: null, atUtc);
         NextPollAtUtc = IsTerminal(initialState) ? atUtc : nextPollAtUtc ?? atUtc;
         UpdatedAtUtc = atUtc;
+    }
+
+    public void RecordRecoveredWithdrawalReceipt(string providerJobId, DateTimeOffset atUtc)
+    {
+        RequirePendingWithdrawal();
+        if (ProviderJobId is not null)
+        {
+            throw new InvalidOperationException("This withdrawal already has a provider job ID.");
+        }
+
+        RecordSubmission(providerJobId, ProviderAcquisitionJobLifecycleState.Running, atUtc, atUtc);
+        WithdrawalReceiptRecovered = true;
+        if (FormatHold == ProviderJobFormatHold.Unconfirmed)
+        {
+            // Older versions stored the precaution here before they had a job ID. Only a named job can have
+            // approval or status evidence. The recovery state now carries the precaution through the status read.
+            RecordFormatHold(ProviderJobFormatHold.None, null, atUtc);
+        }
     }
 
     public void Reschedule(DateTimeOffset nextPollAtUtc, DateTimeOffset atUtc)
@@ -434,6 +562,121 @@ public sealed class ProviderAcquisitionJob
         ErrorMessage = reason.Length <= 1_024 ? reason : reason[..1_024];
         NextPollAtUtc = null;
         UpdatedAtUtc = atUtc;
+    }
+
+    public const int MaximumWithdrawalEvidenceLength = 300;
+
+    /// <summary>
+    /// Durably records that nothing needs this job any more. Idempotent: a job already withdrawn, or already ended, keeps
+    /// the first answer. The job is made due at once so the background poller carries the withdrawal out; nothing about
+    /// the job's lifecycle state or format hold changes here.
+    /// </summary>
+    /// <returns><see langword="true"/> when this call recorded the withdrawal.</returns>
+    public bool RequestWithdrawal(ProviderJobWithdrawalReason reason, DateTimeOffset atUtc)
+    {
+        if (!Enum.IsDefined(reason))
+        {
+            throw new ArgumentOutOfRangeException(nameof(reason));
+        }
+
+        if (IsTerminal(LifecycleState) || WithdrawalState != ProviderJobWithdrawalState.None)
+        {
+            return false;
+        }
+
+        WithdrawalState = ProviderJobWithdrawalState.Pending;
+        WithdrawalReason = reason;
+        WithdrawalRequestedAtUtc = atUtc;
+        NextPollAtUtc = atUtc;
+        UpdatedAtUtc = atUtc;
+        return true;
+    }
+
+    /// <summary>Notes one pass at the withdrawal that did not settle it, and when the next is due.</summary>
+    public void RecordWithdrawalAttempt(string evidence, DateTimeOffset nextAttemptAtUtc, DateTimeOffset atUtc)
+    {
+        if (WithdrawalState != ProviderJobWithdrawalState.Pending)
+        {
+            throw new InvalidOperationException("No withdrawal is pending for this job.");
+        }
+
+        WithdrawalAttempts++;
+        WithdrawalLastAttemptAtUtc = atUtc;
+        WithdrawalEvidence = BoundEvidence(evidence);
+        NextPollAtUtc = nextAttemptAtUtc;
+        UpdatedAtUtc = atUtc;
+    }
+
+    /// <summary>Asks for the pending withdrawal to be worked on at once; an administrator's retry.</summary>
+    public bool RetryWithdrawalNow(DateTimeOffset atUtc)
+    {
+        if (WithdrawalState != ProviderJobWithdrawalState.Pending)
+        {
+            return false;
+        }
+
+        NextPollAtUtc = atUtc;
+        UpdatedAtUtc = atUtc;
+        return true;
+    }
+
+    /// <summary>
+    /// The provider reports the job ended and no add is in doubt, or no longer knows it. Only now does the job end here,
+    /// which also releases its hold on the format.
+    /// </summary>
+    public void SettleWithdrawalCancelled(string evidence, DateTimeOffset atUtc)
+    {
+        RequirePendingWithdrawal();
+        // Closed first, so ending the job is not mistaken for the job ending underneath an unresolved withdrawal.
+        CloseWithdrawal(ProviderJobWithdrawalState.Cancelled, evidence, atUtc);
+        Cancel("This copy was withdrawn because it is no longer needed.", atUtc, WithdrawnErrorCode);
+    }
+
+    /// <summary>
+    /// The add was already sent, or the download already finished: a withdrawal cannot recall it. The job carries on under
+    /// ordinary processing (reconciling an uncertain add, receiving a finished one) and keeps whatever hold it has.
+    /// </summary>
+    public void SettleWithdrawalNotRecalled(string evidence, DateTimeOffset atUtc)
+    {
+        RequirePendingWithdrawal();
+        CloseWithdrawal(ProviderJobWithdrawalState.NotRecalled, evidence, atUtc);
+        NextPollAtUtc = atUtc;
+    }
+
+    /// <summary>The provider registration was removed, so there is nobody left to ask; the job ends here.</summary>
+    public void SettleWithdrawalAbandoned(string evidence, DateTimeOffset atUtc)
+    {
+        RequirePendingWithdrawal();
+        CloseWithdrawal(ProviderJobWithdrawalState.Abandoned, evidence, atUtc);
+        Cancel("This copy was withdrawn, but its source was removed before it could confirm.", atUtc, WithdrawnErrorCode);
+    }
+
+    public const string WithdrawnErrorCode = "WITHDRAWN";
+
+    private void RequirePendingWithdrawal()
+    {
+        if (WithdrawalState != ProviderJobWithdrawalState.Pending)
+        {
+            throw new InvalidOperationException("No withdrawal is pending for this job.");
+        }
+    }
+
+    private void CloseWithdrawal(ProviderJobWithdrawalState state, string evidence, DateTimeOffset atUtc)
+    {
+        WithdrawalState = state;
+        WithdrawalSettledAtUtc = atUtc;
+        WithdrawalLastAttemptAtUtc = atUtc;
+        WithdrawalEvidence = BoundEvidence(evidence);
+        UpdatedAtUtc = atUtc;
+    }
+
+    private static string BoundEvidence(string evidence)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(evidence);
+        var trimmed = evidence.Trim();
+        return trimmed.Length <= MaximumWithdrawalEvidenceLength
+            ? trimmed
+            : trimmed[..MaximumWithdrawalEvidenceLength];
     }
 
     /// <summary>
@@ -543,6 +786,20 @@ public sealed class ProviderAcquisitionJob
         {
             FormatHold = ProviderJobFormatHold.None;
             FormatHoldExpiresAtUtc = null;
+            ApprovalHold = ProviderJobApprovalHold.None;
+            if (WithdrawalState == ProviderJobWithdrawalState.Pending)
+            {
+                // A withdrawal is never left pending on a job that has ended: nothing would ever poll it again. The
+                // reconciler closes a withdrawal itself before ending the job, so this is only reached when something
+                // else ended the job, and it records that plainly rather than leaving the intent dangling.
+                var finished = to == ProviderAcquisitionJobLifecycleState.Completed;
+                CloseWithdrawal(
+                    finished ? ProviderJobWithdrawalState.NotRecalled : ProviderJobWithdrawalState.Abandoned,
+                    finished
+                        ? "The job finished before the withdrawal was confirmed; it is received, not recalled."
+                        : "The job ended here before the source confirmed the withdrawal.",
+                    atUtc);
+            }
         }
     }
 
@@ -578,6 +835,56 @@ public enum ProviderJobFormatHold
 
     /// <summary>The provider cannot yet say whether the download started.</summary>
     Unconfirmed
+}
+
+/// <summary>What a provider says is keeping an active approval from proceeding.</summary>
+public enum ProviderJobApprovalHold
+{
+    None,
+
+    /// <summary>The provider resumes by itself.</summary>
+    Automatic,
+
+    /// <summary>An administrator has to act, or the provider's explanation could not be read.</summary>
+    ActionNeeded
+}
+
+/// <summary>
+/// Where Family Librarian's withdrawal of one provider job stands. Only <see cref="Pending"/> is outstanding work; the
+/// others record how it ended so an administrator, and a later reconciliation, can see what actually happened.
+/// </summary>
+public enum ProviderJobWithdrawalState
+{
+    /// <summary>Nobody has withdrawn this job.</summary>
+    None,
+
+    /// <summary>Withdrawal is recorded and not yet confirmed by the provider. Retried until it is.</summary>
+    Pending,
+
+    /// <summary>The provider ended the job with no add in doubt, or no longer knows it.</summary>
+    Cancelled,
+
+    /// <summary>The add had been sent or the download finished first; it was not, and cannot be, recalled.</summary>
+    NotRecalled,
+
+    /// <summary>The provider registration is gone, so the withdrawal could not be confirmed with anyone.</summary>
+    Abandoned
+}
+
+/// <summary>Why nothing needs a provider job any more.</summary>
+public enum ProviderJobWithdrawalReason
+{
+    /// <summary>No active participant still wants this requested format.</summary>
+    NoRemainingDemand,
+
+    /// <summary>The request was closed (cancelled or marked not available).</summary>
+    RequestClosed,
+
+    /// <summary>Another copy already fulfilled the format.</summary>
+    FormatFulfilled,
+
+    /// <summary>An administrator cancelled a copy whose add could not be ruled out.</summary>
+    AdministratorCancelled
 }
 
 /// <summary>Protocol v2 §8a's three output kinds.</summary>

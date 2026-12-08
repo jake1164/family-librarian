@@ -1,0 +1,11 @@
+{
+  "total": 1,
+  "accounts": [{
+    "accountId": "acct-00000000000000000000000000000001",
+    "label": "Example indexer account",
+    "sources": ["Example indexer"],
+    "observation": { "state": "not-configured" },
+    "capacity": { "pendingApprovals": 3, "pendingApprovalLimit": 4, "uncertainSubmissions": 1,
+                  "observedAt": "2026-12-06T21:00:00Z" }
+  }]
+}

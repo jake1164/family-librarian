@@ -65,6 +65,45 @@ public sealed class AudiobookshelfDelivery
 
     public uint Version { get; private set; }
 
+    /// <summary>The Audiobookshelf server the upload was sent to (normalized, credential-free); null until an upload is about to be sent.</summary>
+    public string? UploadDestination { get; private set; }
+
+    public string? UploadLibraryId { get; private set; }
+
+    public string? UploadFolderId { get; private set; }
+
+    /// <summary>The title the upload was sent under, which names its folder in Audiobookshelf. Later changes to the work do not alter it.</summary>
+    public string? UploadTitle { get; private set; }
+
+    public string? UploadAuthor { get; private set; }
+
+    /// <summary>
+    /// True when everything needed to find this upload again is known. False for a delivery recorded before this was kept, or
+    /// one that was never sent: such a delivery must not be matched against today's settings or metadata.
+    /// </summary>
+    public bool HasUploadContext =>
+        !string.IsNullOrWhiteSpace(UploadDestination) && !string.IsNullOrWhiteSpace(UploadLibraryId) &&
+        !string.IsNullOrWhiteSpace(UploadFolderId) && !string.IsNullOrWhiteSpace(UploadTitle);
+
+    /// <summary>
+    /// Remembers where and as what an upload is about to be sent. Called before the first byte goes out, so a lost answer can
+    /// always be traced to the destination and folder it was really sent to.
+    /// </summary>
+    public void RecordUploadContext(string destination, string libraryId, string folderId, string title, string? author)
+    {
+        if (string.IsNullOrWhiteSpace(destination) || string.IsNullOrWhiteSpace(libraryId) ||
+            string.IsNullOrWhiteSpace(folderId) || string.IsNullOrWhiteSpace(title))
+        {
+            throw new ArgumentException("A destination, library, folder and title are required.");
+        }
+
+        UploadDestination = destination;
+        UploadLibraryId = libraryId;
+        UploadFolderId = folderId;
+        UploadTitle = title;
+        UploadAuthor = string.IsNullOrWhiteSpace(author) ? null : author;
+    }
+
     public void MarkVerifying()
     {
         Status = AudiobookshelfDeliveryStatus.Verifying;
@@ -94,6 +133,23 @@ public sealed class AudiobookshelfDelivery
         Status = AudiobookshelfDeliveryStatus.Failed;
         FailureReason = Truncate(reason, 2000);
         CompletedAtUtc = atUtc;
+    }
+
+    /// <summary>
+    /// The upload may have reached Audiobookshelf but the answer was lost or cannot be trusted, so nothing may be uploaded
+    /// again until the library is checked for the item (or an administrator confirms). Unlike <see cref="MarkFailed"/>, which
+    /// says the upload definitely did not happen, this keeps the delivery out of the safe-to-retry state.
+    /// </summary>
+    public void MarkNeedsReview(string reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            throw new ArgumentException("A reason is required.", nameof(reason));
+        }
+
+        Status = AudiobookshelfDeliveryStatus.NeedsReview;
+        FailureReason = Truncate(reason, 2000);
+        CompletedAtUtc = null;
     }
 
     /// <summary>Used by a Recheck that retries the whole upload after a prior failure.</summary>

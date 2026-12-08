@@ -1,6 +1,7 @@
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Integrations;
 using FamilyLibrarian.Application.Publishing;
+using FamilyLibrarian.Domain.Audit;
 using FamilyLibrarian.Domain.Publishing;
 
 namespace FamilyLibrarian.Infrastructure.Tests.Publishing;
@@ -265,6 +266,158 @@ public sealed class CwaSettingsServiceTests
         StringAssert.Contains(error, "Test the connection");
     }
 
+    [TestMethod]
+    public async Task NothingThatRunsOnItsOwnEverAsksForTheWriteProbe()
+    {
+        var context = new TestContext();
+        await context.SetLocalIngestAndOpdsAsync();
+
+        // Enabling runs a test by itself; the health pass and the page-open refresh use these same calls.
+        Assert.AreEqual(PublishingCommandOutcome.Success, (await context.Service.SetEnabledAsync(true, CancellationToken.None)).Outcome);
+        await context.Service.TestConnectionAsync(CwaConnectionTestTarget.All, CancellationToken.None);
+        await context.Service.TestConnectionAsync(CwaConnectionTestTarget.Ingest, CancellationToken.None);
+        await context.Service.TestCapabilityAsync(CwaCapability.Ingest, CancellationToken.None);
+        await context.Service.TestCapabilityAsync(CwaCapability.Opds, CancellationToken.None);
+        await context.Service.TestIngestConnectionAsync(
+            new CwaIngestTestConfiguration(CwaTransportMode.Local, "/ingest", null, null, null, null,
+                CwaSftpAuthenticationMode.PrivateKey, null, null, null, null), CancellationToken.None);
+        await context.Service.SetIngestSettingsAsync(
+            new CwaIngestTestConfiguration(CwaTransportMode.Local, "/ingest", null, null, null, null,
+                CwaSftpAuthenticationMode.PrivateKey, null, null, null, null), CancellationToken.None);
+
+        Assert.IsNotEmpty(context.ConnectionTester.Targets);
+        Assert.IsFalse(context.ConnectionTester.Targets.Contains(CwaConnectionTestTarget.IngestWriteProbe),
+            string.Join(", ", context.ConnectionTester.Targets));
+    }
+
+    [TestMethod]
+    public async Task TheWriteProbeRunsOnlyOnRequestAndIsRecordedApartFromTheIngestCheck()
+    {
+        var context = new TestContext();
+        await context.SetLocalIngestAndOpdsAsync();
+        await context.Service.TestConnectionAsync(CwaConnectionTestTarget.All, CancellationToken.None);
+        context.ConnectionTester.NextOutcome = new ConnectionTestOutcome(false, "The ingest folder refused the write.",
+            Readiness: new PublishingReadiness(PublishingCheckResult.Passed, PublishingCheckResult.Passed, PublishingCheckResult.Failed));
+
+        var result = await context.Service.TestIngestWriteAsync(CancellationToken.None);
+
+        Assert.AreEqual(1, context.ConnectionTester.Targets.Count(target => target == CwaConnectionTestTarget.IngestWriteProbe));
+        Assert.AreEqual(PublishingCheckResult.Failed, result.Status.IngestWriteResult);
+        Assert.AreEqual("The ingest folder refused the write.", result.Status.IngestWriteMessage);
+        Assert.AreEqual(true, result.Status.IngestHealth!.Succeeded,
+            "A refused write is not an unreachable destination, so the saved ingest check stands.");
+        Assert.AreEqual(true, result.Status.LastTestSucceeded);
+        Assert.AreEqual(1, context.Audit.Entries.Count(entry => entry.Action == AuditActions.PublishingDestinationTested &&
+            entry.Detail!.ToString()!.Contains("IngestWriteProbe", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task ACleanupWarningFromAPassedWriteProbeSurvivesAReloadWithoutClaimingRemoval()
+    {
+        const string warning = "The temporary probe file may still be there: /ingest/.family-librarian-probe-1.tmp.";
+        var context = new TestContext();
+        await context.SetLocalIngestAndOpdsAsync();
+        await context.Service.TestConnectionAsync(CwaConnectionTestTarget.All, CancellationToken.None);
+        context.ConnectionTester.NextOutcome = new ConnectionTestOutcome(false, "Accepted the file, removal not confirmed. " + warning,
+            Readiness: new PublishingReadiness(
+                PublishingCheckResult.Passed, PublishingCheckResult.Passed, PublishingCheckResult.Passed, UploadCleanupWarning: warning));
+
+        await context.Service.TestIngestWriteAsync(CancellationToken.None);
+        var reloaded = await context.Service.GetStatusAsync(CancellationToken.None);
+
+        Assert.AreEqual(PublishingCheckResult.Passed, reloaded.IngestWriteResult);
+        Assert.AreEqual(warning, reloaded.IngestWriteMessage);
+        var row = CwaReadinessSummary.Build(reloaded).Single(check => check.Capability == "Write permission");
+        StringAssert.Contains(row.Detail, warning);
+        StringAssert.DoesNotMatch(row.Detail, new System.Text.RegularExpressions.Regex("then removed|was removed"));
+    }
+
+    [TestMethod]
+    public async Task ACleanPassedWriteProbeSavesNoWarningSoTheReloadedRowClaimsRemoval()
+    {
+        var context = new TestContext();
+        await context.SetLocalIngestAndOpdsAsync();
+        context.ConnectionTester.NextOutcome = new ConnectionTestOutcome(true, "Wrote and removed.",
+            Readiness: new PublishingReadiness(PublishingCheckResult.Passed, PublishingCheckResult.Passed, PublishingCheckResult.Passed));
+
+        await context.Service.TestIngestWriteAsync(CancellationToken.None);
+        var reloaded = await context.Service.GetStatusAsync(CancellationToken.None);
+
+        Assert.IsNull(reloaded.IngestWriteMessage);
+        StringAssert.Contains(
+            CwaReadinessSummary.Build(reloaded).Single(check => check.Capability == "Write permission").Detail, "then removed");
+    }
+
+    [TestMethod]
+    public async Task AWriteProbeThatCannotReachTheFolderRecordsTheIngestCheckAsFailedToo()
+    {
+        var context = new TestContext();
+        await context.SetLocalIngestAndOpdsAsync();
+        await context.Service.TestConnectionAsync(CwaConnectionTestTarget.All, CancellationToken.None);
+        context.ConnectionTester.NextOutcome = new ConnectionTestOutcome(false, "The destination could not be reached.",
+            Readiness: new PublishingReadiness(PublishingCheckResult.Failed, PublishingCheckResult.Unverified, PublishingCheckResult.Unverified));
+
+        var result = await context.Service.TestIngestWriteAsync(CancellationToken.None);
+
+        Assert.AreEqual(PublishingCheckResult.Unverified, result.Status.IngestWriteResult,
+            "Not reaching the destination is no evidence about permission.");
+        Assert.AreEqual(false, result.Status.IngestHealth!.Succeeded);
+        Assert.AreEqual(false, result.Status.LastTestSucceeded);
+        Assert.AreEqual(PublishingCheckResult.Failed, result.Status.IngestConnectionResult);
+    }
+
+    [TestMethod]
+    public async Task AWriteProbeIsNotRunWhenIngestIsNotConfiguredAndAnEditForgetsItsResult()
+    {
+        var empty = new TestContext();
+        var notConfigured = await empty.Service.TestIngestWriteAsync(CancellationToken.None);
+        Assert.IsFalse(notConfigured.Outcome.Succeeded);
+        Assert.IsEmpty(empty.ConnectionTester.Targets, "Nothing may be written to a destination that is not configured.");
+        Assert.IsNull(notConfigured.Status.IngestWriteResult);
+
+        var context = new TestContext();
+        await context.SetLocalIngestAndOpdsAsync();
+        context.ConnectionTester.NextOutcome = new ConnectionTestOutcome(true, "Wrote and removed.",
+            Readiness: new PublishingReadiness(PublishingCheckResult.Passed, PublishingCheckResult.Passed, PublishingCheckResult.Passed));
+        Assert.AreEqual(PublishingCheckResult.Passed, (await context.Service.TestIngestWriteAsync(CancellationToken.None)).Status.IngestWriteResult);
+
+        await context.SetLocalIngestAndOpdsAsync("/somewhere-else");
+
+        var status = await context.Service.GetStatusAsync(CancellationToken.None);
+        Assert.IsNull(status.IngestWriteResult, "A result for the old folder must not describe the new one.");
+    }
+
+    [TestMethod]
+    public async Task TheLatestRealPublishOutcomeIsCarriedOnTheStatusAndTheReadinessList()
+    {
+        var context = new TestContext();
+        await context.SetLocalIngestAndOpdsAsync();
+        context.Imports.Latest = new CwaPublishOutcome(LibraryImportStatus.Failed, Now);
+
+        var status = await context.Service.GetStatusAsync(CancellationToken.None);
+        var saved = await context.Service.SetOpdsSettingsAsync("catalog", null, CancellationToken.None);
+
+        Assert.AreEqual(LibraryImportStatus.Failed, status.LatestPublishOutcome!.Status);
+        Assert.AreEqual(LibraryImportStatus.Failed, saved.Status!.LatestPublishOutcome!.Status,
+            "A command result must carry the outcome too, or the page would claim nothing was ever published.");
+        Assert.AreEqual("Failed", CwaReadinessSummary.Build(saved.Status).Single(check => check.Capability == "Publishing").Result);
+    }
+
+    [TestMethod]
+    public async Task TheIngestCheckRecordsItsSeparateResultsFromTheTesterReadiness()
+    {
+        var context = new TestContext();
+        await context.SetLocalIngestAndOpdsAsync();
+        context.ConnectionTester.NextOutcome = new ConnectionTestOutcome(true, "Found the folder.",
+            Readiness: new PublishingReadiness(PublishingCheckResult.Passed, PublishingCheckResult.Passed, PublishingCheckResult.Unverified));
+
+        var result = await context.Service.TestCapabilityAsync(CwaCapability.Ingest, CancellationToken.None);
+
+        Assert.AreEqual(PublishingCheckResult.Passed, result.Status.IngestConnectionResult);
+        Assert.AreEqual(PublishingCheckResult.Passed, result.Status.IngestFolderAccessResult);
+        Assert.IsNull(result.Status.IngestWriteResult, "A read-only check records nothing about writing.");
+    }
+
     private sealed class TestContext
     {
         public TestContext()
@@ -274,7 +427,8 @@ public sealed class CwaSettingsServiceTests
             Audit = new RecordingAuditWriter();
 
             Service = new CwaSettingsService(
-                Store, new FakeCredentialProtector(), ConnectionTester, Audit, new StubCurrentUser(), new FixedClock(), SessionClient);
+                Store, new FakeCredentialProtector(), ConnectionTester, Audit, new StubCurrentUser(), new FixedClock(), SessionClient,
+                Imports);
         }
 
         public FakeCwaSettingsStore Store { get; }
@@ -286,6 +440,8 @@ public sealed class CwaSettingsServiceTests
         public CwaSettingsService Service { get; }
 
         public FakeSessionClient SessionClient { get; } = new();
+
+        public FakeLibraryImports Imports { get; } = new();
 
         public Task<CwaCommandResult> SetLocalIngestOnlyAsync(string localIngestPath = "/ingest") =>
             Service.SetSettingsAsync(
@@ -318,9 +474,30 @@ public sealed class CwaSettingsServiceTests
     {
         public ConnectionTestOutcome NextOutcome { get; set; } = new(true, "Connected.");
 
+        public List<CwaConnectionTestTarget> Targets { get; } = [];
+
         public Task<ConnectionTestOutcome> TestAsync(
-            CwaSettings settings, CwaConnectionTestTarget target, CancellationToken cancellationToken) =>
-            Task.FromResult(NextOutcome);
+            CwaSettings settings, CwaConnectionTestTarget target, CancellationToken cancellationToken)
+        {
+            Targets.Add(target);
+            return Task.FromResult(NextOutcome);
+        }
+    }
+
+    private sealed class FakeLibraryImports : ILibraryImportRepository
+    {
+        public CwaPublishOutcome? Latest { get; set; }
+
+        public Task<CwaPublishOutcome?> FindLatestOutcomeAsync(CancellationToken cancellationToken) => Task.FromResult(Latest);
+
+        public Task<LibraryImport?> FindAsync(Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<LibraryImport?> FindByAssetIdAsync(Guid assetId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<LibraryImportView>> ListRecentAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<LibraryImportView>> ListUnresolvedAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<LibraryImportView>> ListByIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<Guid>> ListAwaitingVerificationIdsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public void Add(LibraryImport import) => throw new NotSupportedException();
+        public Task SaveChangesAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class FakeCredentialProtector : ICredentialProtector

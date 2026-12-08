@@ -1,0 +1,377 @@
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Requests
+@inject AdminRequestsApiClient Requests
+
+@* Administrator-only. What the sources have said about this request, in two parts that never affect each other:
+   "Where each source stands" is one compact row per source, format and search mode and is never filtered, paged or
+   collapsed; the history behind it is collapsed by default, newest first, filtered and paged by the host, with identical
+   consecutive results grouped. Grouping only folds rows together on screen: every recorded lookup stays one click away.
+   Colour is status and the icon is media type (docs/07-ui-conventions.md); times are stored facts, never guessed. *@
+<section aria-labelledby="provider-latest-heading" data-provider-latest>
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" Class="mb-1" id="provider-latest-heading">Where each source stands</MudText>
+        <MudText Typo="Typo.body2" Class="mb-2">
+            The newest recorded result for each source and format. A failed or incomplete attempt is shown as an
+            attempt, never as an answer, and does not replace the last complete answer.
+        </MudText>
+        @if (loadFailed && activity is null)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true">Provider activity could not be loaded. The request is still available.</MudAlert>
+        }
+        else if (activity is null)
+        {
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" aria-label="Loading provider activity" />
+        }
+        else if (activity.Latest.Count == 0)
+        {
+            <MudText Typo="Typo.body2">No source has been asked about this request yet.</MudText>
+        }
+        else
+        {
+            @if (loadFailed)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">Provider activity could not be refreshed; this may be out of date.</MudAlert>
+            }
+            <ul class="provider-latest-list" style="list-style: none; margin: 0; padding: 0;">
+                @foreach (var row in activity.Latest)
+                {
+                    <li @key="@LatestKey(row)" class="py-2" data-latest-row data-provider="@row.ProviderId"
+                        data-format="@row.MediaType" data-mode="@row.Mode"
+                        style="border-top: 1px solid var(--mud-palette-lines-default);">
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Wrap="Wrap.Wrap">
+                            <MediaTypeChip MediaType="@row.MediaType" />
+                            <MudText Typo="Typo.body2"><strong>@row.ProviderName</strong></MudText>
+                            @if (row.Mode == "Supervised")
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">Approval source</MudChip>
+                            }
+                            <ProviderAttemptChip Outcome="@row.Outcome" />
+                        </MudStack>
+                        <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">@row.Summary</MudText>
+                        <MudText Typo="Typo.caption" Class="d-block" data-latest-times>@TimesText(row)</MudText>
+                        @if (NextCheckText(row) is { } next)
+                        {
+                            <MudText Typo="Typo.caption" Class="d-block" data-next-check="@row.NextCheck">@next</MudText>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </MudPaper>
+</section>
+
+<section aria-labelledby="provider-history-heading" data-provider-history>
+    <MudPaper Outlined="true" Class="pa-4">
+        <details data-provider-history-details>
+            <summary id="provider-history-heading" style="cursor: pointer;">
+                <strong>Provider history</strong>
+                @if (history is not null)
+                {
+                    <span> — @HistoryHeadline</span>
+                }
+            </summary>
+
+            <MudText Typo="Typo.body2" Class="my-2">
+                Every recorded lookup and download step, newest first. Identical results in a row are folded into one
+                line; open it to see each one, a page at a time. Approval-source searches keep only their latest result, so they
+                appear above but not here.
+            </MudText>
+
+            <div role="search" aria-label="Filter provider history">
+                <MudGrid Spacing="2" Class="mb-2">
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudSelect T="string" Label="Source" Value="provider" ValueChanged="ChangeProviderAsync">
+                            <MudSelectItem Value="@string.Empty">All sources</MudSelectItem>
+                            @foreach (var option in history?.Options.Providers ?? [])
+                            {
+                                <MudSelectItem Value="@option.ProviderId">@option.ProviderName</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudSelect T="string" Label="Format" Value="format" ValueChanged="ChangeFormatAsync">
+                            <MudSelectItem Value="@string.Empty">All formats</MudSelectItem>
+                            @foreach (var option in history?.Options.Formats ?? [])
+                            {
+                                <MudSelectItem Value="@option.RequestFormatId.ToString()">@option.MediaType</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudSelect T="string" Label="Outcome" Value="outcome" ValueChanged="ChangeOutcomeAsync">
+                            <MudSelectItem Value="@string.Empty">Any outcome</MudSelectItem>
+                            @foreach (var option in history?.Options.Outcomes ?? [])
+                            {
+                                <MudSelectItem Value="@option">@MediaTypeVisuals.AttemptOutcomeLabel(option)</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudSelect T="int" Label="Per page" Value="pageSize" ValueChanged="ChangePageSizeAsync">
+                            @foreach (var size in ProviderActivityQuery.PageSizes)
+                            {
+                                <MudSelectItem Value="@size">@size</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                </MudGrid>
+                @if (Filtered)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="ClearFiltersAsync" Class="mb-2">Clear filters</MudButton>
+                }
+            </div>
+
+            @if (history is null)
+            {
+                @if (loadFailed)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">The history could not be loaded.</MudAlert>
+                }
+            }
+            else
+            {
+                <MudText Typo="Typo.body2" Class="mb-2" role="status" aria-live="polite" data-history-summary>@Summary</MudText>
+                @if (history.Groups.Count == 0)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@EmptyMessage</MudAlert>
+                }
+                else
+                {
+                    <ul style="list-style: none; margin: 0; padding: 0;">
+                        @foreach (var group in history.Groups)
+                        {
+                            <li @key="group.Id" class="py-2" data-history-group="@group.Id" data-count="@group.Count"
+                                style="border-top: 1px solid var(--mud-palette-lines-default);">
+                                @if (group.Count == 1)
+                                {
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Wrap="Wrap.Wrap">
+                                        <MediaTypeChip MediaType="@group.MediaType" />
+                                        <MudText Typo="Typo.body2"><strong>@group.ProviderName</strong></MudText>
+                                        <ProviderAttemptChip Outcome="@group.Outcome" />
+                                    </MudStack>
+                                    <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">@group.Summary</MudText>
+                                    <MudText Typo="Typo.caption" Class="d-block">@ProviderHistoryText.Single(group)</MudText>
+                                }
+                                else
+                                {
+                                    var open = expanded.Contains(group.Id);
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Wrap="Wrap.Wrap">
+                                        <MediaTypeChip MediaType="@group.MediaType" />
+                                        <MudText Typo="Typo.body2"><strong>@group.ProviderName</strong></MudText>
+                                        <ProviderAttemptChip Outcome="@group.Outcome" />
+                                        <MudText Typo="Typo.body2">repeated @group.Count times</MudText>
+                                    </MudStack>
+                                    <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">@group.Summary</MudText>
+                                    <MudText Typo="Typo.caption" Class="d-block">
+                                        From @ProviderHistoryText.Time(group.FirstAtUtc) to @ProviderHistoryText.Time(group.LastAtUtc).
+                                    </MudText>
+                                    <MudButton Variant="Variant.Text" Size="Size.Small" data-group-toggle="@group.Id"
+                                               aria-expanded="@(open ? "true" : "false")" aria-controls="@($"history-entries-{group.Id}")"
+                                               OnClick="@(() => Toggle(group.Id))">
+                                        @(open ? "Hide the lookups" : $"Show the {group.Count} lookups")
+                                    </MudButton>
+                                    @if (open)
+                                    {
+                                        <ProviderHistoryGroupEntries @key="group.Id" RequestId="RequestId" Group="group" />
+                                    }
+                                }
+                            </li>
+                        }
+                    </ul>
+
+                    @if (history.TotalGroups > history.PageSize)
+                    {
+                        <MudPagination Count="PageCount" Selected="history.Page" SelectedChanged="ChangePageAsync"
+                                       ShowFirstButton="true" ShowLastButton="true" Class="d-flex justify-center my-2"
+                                       aria-label="Provider history pages" />
+                    }
+                }
+            }
+
+            @foreach (var line in searchVariants)
+            {
+                <MudText Typo="Typo.caption" Class="d-block">@line.Summary</MudText>
+            }
+        </details>
+    </MudPaper>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Guid RequestId { get; set; }
+
+    /// <summary>Changes whenever the page reloads the request, so the activity is read again with it.</summary>
+    [Parameter] public int Revision { get; set; }
+
+        private ProviderActivityResponse? activity;
+    private IReadOnlyList<SearchVariantSummaryResponse> searchVariants = [];
+    private ProviderHistoryResponse? history;
+    private bool loadFailed;
+    private string provider = string.Empty;
+    private string format = string.Empty;
+    private string outcome = string.Empty;
+    private int pageSize = ProviderActivityQuery.DefaultPageSize;
+    private int page = 1;
+    private int loadVersion;
+    private (Guid RequestId, int Revision)? loaded;
+
+    /// <summary>The repeat groups the administrator has opened, by the group's id; an id belongs to one group and is never reused.</summary>
+    private readonly HashSet<Guid> expanded = [];
+
+    private void Toggle(Guid groupId)
+    {
+        if (!expanded.Remove(groupId))
+        {
+            expanded.Add(groupId);
+        }
+    }
+
+    private bool Filtered => provider.Length > 0 || format.Length > 0 || outcome.Length > 0;
+
+    private int PageCount => history is null ? 1 : Math.Max(1, (history.TotalGroups + history.PageSize - 1) / history.PageSize);
+
+    private string HistoryHeadline => history is null || history.TotalRecords == 0
+        ? (Filtered ? "no lookups match the filters" : "nothing recorded yet")
+        : $"{history.TotalRecords} recorded {(history.TotalRecords == 1 ? "lookup" : "lookups")}{(Filtered ? " match the filters" : string.Empty)}";
+
+    private string Summary
+    {
+        get
+        {
+            if (history is null || history.TotalGroups == 0)
+            {
+                return Filtered ? "No recorded lookups match these filters." : "No lookups have been recorded yet.";
+            }
+
+            var first = ((history.Page - 1) * history.PageSize) + 1;
+            var last = first + history.Groups.Count - 1;
+            var lookups = history.TotalRecords == 1 ? "lookup" : "lookups";
+            return $"Showing {first}–{last} of {history.TotalGroups} {(history.TotalGroups == 1 ? "line" : "lines")} " +
+                   $"({history.TotalRecords} {lookups}{(Filtered ? " matching these filters" : string.Empty)}).";
+        }
+    }
+
+    private string EmptyMessage => Filtered
+        ? "Nothing in the history matches these filters. The latest results above are not affected by them."
+        : "No lookups have been recorded yet.";
+
+    private static string LatestKey(ProviderLatestOutcomeResponse row) => $"{row.RequestFormatId}/{row.ProviderId}/{row.Mode}";
+
+    private static string Time(DateTimeOffset at) => ProviderHistoryText.Time(at);
+
+    /// <summary>The attempt and the last complete answer, kept apart: a failed attempt is newer but is not an answer.</summary>
+    private static string TimesText(ProviderLatestOutcomeResponse row)
+    {
+        if (row.LastCompleteAnswerAtUtc is { } answered)
+        {
+            return answered == row.LastRecordedAtUtc
+                ? $"Answered {Time(answered)}"
+                : $"Last attempt {Time(row.LastRecordedAtUtc)} · last complete answer {Time(answered)}";
+        }
+
+        return $"Last attempt {Time(row.LastRecordedAtUtc)} · no complete answer on record";
+    }
+
+    private static string? NextCheckText(ProviderLatestOutcomeResponse row) => row.NextCheck switch
+    {
+        "EligibleFrom" when row.NextCheckAtUtc is { } at => $"Earliest next check {Time(at)} (the earliest the schedule allows, not a promised time)",
+        "RetryDue" when row.NextCheckAtUtc is { } at => $"Automatic retry due {Time(at)}",
+        "NotAutomatic" => "Not repeated automatically; search again from the approval panel above.",
+        "NoneRecorded" => "No next check time is recorded.",
+        _ => null
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded == (RequestId, Revision))
+        {
+            return;
+        }
+
+        if (loaded?.RequestId != RequestId)
+        {
+            // Another request: nothing of the last one's activity or filters carries over.
+            activity = null;
+            history = null;
+            searchVariants = [];
+            expanded.Clear();
+            provider = format = outcome = string.Empty;
+            page = 1;
+            pageSize = ProviderActivityQuery.DefaultPageSize;
+        }
+
+        loaded = (RequestId, Revision);
+        await ReloadAsync();
+    }
+
+    /// <summary>Loads with the filters as they are now. A newer load replaces an older one still in flight.</summary>
+    private async Task ReloadAsync()
+    {
+        var version = ++loadVersion;
+        var requestId = RequestId;
+        try
+        {
+            var result = await Requests.GetProviderActivityAsync(requestId, provider, format, outcome, page, pageSize);
+            if (version != loadVersion || requestId != RequestId) return;
+            activity = result;
+            history = result.History;
+            page = result.History.Page;
+            loadFailed = false;
+            try
+            {
+                var variants = await Requests.GetSearchVariantsAsync(requestId);
+                if (version == loadVersion && requestId == RequestId) searchVariants = variants;
+            }
+            catch (HttpRequestException)
+            {
+                // A footnote: losing it must not hide the activity.
+            }
+        }
+        catch (HttpRequestException)
+        {
+            if (version == loadVersion) loadFailed = true;
+        }
+    }
+
+    private Task ChangeProviderAsync(string value)
+    {
+        provider = value ?? string.Empty;
+        return FirstPageAsync();
+    }
+
+    private Task ChangeFormatAsync(string value)
+    {
+        format = value ?? string.Empty;
+        return FirstPageAsync();
+    }
+
+    private Task ChangeOutcomeAsync(string value)
+    {
+        outcome = value ?? string.Empty;
+        return FirstPageAsync();
+    }
+
+    private Task ChangePageSizeAsync(int value)
+    {
+        pageSize = value;
+        return FirstPageAsync();
+    }
+
+    private Task ChangePageAsync(int value)
+    {
+        page = value;
+        return ReloadAsync();
+    }
+
+    private Task ClearFiltersAsync()
+    {
+        provider = format = outcome = string.Empty;
+        return FirstPageAsync();
+    }
+
+    /// <summary>Any change to the filters or the page size starts again at the first page.</summary>
+    private Task FirstPageAsync()
+    {
+        page = 1;
+        return ReloadAsync();
+    }
+}

@@ -897,6 +897,20 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("acquire_token");
 
+                    b.Property<bool>("AcquireWithdrawalOptIn")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("acquire_withdrawal_opt_in");
+
+                    b.Property<string>("ApprovalHold")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("None")
+                        .HasColumnName("approval_hold");
+
                     b.Property<string>("CandidateFingerprint")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -1044,6 +1058,12 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("peer_median_size_bytes");
 
+                    b.Property<bool>("PersistentApprovalOptIn")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("persistent_approval_opt_in");
+
                     b.Property<string>("Phase")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -1065,6 +1085,11 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<double?>("ProgressPercent")
                         .HasColumnType("double precision")
                         .HasColumnName("progress_percent");
+
+                    b.Property<string>("ProviderAccountId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("provider_account_id");
 
                     b.Property<string>("ProviderId")
                         .IsRequired()
@@ -1094,6 +1119,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("retention_expires_at_utc");
 
+                    b.Property<string>("ReviewedReleaseJson")
+                        .HasColumnType("text")
+                        .HasColumnName("reviewed_release_json");
+
                     b.Property<DateTimeOffset>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at_utc");
@@ -1107,6 +1136,48 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("WaitingSinceUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("waiting_since_utc");
+
+                    b.Property<int>("WithdrawalAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("withdrawal_attempts");
+
+                    b.Property<string>("WithdrawalEvidence")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("withdrawal_evidence");
+
+                    b.Property<DateTimeOffset?>("WithdrawalLastAttemptAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("withdrawal_last_attempt_at_utc");
+
+                    b.Property<string>("WithdrawalReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("withdrawal_reason");
+
+                    b.Property<bool>("WithdrawalReceiptRecovered")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("withdrawal_receipt_recovered");
+
+                    b.Property<DateTimeOffset?>("WithdrawalRequestedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("withdrawal_requested_at_utc");
+
+                    b.Property<DateTimeOffset?>("WithdrawalSettledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("withdrawal_settled_at_utc");
+
+                    b.Property<string>("WithdrawalState")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("None")
+                        .HasColumnName("withdrawal_state");
 
                     b.HasKey("Id");
 
@@ -1488,6 +1559,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("message");
+
+                    b.Property<DateTimeOffset?>("ObservedCostAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("observed_cost_at_utc");
 
                     b.Property<string>("ObservedCostState")
                         .HasMaxLength(64)
@@ -4325,6 +4400,15 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("fallback_search_enabled");
 
+                    b.Property<string>("HistoryDoubtNote")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("history_doubt_note");
+
+                    b.Property<DateTimeOffset?>("HistoryDoubtedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("history_doubted_at_utc");
+
                     b.Property<int>("InconclusiveSourceGraceMinutes")
                         .HasColumnType("integer")
                         .HasDefaultValue(60)
@@ -4493,6 +4577,31 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("status");
 
+                    b.Property<string>("UploadAuthor")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasColumnName("upload_author");
+
+                    b.Property<string>("UploadDestination")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("upload_destination");
+
+                    b.Property<string>("UploadFolderId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("upload_folder_id");
+
+                    b.Property<string>("UploadLibraryId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("upload_library_id");
+
+                    b.Property<string>("UploadTitle")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasColumnName("upload_title");
+
                     b.Property<uint>("Version")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
@@ -4545,6 +4654,16 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_enabled");
 
+                    b.Property<string>("LastConnectionResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("last_connection_result");
+
+                    b.Property<string>("LastLibraryAccessResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("last_library_access_result");
+
                     b.Property<string>("LastTestMessage")
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)")
@@ -4557,6 +4676,11 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastTestedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_tested_at_utc");
+
+                    b.Property<string>("LastUploadPermissionResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("last_upload_permission_result");
 
                     b.Property<string>("LibraryId")
                         .HasMaxLength(128)
@@ -4633,6 +4757,16 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(256)")
                         .HasColumnName("ereader_service_account_username");
 
+                    b.Property<string>("IngestConnectionResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("ingest_connection_result");
+
+                    b.Property<string>("IngestFolderAccessResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("ingest_folder_access_result");
+
                     b.Property<string>("IngestLastTestMessage")
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)")
@@ -4645,6 +4779,20 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("IngestLastTestedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("ingest_last_tested_at_utc");
+
+                    b.Property<string>("IngestWriteMessage")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("ingest_write_message");
+
+                    b.Property<string>("IngestWriteResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("ingest_write_result");
+
+                    b.Property<DateTimeOffset?>("IngestWriteTestedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ingest_write_tested_at_utc");
 
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("boolean")
@@ -5968,6 +6116,50 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.ToTable("users", "identity");
                 });
 
+            modelBuilder.Entity("FamilyLibrarian.Infrastructure.Persistence.ProviderBrowserLinkSettings", b =>
+                {
+                    b.Property<Guid>("RegistrationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("registration_id");
+
+                    b.Property<string>("InspectionBase")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("inspection_base");
+
+                    b.Property<bool>("Restricted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("restricted");
+
+                    b.HasKey("RegistrationId");
+
+                    b.ToTable("browser_link_settings", "providers");
+                });
+
+            modelBuilder.Entity("FamilyLibrarian.Infrastructure.Persistence.ProviderBrowserNetworkSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Networks")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("networks");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("browser_network_settings", "providers");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Networks = ""
+                        });
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>
                 {
                     b.Property<int>("Id")
@@ -6734,6 +6926,15 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Book");
+                });
+
+            modelBuilder.Entity("FamilyLibrarian.Infrastructure.Persistence.ProviderBrowserLinkSettings", b =>
+                {
+                    b.HasOne("FamilyLibrarian.Domain.Providers.ExternalProvider", null)
+                        .WithOne()
+                        .HasForeignKey("FamilyLibrarian.Infrastructure.Persistence.ProviderBrowserLinkSettings", "RegistrationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>

@@ -1,0 +1,78 @@
+@using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Web.Client.Formatting
+
+@* What is known about one release. A fact the source did not give is said to be unknown or left out, never filled in.
+   There is no link here: a source's own pages are not offered from this card. *@
+<div style="overflow-wrap: anywhere;">
+    <MudText Typo="Typo.body1">
+        <strong>@Text(Release.Title)</strong>@(string.IsNullOrWhiteSpace(Release.Author) ? "" : $" — {Release.Author}")
+    </MudText>
+    <dl class="ma-0" style="display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 12px;">
+        @if (!string.IsNullOrWhiteSpace(Release.ReleaseName))
+        {
+            <dt>Release</dt>
+            <dd>@Release.ReleaseName</dd>
+        }
+        <dt>File type</dt>
+        <dd>@Text(Release.Format?.ToUpperInvariant())</dd>
+        <dt>Language</dt>
+        <dd>@Text(Release.Language)</dd>
+        <dt>Size</dt>
+        <dd>@(BinarySize.Describe(Release.SizeBytes) ?? "Unknown")</dd>
+        <dt>Cost</dt>
+        <dd>
+            @Cost()
+            @if (Release.CostObservedAtUtc is { } readAt)
+            {
+                <MudText Typo="Typo.caption">Cost read @readAt.ToLocalTime().ToString("g")</MudText>
+            }
+            else if (Release.CostState is "None" or "Incurred" || !string.IsNullOrWhiteSpace(Release.CostSummary))
+            {
+                <MudText Typo="Typo.caption">Cost read time unavailable</MudText>
+            }
+        </dd>
+        <dt>Policy</dt>
+        <dd>@Policy()</dd>
+        @if (!string.IsNullOrWhiteSpace(Release.SourceSummary))
+        {
+            <dt>Source says</dt>
+            <dd>@Release.SourceSummary</dd>
+        }
+        @if (!string.IsNullOrWhiteSpace(Release.ReleaseConcern))
+        {
+            <dt>Check first</dt>
+            <dd>@Release.ReleaseConcern</dd>
+        }
+    </dl>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ProviderCopyReleaseResponse Release { get; set; } = null!;
+
+    private static string Text(string? value) => string.IsNullOrWhiteSpace(value) ? "Unknown" : value;
+
+    private string Cost()
+    {
+        var stated = !string.IsNullOrWhiteSpace(Release.CostSummary)
+            ? Release.CostSummary
+            : Release.CostState switch
+            {
+                "None" => "The source states no cost.",
+                "Incurred" => "The source says this has a cost.",
+                _ => "Unknown"
+            };
+        return BinarySize.Describe(Release.CostBytes) is { } counted ? $"{stated} ({counted} counted)" : stated;
+    }
+
+    private string Policy()
+    {
+        var state = Release.Availability switch
+        {
+            "Available" => "Allowed",
+            "Conditional" => "Allowed with conditions",
+            "Blocked" => "Blocked",
+            _ => "Unknown"
+        };
+        return string.IsNullOrWhiteSpace(Release.PolicyReason) ? state : $"{state}: {Release.PolicyReason}";
+    }
+}

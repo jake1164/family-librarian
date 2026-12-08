@@ -396,6 +396,9 @@ public static class DependencyInjection
         services.AddScoped<IProviderJobEventStore, ProviderJobEventStore>();
         services.AddScoped<ProviderJobEventRecorder>();
         services.AddScoped<ProviderApprovalService>();
+        // Singleton: the short-lived account answers are shared by every request, and nothing is stored.
+        services.AddSingleton<ProviderAccountCache>();
+        services.AddScoped<ProviderAccountService>();
         services.AddScoped<FamilyLibrarian.Application.Admission.IAcquisitionLimitStore, AcquisitionLimitStore>();
         services.AddSingleton<FamilyLibrarian.Application.Admission.AcquisitionWorkflowSlots>();
         services.AddScoped<FamilyLibrarian.Application.Admission.AcquisitionWorkflowGate>();
@@ -444,6 +447,7 @@ public static class DependencyInjection
         services.AddScoped<AutomaticRequestFulfillmentService>();
         services.AddScoped<ExternalProviderRecheckService>();
         services.AddScoped<SupervisedSearchService>();
+        services.AddScoped<ProviderActivityService>();
         services.AddScoped<AcquisitionQuestionService>();
         services.AddScoped<IAcquisitionPreferenceStore, AcquisitionPreferenceRepository>();
         services.AddScoped<AcquisitionPreferenceService>();
@@ -451,6 +455,7 @@ public static class DependencyInjection
         services.AddScoped<ExternalProviderHealthPollService>();
         services.AddScoped<AcquisitionJobPollingService>();
         services.AddScoped<ProviderInteractionClaimService>();
+        services.AddScoped<ProviderJobWithdrawalService>();
         services.AddScoped<FulfilledFormatDownloadCancellation>();
         services.AddScoped<ProviderJobReleaseService>();
         services.AddScoped<ProviderInteractionService>();
@@ -822,9 +827,13 @@ public static class DependencyInjection
         services.AddScoped<CwaSettingsService>();
         services.AddScoped<AudiobookshelfSettingsService>();
         services.AddScoped<CwaPublishingService>();
+        // One publisher per asset or bundle across every host sharing the database: a free lease proves an "uploading" delivery abandoned.
+        services.AddSingleton<IPublishLeaseProvider>(_ => new PostgresPublishLeaseProvider(connectionString));
         services.AddScoped<AudiobookshelfPublishingService>();
         services.AddScoped<MediaAssetPublishingCoordinator>();
         services.AddScoped<PublishingQueueService>();
+        services.AddScoped<IPublishingHistoryIndex, PublishingHistoryIndex>();
+        services.AddScoped<PublishingHistoryService>();
 
         // Owned-library detection (M11): reuses the same CWA/Audiobookshelf
         // read primitives the publishing services use to verify a handoff, now

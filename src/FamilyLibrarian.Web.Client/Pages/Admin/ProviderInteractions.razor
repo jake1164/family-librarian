@@ -235,7 +235,9 @@
         try
         {
             var outcome = await Interactions.CancelAsync(jobId);
-            await HandleOutcomeAsync(outcome, "Provider acquisition cancelled.");
+            await HandleOutcomeAsync(outcome, outcome.WithdrawalPending
+                ? "Cancellation pending. Waiting for the source to confirm."
+                : "Provider acquisition cancelled.");
         }
         finally
         {

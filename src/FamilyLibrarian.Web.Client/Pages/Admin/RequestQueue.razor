@@ -28,10 +28,10 @@
         <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
             @foreach (var filter in Filters)
             {
-                <MudButton Variant="@(selectedStatus == filter.Status ? Variant.Filled : Variant.Outlined)"
+                <MudButton Variant="@(IsSelected(filter) ? Variant.Filled : Variant.Outlined)"
                            Color="Color.Primary"
                            Disabled="@isLoading"
-                           OnClick="() => SelectStatusAsync(filter.Status)">
+                           OnClick="() => SelectFilterAsync(filter.Status, filter.Attention)">
                     @FilterLabel(filter)
                 </MudButton>
             }
@@ -41,6 +41,25 @@
             Batch upload
         </MudButton>
     </MudStack>
+
+    @if (selectedAttention is not null)
+    {
+        <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" aria-label="Needs attention reasons">
+            @foreach (var reason in AttentionReasons)
+            {
+                <MudButton Variant="@(selectedAttention == reason.Key ? Variant.Filled : Variant.Outlined)"
+                           Color="Color.Warning" Size="Size.Small" Disabled="@isLoading"
+                           OnClick="() => SelectFilterAsync(null, reason.Key)">
+                    @ReasonLabel(reason)
+                </MudButton>
+            }
+        </MudStack>
+        <MudText Typo="Typo.caption">
+            @AttentionFormatCount() format@(AttentionFormatCount() == 1 ? string.Empty : "s") across
+            @requests.Count request@(requests.Count == 1 ? string.Empty : "s"). Each format is counted once, however many
+            copies it has.
+        </MudText>
+    }
 
     @if (isLoading)
     {
@@ -67,11 +86,15 @@
                             @foreach (var format in item.Request.Formats)
                             {
                                 <FormatStatusChip MediaType="@format.MediaType" Status="@format.Status"
-                                                   ProgressCode="@FormatProgressCode(item, format)"
-                                                   ProgressDescription="@FormatDescription(item, format)"
+                                                   ProgressCode="@format.ProgressCode"
+                                                   ProgressDescription="@AdminFormatPresentation.Description(format, ActiveForFormat(format.FormatId))"
                                                    ExternalActionUri="@format.ExternalActionUri" />
                             }
                         </MudStack>
+                        @foreach (var format in item.Request.Formats)
+                        {
+                            <FormatAttentionLine RequestId="@item.Request.Id" Format="@format" />
+                        }
                         @foreach (var activity in ActiveForRequest(item.Request.Id))
                         {
                             <MudText Typo="Typo.body2" Color="Color.Info">
@@ -159,20 +182,6 @@
     private string? RequestLabel(BookRequestResponse request) =>
         RequestProgressLabels.For(request, ActiveForRequest(request.Id).Any());
 
-    private static bool HasReviewCandidates(AdminBookRequestResponse item, Guid formatId) =>
-        item.Request.Status == "NeedsReview" &&
-        item.ReviewCandidates?.Any(candidate => candidate.RequestFormatId == formatId) == true;
-
-    private string? FormatProgressCode(AdminBookRequestResponse item, BookRequestFormatResponse format) =>
-        HasReviewCandidates(item, format.FormatId) ? "AwaitingApproval" : format.ProgressCode;
-
-    private string? FormatDescription(AdminBookRequestResponse item, BookRequestFormatResponse format) =>
-        ActiveForFormat(format.FormatId) is { } activity
-            ? AdminAcquisitionProgressText.Describe(activity)
-            : HasReviewCandidates(item, format.FormatId) ? "Source review needed"
-            : WaitingInteractionForFormat(item.Request.Id, format.FormatId) is not null ? "Provider action needed"
-            : format.ProgressDescription ?? (format.Status == "Requested" ? "Awaiting next check" : null);
-
     private static string FormatName(BookRequestResponse request, Guid formatId) =>
         request.Formats.FirstOrDefault(format => format.FormatId == formatId)?.MediaType ?? "format";
 
@@ -181,15 +190,29 @@
             ? reason
             : item.Request.StatusDescription;
 
-    private static readonly (string? Status, string Label)[] Filters =
+    private static readonly (string? Status, string? Attention, string Label)[] Filters =
     [
-        (null, "All requests"),
-        ("PendingAcquisition", "Waiting"),
-        ("NeedsReview", "Needs review")
+        (null, null, "All requests"),
+        ("PendingAcquisition", null, "Waiting"),
+        (null, "any", "Needs attention")
     ];
+
+    /// <summary>The Needs attention reason filters; the keys are the server's reasons.</summary>
+    private static readonly (string Key, string Label)[] AttentionReasons =
+    [
+        ("any", "All reasons"),
+        ("Approval", "Approval"),
+        ("MatchReview", "Review"),
+        ("PublishingFailure", "Publishing"),
+        ("ReadinessAction", "Source action")
+    ];
+
+    [SupplyParameterFromQuery(Name = "attention")]
+    public string? AttentionQuery { get; set; }
 
     private IReadOnlyList<AdminBookRequestResponse> requests = [];
     private string? selectedStatus;
+    private string? selectedAttention;
     private bool isLoading = true;
     private string? errorMessage;
     private AdminRequestAttentionResponse? attention;
@@ -198,6 +221,9 @@
 
     protected override async Task OnInitializedAsync()
     {
+        selectedAttention = AttentionReasons.Any(reason => string.Equals(reason.Key, AttentionQuery, StringComparison.OrdinalIgnoreCase))
+            ? AttentionReasons.First(reason => string.Equals(reason.Key, AttentionQuery, StringComparison.OrdinalIgnoreCase)).Key
+            : null;
         Observe(LiveUpdateTopics.Requests | LiveUpdateTopics.Sources, () => LoadAsync(showSpinner: false));
         await RefreshLiveAsync();
         await LoadDirectAcquisitionProvidersAsync();
@@ -244,10 +270,34 @@
         }
     }
 
-    private async Task SelectStatusAsync(string? status)
+    private async Task SelectFilterAsync(string? status, string? attention)
     {
         selectedStatus = status;
+        selectedAttention = attention;
         await LoadAsync();
+    }
+
+    private bool IsSelected((string? Status, string? Attention, string Label) filter) =>
+        filter.Attention is null
+            ? selectedAttention is null && selectedStatus == filter.Status
+            : selectedAttention is not null;
+
+    private int AttentionFormatCount() =>
+        requests.Sum(item => item.Request.Formats.Count(format => format.Attention is { State: "Administrator" } attention &&
+            (selectedAttention == "any" || attention.Reason == selectedAttention)));
+
+    private string ReasonLabel((string Key, string Label) reason)
+    {
+        var counts = attention?.NeedsAttention;
+        var count = counts is null ? (int?)null : reason.Key switch
+        {
+            "any" => counts.Total,
+            "Approval" => counts.Approval,
+            "MatchReview" => counts.MatchReview,
+            "PublishingFailure" => counts.PublishingFailure,
+            _ => counts.ReadinessAction
+        };
+        return count is null ? reason.Label : $"{reason.Label} ({count})";
     }
 
     private async Task LoadAsync(bool showSpinner = true)
@@ -257,7 +307,7 @@
         errorMessage = null;
         try
         {
-            var loaded = await Requests.GetQueueAsync(selectedStatus);
+            var loaded = await Requests.GetQueueAsync(selectedStatus, selectedAttention);
             requests = loaded
                 .OrderBy(AttentionRank)
                 .ThenBy(item => item.Request.RequestedAtUtc)
@@ -290,10 +340,6 @@
     /// </summary>
     private AdminProviderInteractionAttentionResponse? WaitingInteractionFor(Guid requestId) =>
         attention?.WaitingProviderInteractions.FirstOrDefault(interaction => interaction.RequestId == requestId);
-
-    private AdminProviderInteractionAttentionResponse? WaitingInteractionForFormat(Guid requestId, Guid formatId) =>
-        attention?.WaitingProviderInteractions.FirstOrDefault(interaction =>
-            interaction.RequestId == requestId && interaction.RequestFormatId == formatId);
 
     /// <summary>
     /// Lowest rank surfaces first: requests or formats colored red (failed /
@@ -329,9 +375,9 @@
         _ => 3
     };
 
-    private string FilterLabel((string? Status, string Label) filter) =>
-        filter.Status == "NeedsReview" && attention?.NeedsReviewCount is > 0
-            ? $"{filter.Label} ({attention.NeedsReviewCount})"
+    private string FilterLabel((string? Status, string? Attention, string Label) filter) =>
+        filter.Attention is not null && attention?.NeedsAttention.Total is > 0
+            ? $"{filter.Label} ({attention.NeedsAttention.Total})"
             : filter.Label;
 
     private static string Age(DateTimeOffset requestedAtUtc)

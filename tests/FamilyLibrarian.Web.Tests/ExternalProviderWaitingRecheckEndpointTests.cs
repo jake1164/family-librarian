@@ -85,6 +85,9 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     /// <summary>What the manifest declares.</summary>
     public IReadOnlyList<string> Features { get; set; } = [];
 
+    /// <summary>The instance id the live manifest declares; null is a source that declares none.</summary>
+    public string? ManifestInstanceId { get; set; }
+
     public List<string> SubmittedCandidates { get; } = [];
 
     /// <summary>The state a newly submitted job is created in: running, or waiting where a copy needs approval.</summary>
@@ -95,6 +98,25 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
 
     public int CheckCalls { get; private set; }
 
+    public int AccountCalls { get; private set; }
+
+    /// <summary>What the source reports about its accounts, or the failure reading them ends in.</summary>
+    public Func<ProviderAccountList> Accounts { get; set; } = () => new ProviderAccountList([], 0, true);
+
+    /// <summary>Every address asked for its accounts, in order.</summary>
+    public List<string> AccountReads { get; } = [];
+
+    public Task<ProviderAccountList> GetAccountsAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            AccountCalls++;
+            AccountReads.Add(baseUrl);
+        }
+
+        return Task.FromResult(Accounts());
+    }
+
     /// <summary>What the source answers an approval with. Unset, it applies it and changes nothing else.</summary>
     public Func<ProviderApprovalRequest, ProviderApprovalResult>? OnApprove { get; set; }
 
@@ -103,6 +125,18 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
 
     /// <summary>When set, the approval never gets an answer: it fails as a lost connection does.</summary>
     public Exception? ApproveFailure { get; set; }
+
+    /// <summary>What a submission is answered with, or null for the ordinary acceptance below.</summary>
+    public Func<ExternalAcquireRequest, string, ExternalProviderAcquireSubmission>? SubmitOverride { get; set; }
+
+    /// <summary>When set, the submission gets no usable answer, as when the response is lost.</summary>
+    public Exception? SubmitFailure { get; set; }
+
+    /// <summary>Every idempotency key sent, in order, so a replay is visible as the same key.</summary>
+    public List<string> SubmittedKeys { get; } = [];
+
+    /// <summary>The job each idempotency key created: a replay returns the same one, as the protocol requires.</summary>
+    private readonly Dictionary<string, string> _jobsByKey = [];
 
     /// <summary>Runs while an approval is being sent, after the source has it and before it answers.</summary>
     public Func<Task>? DuringApprove { get; set; }
@@ -173,7 +207,7 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
 
     public Task<ExternalProviderManifest> GetManifestAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
         Task.FromResult(new ExternalProviderManifest(
-            ["2"], "2", null, "waiting-source", "Waiting Source", "1.0.0",
+            ["2"], "2", ManifestInstanceId, "waiting-source", "Waiting Source", "1.0.0",
             new ProviderCapabilities(["ebook"], ["search", "acquire"], Features), null, null, null));
 
     public Task<ExternalProviderHealth> GetHealthAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
@@ -206,19 +240,131 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
         lock (_gate)
         {
             SubmittedCandidates.Add(request.CandidateReference);
-            var jobId = $"waiting-job-{_jobs.Count + 1}";
-            _jobs[jobId] = request.CandidateReference;
+            SubmittedKeys.Add(idempotencyKey);
+            SubmittedWithWithdrawalOptIn[idempotencyKey] = request.AcquireWithdrawal;
+            Submissions.Add(request);
+            if (ClosedKeys.Contains(idempotencyKey))
+            {
+                // A key the source closed during recovery can never create a job, however late the request arrives.
+                LateSubmissionsRefused.Add(idempotencyKey);
+                return Task.FromException<ExternalProviderAcquireSubmission>(
+                    new ExternalProviderSubmissionConflictException("The key was closed by recovery."));
+            }
+
+            if (SubmitFailure is not null)
+            {
+                return Task.FromException<ExternalProviderAcquireSubmission>(SubmitFailure);
+            }
+
+            if (SubmitOverride is { } answer)
+            {
+                return Task.FromResult(answer(request, idempotencyKey));
+            }
+
+            // A key already accepted returns the same job, never a second one.
+            if (!_jobsByKey.TryGetValue(idempotencyKey, out var jobId))
+            {
+                jobId = $"waiting-job-{_jobs.Count + 1}";
+                _jobsByKey[idempotencyKey] = jobId;
+                _jobs[jobId] = request.CandidateReference;
+            }
+
             return Task.FromResult(ExternalProviderAcquireSubmission.Accepted(
                 jobId, SubmitState, phase: null, pollAfterSeconds: 0));
+        }
+    }
+
+    /// <summary>Every submission as it was sent, in order, with the options it announced.</summary>
+    public List<ExternalAcquireRequest> Submissions { get; } = [];
+
+    /// <summary>Whether the latest submission under each key announced <c>acquire-withdrawal</c>.</summary>
+    public Dictionary<string, bool> SubmittedWithWithdrawalOptIn { get; } = [];
+
+    /// <summary>Every key the application asked the source to withdraw, in order.</summary>
+    public List<string> WithdrawalRequests { get; } = [];
+
+    /// <summary>Keys the source closed on withdrawal: nothing submitted with one afterwards creates a job.</summary>
+    public HashSet<string> ClosedKeys { get; } = [];
+
+    public List<string> LateSubmissionsRefused { get; } = [];
+
+    /// <summary>When set, what withdrawal answers instead of the behavior below.</summary>
+    public Func<string, ExternalProviderAcquireWithdrawal>? WithdrawalOverride { get; set; }
+
+    public Func<CancellationToken, Task>? BeforeWithdrawalResponse { get; set; }
+
+    /// <summary>When set, withdrawal fails as an unreachable, timed-out or unreadable source does.</summary>
+    public Exception? WithdrawalFailure { get; set; }
+
+    /// <summary>How many jobs the source has ever created.</summary>
+    public int JobCount
+    {
+        get { lock (_gate) { return _jobs.Count; } }
+    }
+
+    /// <summary>The original request was accepted at the source but its response never reached the application.</summary>
+    public string AcceptOriginal(string idempotencyKey, string candidateReference)
+    {
+        lock (_gate)
+        {
+            var jobId = $"waiting-job-{_jobs.Count + 1}";
+            _jobsByKey[idempotencyKey] = jobId;
+            _jobs[jobId] = candidateReference;
+            return jobId;
+        }
+    }
+
+    public async Task<ExternalProviderAcquireWithdrawal> WithdrawAcquireAsync(
+        string baseUrl, string? apiKey, string idempotencyKey, CancellationToken cancellationToken)
+    {
+        if (BeforeWithdrawalResponse is { } beforeResponse)
+        {
+            await beforeResponse(cancellationToken);
+        }
+
+        lock (_gate)
+        {
+            WithdrawalRequests.Add(idempotencyKey);
+            if (WithdrawalFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            if (WithdrawalOverride is { } answer)
+            {
+                return answer(idempotencyKey);
+            }
+
+            if (_jobsByKey.TryGetValue(idempotencyKey, out var jobId))
+            {
+                return new ExternalProviderAcquireWithdrawal(jobId);
+            }
+
+            // No job: close the key so a late original cannot create one, and say so.
+            ClosedKeys.Add(idempotencyKey);
+            return new ExternalProviderAcquireWithdrawal(null);
         }
     }
 
     public Task<ExternalProviderJobStatus> GetAcquireStatusAsync(
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
     {
+        if (StatusFailure is { } failure)
+        {
+            return Task.FromException<ExternalProviderJobStatus>(failure);
+        }
+
         if (StatusOverride is { } report)
         {
             return Task.FromResult(report(jobId));
+        }
+
+        // A source that honors a cancellation reports the job cancelled once asked.
+        if (HonorCancel && CancelledJobs.Contains(jobId))
+        {
+            return Task.FromResult(new ExternalProviderJobStatus(
+                jobId, ProviderAcquisitionJobLifecycleState.Cancelled, null, null, null, null, null,
+                Authorization: new ProviderAuthorization(ProviderAuthorizationState.Ended)));
         }
 
         if (KeepJobsRunning)
@@ -245,8 +391,36 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
         string baseUrl, string? apiKey, string jobId, string outputId, CancellationToken cancellationToken) =>
         Task.FromResult(new ExternalProviderArtifact(new MemoryStream(Output()), "the-hobbit.epub"));
 
-    public Task CancelAcquireAsync(string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>
-        Task.CompletedTask;
+    /// <summary>Every job the application asked the source to cancel, in order (a repeat is a repeat request).</summary>
+    public List<string> CancelRequests { get; } = [];
+
+    /// <summary>The jobs a cancellation was asked for; with <see cref="HonorCancel"/> they then report cancelled.</summary>
+    public HashSet<string> CancelledJobs { get; } = [];
+
+    /// <summary>When true, a job that was asked to cancel reports itself cancelled.</summary>
+    public bool HonorCancel { get; set; }
+
+    /// <summary>When set, a cancellation request fails as an unreachable or timed-out source does.</summary>
+    public Exception? CancelFailure { get; set; }
+
+    /// <summary>When set, reading a job's status fails as an unreachable or timed-out source does.</summary>
+    public Exception? StatusFailure { get; set; }
+
+    public Task CancelAcquireAsync(string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            CancelRequests.Add(jobId);
+            if (CancelFailure is { } failure)
+            {
+                return Task.FromException(failure);
+            }
+
+            CancelledJobs.Add(jobId);
+        }
+
+        return Task.CompletedTask;
+    }
 
     /// <summary>Jobs the application asked the source to delete (release at the source).</summary>
     public List<string> DeletedJobs { get; } = [];

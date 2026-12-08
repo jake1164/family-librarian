@@ -41,8 +41,8 @@
                          Value="@snapshot.Summary.ActiveRequests" Color="Color.Primary" TargetElementId="tasks-requests" />
             </MudItem>
             <MudItem xs="6" sm="4" lg="2" Class="d-flex">
-                <SummaryCard Icon="@Icons.Material.Filled.Visibility" Label="Needs review"
-                         Value="@snapshot.Summary.NeedsReview" Color="Color.Warning" TargetElementId="tasks-requests" />
+                <SummaryCard Icon="@Icons.Material.Filled.Visibility" Label="Needs attention"
+                         Value="@snapshot.Summary.NeedsAttention.Total" Color="Color.Warning" TargetElementId="tasks-attention" />
             </MudItem>
             <MudItem xs="6" sm="4" lg="2" Class="d-flex">
                 <SummaryCard Icon="@Icons.Material.Filled.Shield" Label="In security pipeline"
@@ -61,19 +61,58 @@
             </MudItem>
         </MudGrid>
 
-        <MudPaper Outlined="true" Class="pa-4" id="tasks-requests">
-            <MudText Typo="Typo.h5">Requests</MudText>
+        <MudPaper Outlined="true" Class="pa-4" id="tasks-attention">
+            <MudText Typo="Typo.h5">Needs attention</MudText>
             <MudText Typo="Typo.body2" Class="mb-3">
-                Every family request and its latest format-level progress.
+                Each format that needs you is counted once. Routine waiting appears under Active requests.
+                @if (snapshot.Summary.NeedsAttention.Approval > 0)
+                {
+                    <strong>@snapshot.Summary.NeedsAttention.Approval need@(snapshot.Summary.NeedsAttention.Approval == 1 ? "s" : string.Empty) your approval.</strong>
+                }
             </MudText>
-            @if (snapshot.Requests.Count == 0)
+            @if (snapshot.Summary.NeedsAttention.Total == 0)
             {
-                <MudAlert Severity="Severity.Info" Dense="true">There are no requests yet.</MudAlert>
+                <MudAlert Severity="Severity.Success" Dense="true">Nothing needs your attention.</MudAlert>
+            }
+            else
+            {
+                <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" Class="mb-3" aria-label="Needs attention by reason">
+                    @foreach (var (reason, label, count) in ReasonCounts())
+                    {
+                        <MudButton Href="@($"admin/requests?attention={reason}")" Variant="Variant.Outlined" Size="Size.Small"
+                                   Color="Color.Warning" Disabled="@(count == 0)">@label (@count)</MudButton>
+                    }
+                </MudStack>
+                <MudStack Spacing="2">
+                    @foreach (var request in snapshot.Requests.Where(HasAttention))
+                    {
+                        <div class="attention-request" data-request-id="@request.Request.Id">
+                            <MudLink Href="@($"admin/requests/{request.Request.Id}")" Typo="Typo.subtitle1">@request.Request.WorkTitle</MudLink>
+                            <MudText Typo="Typo.caption">@request.RequesterDisplayName · requested @request.Request.RequestedAtUtc.ToLocalTime().ToString("g")</MudText>
+                            @foreach (var format in request.Request.Formats)
+                            {
+                                <FormatAttentionLine RequestId="@request.Request.Id" Format="@format" />
+                            }
+                        </div>
+                    }
+                </MudStack>
+            }
+        </MudPaper>
+
+        <MudPaper Outlined="true" Class="pa-4" id="tasks-requests">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                <MudText Typo="Typo.h5">Active requests</MudText>
+                <MudSpacer />
+                <MudLink Href="admin/requests">View all requests</MudLink>
+            </MudStack>
+            @if (snapshot.Summary.ActiveRequests == 0)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">There are no active requests.</MudAlert>
             }
             else
             {
                 <MudList T="string" Dense="true">
-                    @foreach (var request in snapshot.Requests)
+                    @foreach (var request in snapshot.Requests.Where(request => request.Request.IsActive))
                     {
                         <MudListItem T="string">
                             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Wrap="Wrap.Wrap">
@@ -84,8 +123,8 @@
                                 @foreach (var format in request.Request.Formats)
                                 {
                                     <FormatStatusChip MediaType="@format.MediaType" Status="@format.Status"
-                                                       ProgressCode="@FormatProgressCode(request, format)"
-                                                       ProgressDescription="@FormatDescription(request, format)"
+                                                       ProgressCode="@format.ProgressCode"
+                                                       ProgressDescription="@AdminFormatPresentation.Description(format, LiveTransfer(format))"
                                                        ExternalActionUri="@format.ExternalActionUri" />
                                 }
                             </MudStack>
@@ -243,23 +282,20 @@
     private string? RequestLabel(BookRequestResponse request) =>
         RequestProgressLabels.For(request, ActiveAcquisitions.Any(activity => activity.RequestId == request.Id));
 
-    private static bool HasReviewCandidates(AdminBookRequestResponse request, Guid formatId) =>
-        request.Request.Status == "NeedsReview" &&
-        request.ReviewCandidates?.Any(candidate => candidate.RequestFormatId == formatId) == true;
+    private AdminActiveAcquisitionResponse? LiveTransfer(BookRequestFormatResponse format) =>
+        ActiveAcquisitions.FirstOrDefault(activity => activity.RequestFormatId == format.FormatId);
 
-    private string? FormatProgressCode(AdminBookRequestResponse request, BookRequestFormatResponse format) =>
-        HasReviewCandidates(request, format.FormatId) ? "AwaitingApproval" : format.ProgressCode;
+    private static bool HasAttention(AdminBookRequestResponse request) =>
+        request.Request.Formats.Any(format => format.Attention is { State: "Administrator" });
 
-    private string? FormatDescription(AdminBookRequestResponse request, BookRequestFormatResponse format) =>
-        ActiveAcquisitions.FirstOrDefault(activity => activity.RequestFormatId == format.FormatId) is { } activity
-            ? AdminAcquisitionProgressText.Describe(activity)
-            : HasReviewCandidates(request, format.FormatId) ? "Source review needed"
-            : WaitingInteractionForFormat(request.Request.Id, format.FormatId) is not null ? "Provider action needed"
-            : format.ProgressDescription ?? (format.Status == "Requested" ? "Awaiting next check" : null);
-
-    private AdminProviderInteractionAttentionResponse? WaitingInteractionForFormat(Guid requestId, Guid formatId) =>
-        attention?.WaitingProviderInteractions.FirstOrDefault(interaction =>
-            interaction.RequestId == requestId && interaction.RequestFormatId == formatId);
+    private IEnumerable<(string Reason, string Label, int Count)> ReasonCounts()
+    {
+        var counts = snapshot!.Summary.NeedsAttention;
+        yield return ("Approval", "Approval", counts.Approval);
+        yield return ("MatchReview", "Review", counts.MatchReview);
+        yield return ("PublishingFailure", "Publishing", counts.PublishingFailure);
+        yield return ("ReadinessAction", "Source action", counts.ReadinessAction);
+    }
 
     private IEnumerable<AdminProviderInteractionAttentionResponse> WaitingInteractionsForRequest(Guid requestId) =>
         attention?.WaitingProviderInteractions.Where(interaction => interaction.RequestId == requestId)

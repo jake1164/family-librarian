@@ -14,6 +14,10 @@
         Open this record on @ProviderName
     </a>
 }
+else if (InspectionRestricted)
+{
+    <RestrictedSourceLinkNotice />
+}
 else
 {
     <MudText Typo="Typo.caption">@ProviderName published no record page for this result.</MudText>
@@ -23,5 +27,6 @@ else
     [Parameter, EditorRequired] public string ProviderName { get; set; } = string.Empty;
     [Parameter, EditorRequired] public string ProviderResultId { get; set; } = string.Empty;
     [Parameter] public string? SourceSummary { get; set; }
+    [Parameter] public bool InspectionRestricted { get; set; }
     [Parameter] public string? InspectionUri { get; set; }
 }

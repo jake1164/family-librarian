@@ -1,0 +1,15 @@
+{
+  "total": 1,
+  "accounts": [{
+    "accountId": "acct-3f9c",
+    "label": "Example source account",
+    "sources": ["Example indexer"],
+    "observation": {
+      "state": "stale", "observedAt": "2026-12-04T13:02:11Z", "lastAttemptAt": "2026-12-04T15:02:11Z",
+      "lastErrorCode": "account-service-unreachable", "nextRefreshAt": "2026-12-04T15:32:00Z", "staleAfterSeconds": 3600
+    },
+    "facts": { "bonusPoints": 9469, "session": "unknown" },
+    "capacity": { "pendingApprovals": 1, "pendingApprovalLimit": 5, "uncertainSubmissions": 0,
+                  "observedAt": "2026-12-04T15:05:00Z" }
+  }]
+}

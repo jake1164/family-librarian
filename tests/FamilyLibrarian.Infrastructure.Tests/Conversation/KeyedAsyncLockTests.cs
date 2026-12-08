@@ -76,4 +76,20 @@ public sealed class KeyedAsyncLockTests
 
         Assert.AreEqual(0, locks.ActiveKeys);
     }
+
+    [TestMethod]
+    public async Task TryAcquireSkipsAKeyThatIsHeldAndTakesOneThatIsFree()
+    {
+        var locks = new KeyedAsyncLock<string>();
+        using (var held = await locks.AcquireAsync("book", CancellationToken.None))
+        {
+            Assert.IsNull(locks.TryAcquire("book"), "A held key is skipped, never waited on.");
+            using var other = locks.TryAcquire("other");
+            Assert.IsNotNull(other);
+        }
+
+        Assert.AreEqual(0, locks.ActiveKeys, "A skipped attempt leaves no entry behind.");
+        using var free = locks.TryAcquire("book");
+        Assert.IsNotNull(free);
+    }
 }

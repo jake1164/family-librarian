@@ -13,6 +13,9 @@ internal static class ProviderInteractionFeatures
     private const string InteractionViewFeature = "interaction-view";
     private const string FallbackSearchFeature = "fallback-search";
     private const string ApprovalControlFeature = "approval-control";
+    private const string AcquireWithdrawalFeature = "acquire-withdrawal";
+    private const string PersistentApprovalFeature = "persistent-approval";
+    private const string AccountReadinessFeature = "account-readiness";
 
     /// <summary>docs/04 §6: <c>fallback</c> may be sent only to a provider that declares this.</summary>
     public static bool SupportsFallbackSearch(Domain.Providers.ExternalProvider provider) =>
@@ -21,6 +24,29 @@ internal static class ProviderInteractionFeatures
     /// <summary>docs/04 §8c: approve and check exist only on a provider that declares this.</summary>
     public static bool SupportsApprovalControl(Domain.Providers.ExternalProvider provider) =>
         HasFeature(provider, ApprovalControlFeature);
+
+    /// <summary>
+    /// Withdrawal of a lost acquisition without creating one exists only on a provider that declares this. A submission
+    /// to such a provider announces <c>Family-Librarian-Features: acquire-withdrawal</c> so the provider keeps a receipt
+    /// of which job accepted the key. Without it, Family Librarian never re-sends a saved request for a copy nobody needs.
+    /// </summary>
+    public static bool SupportsAcquireWithdrawal(Domain.Providers.ExternalProvider provider) =>
+        HasFeature(provider, AcquireWithdrawalFeature);
+
+    /// <summary>The same feature, read from a manifest just fetched rather than from what was cached at the last test.</summary>
+    public static bool SupportsAcquireWithdrawal(IReadOnlyList<string> manifestFeatures) =>
+        manifestFeatures.Any(feature => string.Equals(feature?.Trim(), AcquireWithdrawalFeature, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Approvals that stay until used or withdrawn. Asked for only together with <c>acquire-withdrawal</c>, since such an
+    /// approval has no expiry to fall back on.
+    /// </summary>
+    public static bool SupportsPersistentApproval(Domain.Providers.ExternalProvider provider) =>
+        HasFeature(provider, PersistentApprovalFeature);
+
+    /// <summary>docs/04 §8d: <c>GET /accounts</c> is called only on a provider that declares this.</summary>
+    public static bool SupportsAccountReadiness(Domain.Providers.ExternalProvider provider) =>
+        HasFeature(provider, AccountReadinessFeature);
 
     public static bool SupportsInteractionControl(Domain.Providers.ExternalProvider provider) =>
         HasFeature(provider, InteractionControlFeature);

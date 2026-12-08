@@ -1,0 +1,112 @@
+@using FamilyLibrarian.Contracts.Providers
+@using FamilyLibrarian.Web.Client.Providers
+@inject ExternalProviderApiClient Api
+@inject ISnackbar Snackbar
+
+<details class="mb-4" id="browser-links">
+    <summary>Browser link settings</summary>
+    @if (loadFailed)
+    {
+        <MudAlert Severity="Severity.Warning">Browser link settings could not be loaded.</MudAlert>
+        <MudButton Disabled="@busy" OnClick="LoadAsync">Retry</MudButton>
+    }
+    else if (loaded)
+    {
+        <MudText Typo="Typo.body2" Class="mt-2">
+            Restricted sources open only for administrators on these browser networks. An empty list keeps their links closed.
+        </MudText>
+        <MudTextField T="string" Label="Trusted IPv4 and IPv6 networks" Lines="3" MaxLength="2048"
+                      HelperText="Enter one CIDR network per line." @bind-Value="networks" Immediate="true" Disabled="@busy" />
+        <MudButton Variant="Variant.Outlined" Class="my-2" Disabled="@busy" OnClick="SaveNetworksAsync">
+            Save trusted networks
+        </MudButton>
+        @foreach (var provider in Providers)
+        {
+            var draft = GetDraft(provider.Id);
+            <MudPaper Outlined="true" Class="pa-3 my-2" @key="provider.Id">
+                <MudText Typo="Typo.subtitle2">@provider.DisplayName</MudText>
+                <MudSwitch T="bool" Label="Restrict external browser links to trusted networks"
+                           @bind-Value="draft.Restricted" Disabled="@busy" />
+                <MudTextField T="string" Label="Approved inspection page prefix" MaxLength="512"
+                              HelperText="Enter the exact origin and record path ending in /, such as https://example.test/records/."
+                              @bind-Value="draft.InspectionBase" Immediate="true" Disabled="@busy" />
+                <MudButton Variant="Variant.Outlined" Disabled="@busy" Class="mt-2" OnClick="@(() => SaveRuleAsync(provider.Id, draft))">
+                    Save source link settings
+                </MudButton>
+            </MudPaper>
+        }
+    }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ExternalProviderResponse> Providers { get; set; } = [];
+
+    private readonly Dictionary<Guid, RuleDraft> drafts = [];
+    private string networks = string.Empty;
+    private bool busy;
+    private bool loadFailed;
+    private bool loaded;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        busy = true;
+        try
+        {
+            var settings = await Api.GetBrowserLinkRulesAsync();
+            loadFailed = settings is null;
+            if (settings is null) return;
+            networks = settings.Networks;
+            drafts.Clear();
+            foreach (var rule in settings.Rules)
+                drafts[rule.RegistrationId] = new RuleDraft { Restricted = rule.Restricted, InspectionBase = rule.InspectionBase };
+            loaded = true;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException)
+        {
+            loadFailed = true;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private RuleDraft GetDraft(Guid id)
+    {
+        if (!drafts.TryGetValue(id, out var draft))
+            drafts[id] = draft = new RuleDraft();
+        return draft;
+    }
+
+    private Task SaveNetworksAsync() => SaveAsync(() => Api.SaveBrowserNetworksAsync(networks));
+
+    private Task SaveRuleAsync(Guid id, RuleDraft rule) =>
+        SaveAsync(() => Api.SaveBrowserLinkRuleAsync(new(id, rule.Restricted, rule.InspectionBase)));
+
+    private async Task SaveAsync(Func<Task<string?>> save)
+    {
+        busy = true;
+        try
+        {
+            var error = await save();
+            if (error is null) Snackbar.Saved("Browser link settings saved.");
+            else Snackbar.Failed(error);
+        }
+        catch (HttpRequestException)
+        {
+            Snackbar.Failed("Browser link settings could not be saved.");
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private sealed class RuleDraft
+    {
+        public bool Restricted { get; set; }
+        public string? InspectionBase { get; set; }
+    }
+}

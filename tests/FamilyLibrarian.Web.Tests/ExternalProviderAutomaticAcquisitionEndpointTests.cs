@@ -585,8 +585,8 @@ public sealed class ExternalProviderReviewCandidatePresentationEndpointTests
 {
     private static readonly string[] ExpectedPreferenceCandidateDetails =
     [
-        "EPUB · Published 2014 · Example Press · 1.5 MB",
-        "EPUB · Published 2016 · Archive House · 2 MB"
+        "EPUB · Published 2014 · Example Press · 1.5 MiB",
+        "EPUB · Published 2016 · Archive House · 2 MiB"
     ];
 
     private static WebTestFixture? _fixture;

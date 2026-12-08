@@ -1,17 +1,21 @@
 @using FamilyLibrarian.Contracts.Acquisition
 @using FamilyLibrarian.Web.Client.Acquisition
+@using FamilyLibrarian.Web.Client.Formatting
 @inject ProviderApprovalApiClient Approvals
 @inject ProviderInteractionsApiClient Interactions
+@inject AdminRequestsApiClient Requests
+@inject MediaAssetsApiClient MediaAssets
 @inject ISnackbar Snackbar
 
-@* A source's offer to approve a copy. Administrator only. Every statement here is the source's own, shown as plain text:
-   this page knows what a button sends back, not what a cost or condition means. Hidden when there is nothing to show. *@
-@if (summary is { } shown && (shown.Approvals.Count > 0 || shown.History.Count > 0))
+@* One card per chosen copy, from review to delivery. Administrator only. The host decides what stage a copy is at; the
+   offer, its costs and its conditions are the source's own words, shown as plain text. This page knows what a button
+   sends back, not what a cost or condition means. Hidden when there is nothing to show. *@
+@if (Draft is not null || summary is { } any && (any.Approvals.Count > 0 || any.History.Count > 0 || Copies.Count > 0))
 {
     <MudPaper Outlined="true" Class="pa-4">
         <MudStack Spacing="3">
             <MudText Typo="Typo.h6">Approval</MudText>
-            @if (shown.Approvals.Count > 0)
+            @if (Draft is not null || Cards.Count > 0)
             {
                 <MudText Typo="Typo.body2">
                     Nothing downloads until you approve it, and the source decides when it is allowed. Each statement
@@ -23,95 +27,293 @@
                 <MudAlert Severity="@(unknownOutcome ? Severity.Warning : Severity.Error)" Dense="true">@errorMessage</MudAlert>
             }
 
-            @foreach (var approval in shown.Approvals)
+            @if (Draft is { } draft)
             {
-                var choice = ChoiceFor(approval.JobId);
-                <MudPaper Outlined="true" Class="pa-3">
-                    <MudStack Spacing="2">
-                        <MudText Typo="Typo.subtitle2">@approval.ProviderName</MudText>
-                        @if (approval.Unreachable)
-                        {
-                            <MudAlert Severity="Severity.Warning" Dense="true">@approval.CannotApproveReason</MudAlert>
-                        }
-                        @if (!string.IsNullOrWhiteSpace(approval.Message))
-                        {
-                            <MudText Typo="Typo.body2">@approval.Message</MudText>
-                        }
-                        @if (approval.Authorization is { } authorization && DescribeAuthorization(authorization) is { } state)
-                        {
+                <div tabindex="-1" @ref="draftElement" data-copy-draft>
+                    <MudPaper Outlined="true" Class="pa-3">
+                        <MudStack Spacing="2">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                                <MudText Typo="Typo.subtitle2">Review a copy from @draft.ProviderName</MudText>
+                                <MediaTypeChip MediaType="@draft.MediaType" />
+                            </MudStack>
+                            <ProviderCopyFacts Release="@ReleaseOf(draft)" />
+                            @if (draft.SearchedAtUtc is { } searched)
+                            {
+                                <MudText Typo="Typo.caption">As listed @Local(searched).</MudText>
+                            }
                             <MudText Typo="Typo.body2">
-                                @state
-                                @(authorization.State == "Active" && authorization.ExpiresAtUtc is { } expires ? $" Until {expires.ToLocalTime():g}." : "")
+                                To get the source's approval choices, the source first creates a waiting job for this
+                                release. That approves nothing and downloads nothing: the choices then appear on this
+                                card and wait for you. Closing now creates no job.
                             </MudText>
-                        }
-                        @if (SafeLink(approval.Link) is { } link)
-                        {
-                            <a href="@link.Url" target="_blank" rel="noopener noreferrer">@(string.IsNullOrWhiteSpace(link.Label) ? "Open the page at the source" : link.Label)</a>
-                        }
-                        @if (approval.NextCheckAtUtc is { } next)
-                        {
-                            <MudText Typo="Typo.caption">The source checks again around @next.ToLocalTime().ToString("g").</MudText>
-                        }
-
-                        @if (approval.Actions.Count > 0)
-                        {
-                            <MudCheckBox T="bool" @bind-Value="choice.Confirmed" Disabled="@(busy || !approval.CanApprove)"
-                                         Label="@(string.IsNullOrWhiteSpace(approval.Confirmation) ? "I confirm I want to approve this copy." : approval.Confirmation)" />
-                            @foreach (var action in approval.Actions)
+                            @if (draftConfirmation is { } confirmation)
                             {
-                                <MudPaper Outlined="true" Class="pa-2">
-                                    <MudStack Spacing="1">
-                                        <MudText Typo="Typo.body2"><strong>@action.Label</strong></MudText>
-                                        <MudText Typo="Typo.caption">@DescribeCost(action)</MudText>
-                                        @foreach (var warning in action.Warnings)
-                                        {
-                                            <MudText Typo="Typo.caption">@warning</MudText>
-                                        }
-                                        @if (!string.IsNullOrWhiteSpace(action.Acknowledgement))
-                                        {
-                                            <MudCheckBox T="bool" Value="@choice.Acknowledged.Contains(action.Id)"
-                                                         ValueChanged="@(ticked => choice.Acknowledge(action.Id, ticked))"
-                                                         Disabled="@(busy || !approval.CanApprove)" Label="@action.Acknowledgement" />
-                                        }
-                                        <div>
-                                            <MudButton Variant="Variant.Filled" Size="Size.Small"
-                                                       Color="@(action.AllowsCost ? Color.Warning : Color.Primary)"
-                                                       Disabled="@(busy || !CanChoose(approval, action, choice))"
-                                                       OnClick="@(() => ApproveAsync(approval, action, choice))">
-                                                @action.Label
-                                            </MudButton>
-                                        </div>
-                                    </MudStack>
-                                </MudPaper>
+                                <MudAlert Severity="Severity.Warning" Dense="true">@confirmation.Message</MudAlert>
                             }
-                        }
-                        @if (!approval.CanApprove && !approval.Unreachable && !string.IsNullOrWhiteSpace(approval.CannotApproveReason))
-                        {
-                            <MudAlert Severity="Severity.Info" Dense="true">@approval.CannotApproveReason</MudAlert>
-                        }
-
-                        <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
-                            @if (approval.Check is { Available: true } check)
-                            {
-                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@busy"
-                                           OnClick="@(() => CheckAsync(approval))">
-                                    Check now@(check.Remaining is { } remaining ? $" ({remaining} left)" : "")
+                            <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
+                                @if (draftConfirmation is { } waiting)
+                                {
+                                    <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Warning" Disabled="@busy"
+                                               OnClick="@(() => PrepareAsync(draft,
+                                                   waiting.ConfirmMatch || !waiting.IsCompeting,
+                                                   waiting.AcknowledgeCompeting || waiting.IsCompeting))">
+                                        @(waiting.IsCompeting ? "Start this copy as well" : "Request anyway")
+                                    </MudButton>
+                                }
+                                else
+                                {
+                                    <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Primary" Disabled="@busy"
+                                               OnClick="@(() => PrepareAsync(draft))">
+                                        Get approval choices
+                                    </MudButton>
+                                }
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@busy" OnClick="CloseDraftAsync">
+                                    Close
                                 </MudButton>
-                            }
-                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Error" Disabled="@busy"
-                                       OnClick="@(() => CancelAsync(approval))">
-                                Cancel this copy
-                            </MudButton>
+                            </MudStack>
                         </MudStack>
-                    </MudStack>
-                </MudPaper>
+                    </MudPaper>
+                </div>
             }
 
-            @if (shown.History.Count > 0)
+            @foreach (var card in Cards)
+            {
+                var copy = card.Copy;
+                var approval = card.Approval;
+                <div @key="card.JobId" tabindex="-1" @ref="cardElements[card.JobId]" data-copy-card="@card.JobId"
+                     data-copy-stage="@copy?.Stage">
+                    <MudPaper Outlined="true" Class="pa-3">
+                        <MudStack Spacing="2">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                                <MudText Typo="Typo.subtitle2">@(copy?.ProviderName ?? approval!.ProviderName)</MudText>
+                                @if (copy is not null)
+                                {
+                                    <FormatStatusChip MediaType="@copy.MediaType" Status="@copy.ChipStatus"
+                                                      ProgressCode="@copy.ProgressCode" ProgressDescription="@copy.Label" />
+                                }
+                            </MudStack>
+
+                            @if (copy is not null)
+                            {
+                                @if (copy.Release is { } release)
+                                {
+                                    <ProviderCopyFacts Release="release" />
+                                    <MudText Typo="Typo.caption">As listed @Local(release.ObservedAtUtc).</MudText>
+                                }
+                                else
+                                {
+                                    <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">
+                                        Release details: Unknown. Source reference @copy.CandidateReference.
+                                    </MudText>
+                                }
+                                <MudText Typo="Typo.body2" role="status">@copy.Explanation</MudText>
+                                @if (ProgressOf(copy) is { } progress)
+                                {
+                                    <MudText Typo="Typo.body2">@progress</MudText>
+                                }
+                                @if (copy.ApprovedAtUtc is { } approvedAt)
+                                {
+                                    <MudText Typo="Typo.caption">Approval recorded @Local(approvedAt).</MudText>
+                                }
+                                @if (copy.HoldMessage is { } held &&
+                                     approval?.Message?.Contains(held, StringComparison.Ordinal) != true)
+                                {
+                                    <MudText Typo="Typo.body2">The source says: @held</MudText>
+                                }
+                                @if (copy.HoldSinceUtc is { } heldSince)
+                                {
+                                    <MudText Typo="Typo.caption">Held since @Local(heldSince).</MudText>
+                                }
+                                @if (copy.ObservedCost is { } observed)
+                                {
+                                    <MudText Typo="Typo.caption">
+                                        @(copy.ObservedCostAtUtc is { } observedAt
+                                            ? $"Cost last read {Local(observedAt)}: {observed}"
+                                            : $"Cost reported, read time not given: {observed}")
+                                    </MudText>
+                                }
+                                @if (copy.LastCheckedAtUtc is { } lastChecked)
+                                {
+                                    <MudText Typo="Typo.caption">Last checked @Local(lastChecked).</MudText>
+                                }
+                                @if (copy.WithdrawalTriedAtUtc is { } tried)
+                                {
+                                    <MudText Typo="Typo.caption">Withdrawal last tried @Local(tried).</MudText>
+                                }
+                                @if (SafeDelivery(copy.DeliveryUrl) is { } delivery)
+                                {
+                                    <MudLink Href="@delivery" Target="_blank" rel="noopener noreferrer" Underline="Underline.Always">
+                                        Open in the family library
+                                    </MudLink>
+                                }
+                            }
+
+                            @if (approval is not null)
+                            {
+                                @if (approval.Unreachable)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Dense="true">@approval.CannotApproveReason</MudAlert>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(approval.Message))
+                                {
+                                    <MudText Typo="Typo.body2">@approval.Message</MudText>
+                                }
+                                @if (approval.Authorization is { } authorization && DescribeAuthorization(authorization) is { } state)
+                                {
+                                    <MudText Typo="Typo.body2">
+                                        @state
+                                        @(authorization.State == "Active" && authorization.ExpiresAtUtc is { } expires ? $" Until {Local(expires)}." : "")
+                                    </MudText>
+                                }
+                                @if (approval.Authorization is { } terms && DescribeTerms(terms) is { } stated)
+                                {
+                                    <MudText Typo="Typo.body2" data-approval-terms>@stated</MudText>
+                                }
+                            }
+                            @if ((approval?.NextCheckAtUtc ?? copy?.NextCheckAtUtc) is { } next)
+                            {
+                                <MudText Typo="Typo.caption">Next check reported by the source: @Local(next).</MudText>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(approval?.WithheldReason))
+                            {
+                                <MudAlert Severity="Severity.Info" Dense="true">@approval.WithheldReason</MudAlert>
+                            }
+
+                            @if (approval is { Unreachable: false })
+                            {
+                                <ProviderCopyAccountPanel JobId="card.JobId" Revision="summaryReads" />
+                            }
+
+                            @* Confirming a fact for an approval already given is its own action, never part of the choices. *@
+                            @if (approval is not null && approval.Actions.Any(action => action.ConfirmsHold))
+                            {
+                                var confirming = ChoiceFor(approval);
+                                <div data-hold-confirmation>
+                                    <MudStack Spacing="2">
+                                        <MudText Typo="Typo.subtitle2">Confirm one fact for your existing approval</MudText>
+                                        <MudText Typo="Typo.body2">
+                                            This approves nothing new. Your approval and its limits stay as they are.
+                                        </MudText>
+                                        <MudCheckBox T="bool" @bind-Value="confirming.Confirmed" Disabled="@(busy || !approval.CanApprove)"
+                                                     Label="@ConfirmationOf(approval)" />
+                                        @foreach (var action in approval.Actions.Where(action => action.ConfirmsHold))
+                                        {
+                                            <MudCheckBox T="bool" Value="@confirming.Acknowledged.Contains(action.Id)"
+                                                         ValueChanged="@(ticked => confirming.Acknowledge(action.Id, ticked))"
+                                                         Disabled="@(busy || !approval.CanApprove)" Label="@action.Acknowledgement" />
+                                            <div>
+                                                <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Primary"
+                                                           Disabled="@(busy || !CanChoose(approval, action, confirming))"
+                                                           OnClick="@(() => ApproveAsync(approval, action, confirming))">
+                                                    @action.Label
+                                                </MudButton>
+                                            </div>
+                                        }
+                                    </MudStack>
+                                </div>
+                            }
+
+                            @if (approval is not null && approval.Actions.Any(action => !action.ConfirmsHold))
+                            {
+                                var approved = IsApproved(copy);
+                                @if (!IsReviewOpen(card.JobId, approved))
+                                {
+                                    <div>
+                                        <MudButton Variant="@(approved ? Variant.Text : Variant.Filled)" Size="Size.Small"
+                                                   Color="Color.Primary" OnClick="@(() => OpenReview(card.JobId))">
+                                            @(approved ? "Change approval" : "Review and approve")
+                                        </MudButton>
+                                    </div>
+                                }
+                                else
+                                {
+                                    var choice = ChoiceFor(approval);
+                                    <MudCheckBox T="bool" @bind-Value="choice.Confirmed" Disabled="@(busy || !approval.CanApprove)"
+                                                 Label="@ConfirmationOf(approval)" />
+                                    @foreach (var action in approval.Actions.Where(action => !action.ConfirmsHold))
+                                    {
+                                        <MudPaper Outlined="true" Class="pa-2">
+                                            <MudStack Spacing="1">
+                                                <MudText Typo="Typo.body2"><strong>@action.Label</strong></MudText>
+                                                <MudText Typo="Typo.caption">@DescribeCost(action)</MudText>
+                                                @if (action.MaxCostBytes is { } ceiling)
+                                                {
+                                                    <MudText Typo="Typo.body2">Counted-cost ceiling: up to @Exact(ceiling).</MudText>
+                                                }
+                                                @foreach (var warning in action.Warnings)
+                                                {
+                                                    <MudText Typo="Typo.caption">@warning</MudText>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(action.Acknowledgement))
+                                                {
+                                                    <MudCheckBox T="bool" Value="@choice.Acknowledged.Contains(action.Id)"
+                                                                 ValueChanged="@(ticked => choice.Acknowledge(action.Id, ticked))"
+                                                                 Disabled="@(busy || !approval.CanApprove)" Label="@action.Acknowledgement" />
+                                                }
+                                                <div>
+                                                    <MudButton Variant="Variant.Filled" Size="Size.Small"
+                                                               Color="@(action.AllowsCost ? Color.Warning : Color.Primary)"
+                                                               Disabled="@(busy || !CanChoose(approval, action, choice))"
+                                                               OnClick="@(() => ApproveAsync(approval, action, choice))">
+                                                        @action.Label
+                                                    </MudButton>
+                                                </div>
+                                            </MudStack>
+                                        </MudPaper>
+                                    }
+                                    <div>
+                                        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@busy"
+                                                   OnClick="@(() => CloseReview(card.JobId))">
+                                            @(approved ? "Close without changing" : "Close without approving")
+                                        </MudButton>
+                                    </div>
+                                }
+                            }
+                            @if (approval is { CanApprove: false, Unreachable: false } &&
+                                 !string.IsNullOrWhiteSpace(approval.CannotApproveReason))
+                            {
+                                <MudAlert Severity="Severity.Info" Dense="true">@approval.CannotApproveReason</MudAlert>
+                            }
+
+                            <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
+                                @if (approval?.Check is { Available: true })
+                                {
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@busy"
+                                               OnClick="@(() => CheckAsync(approval))">
+                                        Check now
+                                    </MudButton>
+                                }
+                                else if (approval?.Check?.AvailableAtUtc is { } checkAt)
+                                {
+                                    <MudText Typo="Typo.caption">You can ask for a check after @Local(checkAt).</MudText>
+                                }
+                                @if (copy?.CanRetryWithdrawal == true)
+                                {
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@busy"
+                                               OnClick="@(() => RetryWithdrawalAsync(copy))">
+                                        Retry withdrawal now
+                                    </MudButton>
+                                    <MudButton Variant="Variant.Text" Size="Size.Small" Href="settings/sources">Open sources</MudButton>
+                                }
+                                @if (copy?.CanCancel ?? approval is not null)
+                                {
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Error" Disabled="@busy"
+                                               OnClick="@(() => CancelAsync(card.JobId))">
+                                        @(IsApproved(copy) ? "Withdraw approval" : "Cancel this copy")
+                                    </MudButton>
+                                }
+                            </MudStack>
+                        </MudStack>
+                    </MudPaper>
+                </div>
+            }
+
+            @if (summary is { History.Count: > 0 } recorded)
             {
                 <MudStack Spacing="0">
                     <MudText Typo="Typo.subtitle2">History</MudText>
-                    @foreach (var entry in shown.History)
+                    @foreach (var entry in recorded.History)
                     {
                         <MudText Typo="Typo.caption">@Describe(entry)</MudText>
                     }
@@ -130,15 +332,64 @@
     /// <summary>Raised after something changed that the rest of the page shows.</summary>
     [Parameter] public EventCallback Changed { get; set; }
 
+    /// <summary>A copy being reviewed before its source has been asked for anything.</summary>
+    [Parameter] public ProviderCopyDraft? Draft { get; set; }
+
+    /// <summary>Raised when the draft is closed or has become a job.</summary>
+    [Parameter] public EventCallback DraftClosed { get; set; }
+
+    /// <summary>A job whose card is to be opened and brought into view.</summary>
+    [Parameter] public ProviderCopyFocus? Focus { get; set; }
+
+    /// <summary>Raised with the chosen copies each time they are read, so other lists can step back for them.</summary>
+    [Parameter] public EventCallback<IReadOnlyList<ProviderCopyResponse>> CopiesLoaded { get; set; }
+
     private ProviderApprovalsResponse? summary;
+    // Counts completed reads: the account beside a card is read after the status it follows, never before.
+    private int summaryReads;
     private (Guid RequestId, int Revision)? loaded;
-    private readonly Dictionary<Guid, Choice> choices = [];
+    // Keyed by the offer too: what was ticked for one offer is never carried to a changed one.
+    private readonly Dictionary<(Guid JobId, string? OfferId), Choice> choices = [];
+    // Choices start open while a decision is needed, and closed once approval is recorded.
+    private readonly HashSet<Guid> closedReviews = [];
+    private readonly HashSet<Guid> openedReviews = [];
+    private readonly Dictionary<Guid, ElementReference> cardElements = [];
+    private ElementReference draftElement;
+    private ProviderCopyDraft? shownDraft;
+    private DraftConfirmation? draftConfirmation;
+    private int focusedSequence;
+    private Guid? focusJobId;
+    private bool focusDraft;
     private bool busy;
     private bool unknownOutcome;
     private string? errorMessage;
 
+    private IReadOnlyList<ProviderCopyResponse> Copies => summary?.Copies ?? [];
+
+    private IReadOnlyList<Card> Cards =>
+    [
+        .. Copies.Select(copy => new Card(
+            copy.JobId, copy, summary!.Approvals.FirstOrDefault(approval => approval.JobId == copy.JobId))),
+        .. (summary?.Approvals ?? []).Where(approval => Copies.All(copy => copy.JobId != approval.JobId))
+            .Select(approval => new Card(approval.JobId, null, approval))
+    ];
+
     protected override async Task OnParametersSetAsync()
     {
+        if (!ReferenceEquals(shownDraft, Draft))
+        {
+            shownDraft = Draft;
+            draftConfirmation = null;
+            focusDraft = Draft is not null;
+        }
+
+        if (Focus is { } focus && focus.Sequence != focusedSequence)
+        {
+            focusedSequence = focus.Sequence;
+            focusJobId = focus.JobId;
+            closedReviews.Remove(focus.JobId);
+        }
+
         if (loaded == (RequestId, Revision))
         {
             return;
@@ -148,11 +399,30 @@
         {
             summary = null;
             choices.Clear();
+            closedReviews.Clear();
+            openedReviews.Clear();
+            cardElements.Clear();
             errorMessage = null;
         }
 
         loaded = (RequestId, Revision);
         await LoadAsync();
+    }
+
+    // Focusing also scrolls: whatever was just opened further down the page is where the reader ends up.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusDraft && Draft is not null)
+        {
+            focusDraft = false;
+            await draftElement.FocusAsync();
+        }
+        else if (focusJobId is { } jobId && cardElements.TryGetValue(jobId, out var element) &&
+            Cards.Any(card => card.JobId == jobId))
+        {
+            focusJobId = null;
+            await element.FocusAsync();
+        }
     }
 
     private async Task LoadAsync()
@@ -164,6 +434,8 @@
             if (requestId == RequestId)
             {
                 summary = response;
+                summaryReads++;
+                await CopiesLoaded.InvokeAsync(Copies);
             }
         }
         catch (HttpRequestException)
@@ -172,14 +444,73 @@
         }
     }
 
-    private Choice ChoiceFor(Guid jobId)
+    /// <summary>
+    /// Asks the source for its approval choices. The host returns the job already waiting for this copy if there is one.
+    /// </summary>
+    private async Task PrepareAsync(ProviderCopyDraft draft, bool confirmMatch = false, bool acknowledgeCompeting = false)
     {
-        if (!choices.TryGetValue(jobId, out var choice))
+        await RunAsync(async () =>
         {
-            choices[jobId] = choice = new();
+            draftConfirmation = null;
+            var outcome = await MediaAssets.AcquireDirectAsync(
+                RequestId, draft.RequestFormatId, draft.ProviderId, draft.Candidate.ProviderResultId, confirmMatch,
+                acknowledgeCompeting, supervisedSearch: true);
+            if (outcome.Succeeded)
+            {
+                Snackbar.Add("The source is holding this copy for your decision. Nothing is approved yet.", Severity.Info);
+                focusJobId = outcome.ProviderAcquisitionJobId;
+                await DraftClosed.InvokeAsync();
+            }
+            else if (outcome.RequiresConfirmation || outcome.RequiresCompetingAcknowledgement)
+            {
+                draftConfirmation = new(
+                    outcome.Error, outcome.RequiresCompetingAcknowledgement, confirmMatch, acknowledgeCompeting);
+            }
+            else
+            {
+                errorMessage = outcome.Error;
+            }
+        });
+    }
+
+    private async Task CloseDraftAsync()
+    {
+        errorMessage = null;
+        await DraftClosed.InvokeAsync();
+    }
+
+    private bool IsReviewOpen(Guid jobId, bool approved) =>
+        approved ? openedReviews.Contains(jobId) : !closedReviews.Contains(jobId);
+
+    private void OpenReview(Guid jobId)
+    {
+        openedReviews.Add(jobId);
+        closedReviews.Remove(jobId);
+    }
+
+    private void CloseReview(Guid jobId)
+    {
+        openedReviews.Remove(jobId);
+        closedReviews.Add(jobId);
+        ForgetChoices(jobId);
+    }
+
+    private Choice ChoiceFor(ProviderApprovalResponse approval)
+    {
+        if (!choices.TryGetValue((approval.JobId, approval.OfferId), out var choice))
+        {
+            choices[(approval.JobId, approval.OfferId)] = choice = new();
         }
 
         return choice;
+    }
+
+    private void ForgetChoices(Guid jobId)
+    {
+        foreach (var key in choices.Keys.Where(key => key.JobId == jobId).ToArray())
+        {
+            choices.Remove(key);
+        }
     }
 
     /// <summary>A choice needs the confirmation, and the action's own statement accepted if it has one.</summary>
@@ -194,21 +525,37 @@
             // The offer id is the one on screen: the source refuses a choice made against something else.
             var outcome = await Approvals.ApproveAsync(approval.JobId, new(
                 approval.OfferId!, action.Id, choice.Confirmed, choice.Acknowledged.Contains(action.Id)));
-            Settle(outcome, "Approved.");
-            choices.Remove(approval.JobId);
+            Settle(outcome, action.ConfirmsHold ? "Confirmed." : "Approved.");
+            openedReviews.Remove(approval.JobId);
+            ForgetChoices(approval.JobId);
         });
     }
 
     private Task CheckAsync(ProviderApprovalResponse approval) => RunAsync(async () =>
         Settle(await Approvals.CheckAsync(approval.JobId), "Checked."));
 
-    private Task CancelAsync(ProviderApprovalResponse approval) => RunAsync(async () =>
+    private Task RetryWithdrawalAsync(ProviderCopyResponse copy) => RunAsync(async () =>
     {
-        var outcome = await Interactions.CancelAsync(approval.JobId);
+        var outcome = await Requests.RetryWithdrawalAsync(RequestId, copy.RequestFormatId);
         if (outcome.Succeeded)
         {
-            Snackbar.Add("Cancelled. Nothing was downloaded.", Severity.Info);
-            choices.Remove(approval.JobId);
+            Snackbar.Add("The withdrawal will be tried again now.", Severity.Info);
+        }
+        else
+        {
+            errorMessage = outcome.Error ?? "The withdrawal could not be retried.";
+        }
+    });
+
+    private Task CancelAsync(Guid jobId) => RunAsync(async () =>
+    {
+        var outcome = await Interactions.CancelAsync(jobId);
+        if (outcome.Succeeded)
+        {
+            Snackbar.Add(outcome.WithdrawalPending
+                ? "Cancellation pending. Waiting for the source to confirm."
+                : "Provider acquisition cancelled.", Severity.Info);
+            ForgetChoices(jobId);
         }
         else
         {
@@ -269,6 +616,36 @@
         _ => null
     };
 
+    private static bool IsApproved(ProviderCopyResponse? copy) =>
+        copy?.Stage is "ApprovedWaiting" or "ApprovedHeld" or "ApprovedHeldAction";
+
+    private static string ConfirmationOf(ProviderApprovalResponse approval) =>
+        string.IsNullOrWhiteSpace(approval.Confirmation) ? "I confirm I want to approve this copy." : approval.Confirmation;
+
+    private static string Exact(long bytes) =>
+        $"{BinarySize.Describe(bytes)} ({bytes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} bytes)";
+
+    /// <summary>
+    /// What the approval's own terms are. Only a profile the source reports as persistent is said to have no end; a
+    /// missing end time alone says nothing.
+    /// </summary>
+    private static string? DescribeTerms(ProviderApprovalAuthorizationResponse authorization) => authorization switch
+    {
+        { Profile: "Unreadable" } => "The source's approval terms could not be read.",
+        { Profile: "Persistent", State: "None" or "Ended" } =>
+            "An approval here has no end time: it stays until it is used or you withdraw it.",
+        { Profile: "Persistent", State: "Active" or "Uncertain" } => "No end time: it stays until it is used or you withdraw it. " +
+            authorization.AllowsCost switch
+            {
+                true => authorization.MaxCostBytes is { } ceiling
+                    ? $"Counted-cost ceiling: up to {Exact(ceiling)}."
+                    : "Counted-cost ceiling not stated.",
+                false => "Free only.",
+                _ => ""
+            },
+        _ => null
+    };
+
     private static string DescribeCost(ProviderApprovalActionResponse action)
     {
         if (!string.IsNullOrWhiteSpace(action.CostSummary))
@@ -301,13 +678,39 @@
         return string.Join(" · ", parts.Where(part => !string.IsNullOrWhiteSpace(part)));
     }
 
-    /// <summary>The server drops an unsafe link; so does this, as the text is the source's and untrusted.</summary>
-    private static ProviderApprovalLinkResponse? SafeLink(ProviderApprovalLinkResponse? link) =>
-        link is not null && Uri.TryCreate(link.Url, UriKind.Absolute, out var uri) &&
-        uri.Scheme is "http" or "https" && string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Query) &&
-        string.IsNullOrEmpty(uri.Fragment)
-            ? link
-            : null;
+    private static string Local(DateTimeOffset at) => at.ToLocalTime().ToString("g");
+
+    /// <summary>Progress only as far as the source reported it.</summary>
+    private static string? ProgressOf(ProviderCopyResponse copy)
+    {
+        if (copy.Stage is not ("Downloading" or "WithSource" or "Paused"))
+        {
+            return null;
+        }
+
+        var parts = new[]
+        {
+            copy.ProgressPercent is { } percent ? $"{percent:0}% done" : null,
+            BinarySize.Describe(copy.BytesCompleted) is { } done
+                ? BinarySize.Describe(copy.BytesTotal) is { } total ? $"{done} of {total}" : $"{done} so far"
+                : null
+        }.Where(part => part is not null).ToArray();
+        return parts.Length == 0 ? null : string.Join(" · ", parts);
+    }
+
+    /// <summary>The family library's own page; anything but an ordinary web address is not linked.</summary>
+    private static string? SafeDelivery(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? url : null;
+
+    private static ProviderCopyReleaseResponse ReleaseOf(ProviderCopyDraft draft) => new(
+        draft.Candidate.Title, draft.Candidate.Author, draft.Candidate.ReleaseName, draft.Candidate.Format,
+        draft.Candidate.Language, draft.Candidate.SizeBytes, draft.Candidate.SourceSummary, draft.Candidate.ReleaseConcern,
+        draft.Candidate.Availability, draft.Candidate.Reason, draft.Candidate.CostState, draft.Candidate.CostSummary,
+        draft.Candidate.CostBytes, draft.SearchedAtUtc ?? default, draft.Candidate.CostObservedAtUtc);
+
+    private sealed record Card(Guid JobId, ProviderCopyResponse? Copy, ProviderApprovalResponse? Approval);
+
+    private sealed record DraftConfirmation(string? Message, bool IsCompeting, bool ConfirmMatch, bool AcknowledgeCompeting);
 
     private sealed class Choice
     {
