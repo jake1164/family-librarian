@@ -23,6 +23,10 @@ public sealed class ExternalProviderStore(AppDbContext database) : IExternalProv
             provider => provider.ProviderId == normalized, cancellationToken);
     }
 
+    public async Task<bool> HasActivityAsync(Guid id, CancellationToken cancellationToken) =>
+        await database.ProviderAcquisitionJobs.AnyAsync(job => job.ExternalProviderId == id, cancellationToken) ||
+        await database.ProviderInteractionAlerts.AnyAsync(alert => alert.ExternalProviderId == id, cancellationToken);
+
     public void Add(ExternalProvider provider) => database.ExternalProviders.Add(provider);
 
     public void Remove(ExternalProvider provider) => database.ExternalProviders.Remove(provider);

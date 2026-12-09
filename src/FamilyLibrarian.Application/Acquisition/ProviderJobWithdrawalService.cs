@@ -36,7 +36,8 @@ public enum ProviderWithdrawalRetryOutcome
 /// </para>
 /// <para>
 /// Some withdrawals can never be answered: the source cannot withdraw a lost request, its "no job" answer cannot be
-/// relied on, it no longer has a job it was given, or it has been switched off and cannot be reached. Those keep their
+/// relied on, it no longer has a job it was given, it ended a job without saying whether the add happened, or it has been
+/// switched off and cannot be reached. Those keep their
 /// hold for <see cref="UnconfirmableHoldPeriod"/> and then give it up, noting why in the request's history. An enabled
 /// source that is merely unreachable may still answer, so it releases nothing.
 /// </para>
@@ -171,9 +172,11 @@ public sealed class ProviderJobWithdrawalService(
         // A report that does not resolve a known doubt leaves it exactly as it was. Only an `ended` authorization says the
         // add never happened, and only `submitted` (or a finished job) that it did. An ended job with no, `none` or `active`
         // authorization, and a live one with none or `none`, say neither: silence must not erase the doubt or the hold.
+        // The source is asked again, but not for ever: a job that has ended will not say more, so after the waiting period
+        // the format is released with a note rather than held without a way out.
         if (needsAuthorizationEvidence && IsInconclusive(status, authorization))
         {
-            await RetryLaterAsync(
+            await WaitThenReleaseAsync(
                 job, evidence + " The earlier doubt about the add is not resolved.", BackOff(job.WithdrawalAttempts + 1),
                 cancellationToken);
             return;
@@ -192,8 +195,10 @@ public sealed class ProviderJobWithdrawalService(
             case ProviderAcquisitionJobLifecycleState.Cancelled or ProviderAcquisitionJobLifecycleState.Failed:
                 if (authorization == ProviderAuthorizationState.Uncertain)
                 {
-                    // Ended and uncertain contradict each other: the add may have happened. Nothing is decided yet.
-                    await RetryLaterAsync(job, evidence, Clamp(status.PollAfterSeconds, 60, 30, 300), cancellationToken);
+                    // Ended and uncertain contradict each other: the add may have happened. Nothing is decided, and the
+                    // source is asked again until the waiting period ends, because an ended job may never say more.
+                    await WaitThenReleaseAsync(
+                        job, evidence, Clamp(status.PollAfterSeconds, 60, 30, 300), cancellationToken);
                     return;
                 }
 

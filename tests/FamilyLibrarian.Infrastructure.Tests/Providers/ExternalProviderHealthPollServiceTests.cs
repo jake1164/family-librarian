@@ -311,6 +311,8 @@ public sealed class ExternalProviderHealthPollServiceTests
 
         public void Remove(ExternalProvider provider) => Providers.Remove(provider);
 
+        public Task<bool> HasActivityAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(false);
+
         public Task SaveChangesAsync(CancellationToken cancellationToken)
         {
             SaveChangesCallCount++;

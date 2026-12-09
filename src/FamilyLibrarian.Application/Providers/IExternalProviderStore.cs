@@ -12,6 +12,12 @@ public interface IExternalProviderStore
 
     Task<ExternalProvider?> FindByProviderIdAsync(string providerId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether anything on record points at the source: a download made through it, or an alert about it. Those rows
+    /// are kept as history, so a source with any of them cannot be deleted; it can be switched off.
+    /// </summary>
+    Task<bool> HasActivityAsync(Guid id, CancellationToken cancellationToken);
+
     void Add(ExternalProvider provider);
 
     void Remove(ExternalProvider provider);

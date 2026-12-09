@@ -747,13 +747,17 @@ can never be confirmed:
   was sent to a different instance (or one that cannot be identified);
 - the provider no longer has a job it had accepted and whose download may have
   started;
+- the provider reports a job that has ended but never says whether the download
+  started, or says it is uncertain, and goes on saying so;
 - the source has been switched off and cannot be reached.
 
 These stay held for 48 hours from the withdrawal and are then released, with the
 reason noted in the request's history. The download may still have happened at
 the provider, so a released format can end up with a duplicate or untracked copy.
 An enabled source that is only unreachable releases nothing. To give up on a
-source that is gone for good, switch it off.
+source that is gone for good, switch it off. A source with any download or alert
+on record cannot be removed (that history is kept); switching it off is the way
+to retire it, and the remove button explains this.
 
 A candidate that requires approval is never chosen by automatic fulfillment,
 scheduled rechecks or upgrade scans, never offered to a requester as a question,

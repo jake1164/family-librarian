@@ -111,12 +111,14 @@ public sealed class ExternalProviderApiClient(HttpClient httpClient, Antiforgery
         return response.IsSuccessStatusCode;
     }
 
-    public async Task<bool> RemoveProviderAsync(Guid id, CancellationToken cancellationToken = default)
+    public async Task<ExternalProviderResult> RemoveProviderAsync(Guid id, CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"{ProvidersPath}/{id}");
         await antiforgery.AttachAsync(request, cancellationToken);
         using var response = await httpClient.SendAsync(request, cancellationToken);
-        return response.IsSuccessStatusCode;
+        return response.IsSuccessStatusCode
+            ? new ExternalProviderResult(true, null, null)
+            : new ExternalProviderResult(false, await ReadErrorAsync(response, cancellationToken), null);
     }
 
     // --- Shared send helpers ---------------------------------------------------

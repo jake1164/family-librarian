@@ -252,6 +252,8 @@ public sealed class CandidateAvailabilityServiceTests
         public Task<Domain.Providers.ExternalProvider?> FindByProviderIdAsync(string providerId, CancellationToken cancellationToken) =>
             Task.FromResult<Domain.Providers.ExternalProvider?>(null);
 
+        public Task<bool> HasActivityAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(false);
+
         public void Add(Domain.Providers.ExternalProvider provider) => throw new NotSupportedException();
 
         public void Remove(Domain.Providers.ExternalProvider provider) => throw new NotSupportedException();
