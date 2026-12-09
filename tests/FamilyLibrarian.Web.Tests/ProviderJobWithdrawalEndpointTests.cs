@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Contracts.Catalog;
+using FamilyLibrarian.Contracts.Providers;
 using FamilyLibrarian.Contracts.Requests;
 using FamilyLibrarian.Domain.Acquisition;
 using FamilyLibrarian.Domain.Audit;
@@ -30,6 +31,32 @@ public sealed class ProviderJobWithdrawalEndpointTests
     private static readonly string[] Ebook = ["Ebook"];
 
     private sealed record Seeded(Guid RequestId, Guid EbookFormatId, Guid? AudiobookFormatId);
+
+    // ---- a source with downloads on record is switched off, not deleted --------------------------------------------------------
+
+    [TestMethod]
+    public async Task ASourceWithADownloadOnRecordIsNotRemovedAndTheAdministratorIsToldToSwitchItOff()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var harness = await WaitingHarness.CreateAsync(fixture);
+        var seeded = await SeedRequestAsync(harness, Ebook);
+        await SeedJobAsync(harness, seeded.RequestId, seeded.EbookFormatId, "job-ebook");
+        var provider = await harness.ReadAsync(database => database.ExternalProviders.AsNoTracking().SingleAsync());
+
+        var removed = await harness.Admin.DeleteAsync($"/api/v1/admin/external-providers/{provider.Id}");
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, removed.StatusCode, "A refusal the page can show, not a server error.");
+        var problem = await removed.Content.ReadAsStringAsync();
+        StringAssert.Contains(problem, "cannot be removed");
+        StringAssert.Contains(problem, "Switch it off");
+        Assert.AreEqual(1, await harness.ReadAsync(database => database.ExternalProviders.CountAsync()));
+        Assert.AreEqual(1, await harness.ReadAsync(database => database.ProviderAcquisitionJobs.CountAsync()));
+        Assert.AreEqual(
+            HttpStatusCode.OK,
+            (await harness.Admin.PutAsJsonAsync(
+                $"/api/v1/admin/external-providers/{provider.Id}/enabled", new SetExternalProviderEnabledRequest(false))).StatusCode,
+            "Switching it off is the way out.");
+    }
 
     // ---- who needs the format ------------------------------------------------------------------------------------------------
 

@@ -1167,7 +1167,8 @@
         providersBusy = true;
         try
         {
-            if (await Api.RemoveProviderAsync(provider.Id))
+            var removal = await Api.RemoveProviderAsync(provider.Id);
+            if (removal.Succeeded)
             {
                 providerDrafts.Remove(provider.Id);
                 apiKeyDrafts.Remove(provider.Id);
@@ -1177,7 +1178,7 @@
             }
             else
             {
-                Snackbar.Failed("That provider could not be removed.");
+                Snackbar.Failed(removal.Error ?? "That provider could not be removed.");
             }
         }
         finally

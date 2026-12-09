@@ -326,6 +326,25 @@ all EF Core migrations, do not downgrade a production database casually: a
 rollback executes migration `Down` operations and may lose data. See
 [Microsoft's migration deployment guidance](https://learn.microsoft.com/ef/core/managing-schemas/migrations/applying).
 
+### Upgrading to Alpha 7.8
+
+1. Record the current image tags and take a PostgreSQL backup. The release adds two
+   migrations: `ProviderHoldRelease` and `MultipleKindles`. The provider protocol
+   only loosens (`release.format` is now optional), so an existing companion
+   provider keeps working.
+2. `ProviderHoldRelease` drops the two history columns from `external_providers`
+   (the "I restored this source from a backup" flag) and adds
+   `request_status_history.is_note`. The dropped flag has no replacement: a source
+   no longer needs an administrator to vouch for its history. Provider holds that
+   can never be confirmed are now released automatically after 48 hours, with a
+   note in the request's history; see the withdrawn-download paragraph in
+   [the domain workflows](02-domain-workflows.md).
+3. `MultipleKindles` keeps each saved Kindle and its delivery history; see
+   [Upgrading to several Kindles per person](#upgrading-to-several-kindles-per-person).
+4. If a rollback is needed, restore the pre-upgrade backup with the previous
+   immutable image. Do not reverse these migrations in place: the old schema holds
+   one Kindle per request, and the dropped columns are not restored with data.
+
 ### Upgrading to Alpha 7.7
 
 1. Record the current image tags and take matching backups of PostgreSQL and any

@@ -2,6 +2,39 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [v1.0.0-alpha.7.8] — 2026-12-09
+
+People can add several Kindles, book pages lead with the copy the library already has,
+and provider matching, held downloads and the settings health chips are more reliable.
+
+**Read before upgrading.** Back up PostgreSQL first. This release adds two PostgreSQL
+migrations: `ProviderHoldRelease` (drops the two restored-source columns from
+`external_providers` and adds `request_status_history.is_note`) and `MultipleKindles`
+(keeps every saved Kindle, its default setting, its delivery history and the Kindle each
+request had chosen). To go back, restore the backup with the previous image: reversing
+`MultipleKindles` in place drops extra Kindle choices and is refused once two Kindles
+have been sent the same request. See
+[the upgrade and rollback notes](docs/06-deployment-and-recovery.md#upgrading-to-alpha-78).
+
+### Changes
+
+- **Add more than one Kindle.** Under **Ebook delivery**, add up to ten Kindle devices or apps (each has its own address), name them, and turn on **Send my ebook requests here by default** for each one that should normally get a book. A request or a send of an existing library book can go to several Kindles; each is sent to, tracked and confirmed separately. A Kindle can be switched off, or deleted by its owner or an administrator (**Accounts**). Deleting erases the address and stops anything still waiting to go to it; past deliveries stay in history under the Kindle's name with no retry or resend. A bare chat or email reply answers the latest question only, so confirm the others on the web page.
+- **Book pages lead with the copy the library already has.** Family Librarian checks Calibre-Web Automated and Audiobookshelf before any other source, and when the library has the book it contacts no source for that format. The page leads with **Send to Kindle** and a **Read in browser** link when the copy has a readable format. The request form opens only through **Wrong book / different version** or **Request the other format**. An existing request is shown on the work page instead of the form.
+- **Book and work pages are less cluttered.** Series, description and source lookup sit in the record card, the blue notices and intro paragraph are gone, editions are behind **N known editions**, and the comment and version choice are behind **Add a comment** and **Advanced options**. The cover stacks above the details on phones.
+- **Only public-domain copies are called "free".** Project Gutenberg and LibriVox copies read "Free to download"; a copy from any other source reads "Copies found", in the requester badge, the administrator's acquire button and recommendation reason, and the request wording.
+- **Requesters are only asked about choices they can make.** They are no longer notified about librarian checks. Only a librarian can act on a copy from an added source unless it was put to the requester as a question. Questions link to their request.
+- **Every checked setting shows a health chip.** Each card on an administrator settings page that has something to check shows one chip (**Healthy**, **Issue**, **Checking**, **Needs setup**, **Off** or **Not checked**), and the check runs when the page loads. This covers SMTP, Matrix, sign-in (OIDC), built-in and metadata sources and external providers. The checks save nothing, and the SMTP check signs in without sending mail. An external provider's check is recorded as the background poll records it.
+- **A hold that can never be confirmed is released.** The "I restored this source from a backup" and "History reconciled" buttons, the history-continuity endpoint and the source-level flag behind them are gone; they appeared on every healthy source and could not free requests sent to an earlier instance. A withdrawal that no answer can settle keeps its format held for 48 hours and then releases it, with the reason noted in the request's history. That covers a source that cannot withdraw a lost request, a "no job" answer that cannot be relied on, a job whose download may have started but which the source no longer has, a job the source ended without ever saying whether the add happened, and a source that is switched off. An enabled source that is only unreachable releases nothing. A released download may still have happened, so a duplicate or untracked copy is possible; history notes are marked as notes and no longer replace a request's review reason.
+- **Provider matching is fairer to correct copies and stricter about wrong books.** An ebook with no stated format is judged on the delivered file instead of being rejected, so a provider may now leave out `release.format` (an unsupported file type is still refused). Delivered FB2, FBZ, KEPUB, PRC and DOCX files are held for administrator review. Any of a book's authors, alone or together, agrees with the book, before and after download. Clearly unrelated release names are blocked while uncertain ones stay reviewable. An `&` between co-authors or inside a title is no longer read as two works, and HTML entities in provider text are decoded while release fingerprints keep the original spelling. An ebook with no stated format is never proposed as a library upgrade.
+
+### Fixes
+
+- Removing a source that has downloads or alerts on record no longer fails with a server error. It says the source cannot be removed because that history is kept, and to switch it off instead.
+- Recording a connection test could switch off an on-by-default source that had never been saved.
+- The AI model connection test sent no anti-forgery token.
+- The LibriVox caption said ebook instead of audiobook.
+- The container image upgrades `libc6` and `libc-bin` (CVE-2026-136270, fixed in 2.39-0ubuntu8.13) alongside `apt`, so the image scan passes.
+
 ## [v1.0.0-alpha.7.7] — 2026-12-08
 
 Administrators can review a supervised copy, approve its terms and follow the same

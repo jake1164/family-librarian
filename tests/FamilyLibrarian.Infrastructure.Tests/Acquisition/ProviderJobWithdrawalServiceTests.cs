@@ -773,6 +773,62 @@ public sealed class ProviderJobWithdrawalServiceTests
     }
 
     [TestMethod]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Cancelled, null)]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Failed, null)]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Cancelled, ProviderAuthorizationState.None)]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Failed, ProviderAuthorizationState.Active)]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Cancelled, ProviderAuthorizationState.Uncertain)]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Running, null)]
+    [DataRow(ProviderAcquisitionJobLifecycleState.Queued, ProviderAuthorizationState.None)]
+    public async Task AReachableSourceThatNeverSaysWhetherTheAddHappenedKeepsTheHoldForThePeriodAndThenReleasesItWithANote(
+        ProviderAcquisitionJobLifecycleState reported, ProviderAuthorizationState? authorization)
+    {
+        var request = new BookRequest(Guid.NewGuid(), Guid.NewGuid(), [RequestMediaType.Ebook], null, Now.AddDays(-1));
+        var context = new Context { Request = request, OnStatus = _ => Status(reported, authorization) };
+        var job = PendingJob(ProviderJobFormatHold.Unconfirmed);
+
+        context.UtcNow = Now + AfterTheWait - TimeSpan.FromSeconds(5);
+        await context.Service.ProcessAsync(job, context.Provider, null, CancellationToken.None);
+
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState, "Still asked, in case the source answers.");
+        Assert.IsTrue(job.HoldsFormat(context.UtcNow));
+        Assert.IsLessThanOrEqualTo(Now + AfterTheWait, job.NextPollAtUtc!.Value, "Never due later than the release.");
+        Assert.IsFalse(request.StatusHistory.Any(entry => entry.IsNote));
+
+        context.UtcNow = Now + AfterTheWait;
+        await context.Service.ProcessAsync(job, context.Provider, null, CancellationToken.None);
+
+        Assert.AreEqual(ProviderJobWithdrawalState.Released, job.WithdrawalState);
+        Assert.IsFalse(job.HoldsFormat(context.UtcNow));
+        Assert.IsNull(job.NextPollAtUtc);
+        StringAssert.Contains(job.WithdrawalEvidence, "Released without confirmation");
+        StringAssert.Contains(request.StatusHistory.Single(entry => entry.IsNote).Reason, "may still have downloaded");
+        Assert.AreEqual(1, context.Audits.Count(entry => entry == AuditSettled));
+        Assert.AreEqual(0, context.Deletes, "Nothing is deleted at a source that never confirmed.");
+    }
+
+    [TestMethod]
+    public async Task AnAnswerThatLaterResolvesTheDoubtSettlesTheJobInsteadOfReleasingIt()
+    {
+        var request = new BookRequest(Guid.NewGuid(), Guid.NewGuid(), [RequestMediaType.Ebook], null, Now.AddDays(-1));
+        var reported = ProviderAcquisitionJobLifecycleState.Cancelled;
+        ProviderAuthorizationState? authorization = null;
+        var context = new Context { Request = request, OnStatus = _ => Status(reported, authorization) };
+        var job = PendingJob(ProviderJobFormatHold.Unconfirmed);
+
+        context.UtcNow = Now + AfterTheWait - TimeSpan.FromHours(1);
+        await context.Service.ProcessAsync(job, context.Provider, null, CancellationToken.None);
+        Assert.AreEqual(ProviderJobWithdrawalState.Pending, job.WithdrawalState);
+
+        authorization = ProviderAuthorizationState.Ended;
+        context.UtcNow = Now + AfterTheWait - TimeSpan.FromMinutes(30);
+        await context.Service.ProcessAsync(job, context.Provider, null, CancellationToken.None);
+
+        Assert.AreEqual(ProviderJobWithdrawalState.Cancelled, job.WithdrawalState, "The source's own answer wins over the wait.");
+        Assert.IsFalse(request.StatusHistory.Any(entry => entry.IsNote));
+    }
+
+    [TestMethod]
     public async Task AnEnabledSourceThatCannotBeReachedReleasesNothingHoweverLongItTakes()
     {
         var context = new Context

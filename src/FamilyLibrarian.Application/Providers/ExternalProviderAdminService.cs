@@ -342,6 +342,15 @@ public sealed class ExternalProviderAdminService(
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
         }
 
+        // Downloads and alerts made through the source are history and are never deleted with it. The database would
+        // refuse the delete anyway; say why, and what to do instead, rather than fail.
+        if (await store.HasActivityAsync(id, cancellationToken))
+        {
+            return ExternalProviderCommandResult.Invalid(
+                $"{provider.DisplayName} has downloads or alerts on record, so it cannot be removed. " +
+                "Switch it off instead; it is then no longer searched or used.");
+        }
+
         store.Remove(provider);
         await store.SaveChangesAsync(cancellationToken);
 
