@@ -60,7 +60,7 @@ public sealed class UserSetupService(
         var formatsAvailable =
             await formatReadiness.IsOfferedAsync(RequestMediaType.Audiobook, cancellationToken);
         var kindleAvailable = await deliveryTargets.IsKindleDeliveryAvailableAsync(cancellationToken);
-        var kindleSet = await deliveryTargets.GetMyKindleTargetAsync(cancellationToken) is not null;
+        var kindleSet = (await deliveryTargets.ListMyKindlesAsync(cancellationToken)).Count > 0;
         var link = await messagingLinks.GetStatusAsync(cancellationToken);
         var audiobooks = await AudiobookGuidanceAsync(cancellationToken);
 

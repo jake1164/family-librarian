@@ -23,46 +23,48 @@ public sealed class DeliveryTargetApiClient(HttpClient httpClient, AntiforgeryTo
         (await httpClient.GetFromJsonAsync<KindleDeliveryAvailabilityResponse>(
             "api/v1/me/delivery/kindle/availability", cancellationToken))?.IsAvailable ?? false;
 
-    public async Task<DeliveryTargetResponse?> GetMyKindleTargetAsync(
-        CancellationToken cancellationToken = default)
-    {
-        using var response = await httpClient.GetAsync("api/v1/me/delivery/kindle", cancellationToken);
+    public async Task<IReadOnlyList<DeliveryTargetResponse>> ListMyKindlesAsync(
+        CancellationToken cancellationToken = default) =>
+        await httpClient.GetFromJsonAsync<DeliveryTargetResponse[]>("api/v1/me/delivery/kindle", cancellationToken) ?? [];
 
-        return response.StatusCode == HttpStatusCode.NotFound
-            ? null
-            : await response.Content.ReadFromJsonAsync<DeliveryTargetResponse>(cancellationToken);
-    }
+    public Task<SetKindleTargetOutcome> AddKindleAsync(
+        string? name, string address, bool sendByDefault, CancellationToken cancellationToken = default) =>
+        SendKindleAsync(HttpMethod.Post, "api/v1/me/delivery/kindle",
+            new AddKindleRequest(name, address, sendByDefault), cancellationToken);
 
-    public async Task<SetKindleTargetOutcome> SetKindleAddressAsync(
-        string address,
-        uint? expectedVersion,
-        bool sendByDefault,
-        CancellationToken cancellationToken = default)
+    public Task<SetKindleTargetOutcome> UpdateKindleAsync(
+        Guid targetId, string? name, string address, uint expectedVersion,
+        CancellationToken cancellationToken = default) =>
+        SendKindleAsync(HttpMethod.Put, $"api/v1/me/delivery/kindle/{targetId}",
+            new UpdateKindleRequest(name, address, expectedVersion), cancellationToken);
+
+    public Task<SetKindleTargetOutcome> SetKindleEnabledAsync(
+        Guid targetId, bool enabled, uint expectedVersion, CancellationToken cancellationToken = default) =>
+        SendKindleAsync(HttpMethod.Put, $"api/v1/me/delivery/kindle/{targetId}/enabled",
+            new SetKindleEnabledRequest(enabled, expectedVersion), cancellationToken);
+
+    public Task<SetKindleTargetOutcome> SetKindleSendByDefaultAsync(
+        Guid targetId, bool sendByDefault, uint expectedVersion, CancellationToken cancellationToken = default) =>
+        SendKindleAsync(HttpMethod.Put, $"api/v1/me/delivery/kindle/{targetId}/default",
+            new SetKindleSendByDefaultRequest(sendByDefault, expectedVersion), cancellationToken);
+
+    public async Task<SetKindleTargetOutcome> DeleteKindleAsync(
+        Guid targetId, uint expectedVersion, CancellationToken cancellationToken = default)
     {
         using var response = await SendAsync(
-            HttpMethod.Put,
-            "api/v1/me/delivery/kindle",
-            new SetKindleAddressRequest(address, expectedVersion, sendByDefault),
-            cancellationToken);
+            HttpMethod.Delete, $"api/v1/me/delivery/kindle/{targetId}?expectedVersion={expectedVersion}",
+            new { }, cancellationToken);
 
         return response.IsSuccessStatusCode
-            ? new SetKindleTargetOutcome(
-                true,
-                await response.Content.ReadFromJsonAsync<DeliveryTargetResponse>(cancellationToken),
-                null)
+            ? new SetKindleTargetOutcome(true, null, null)
             : new SetKindleTargetOutcome(false, null, await ReadErrorAsync(response, cancellationToken));
     }
 
-    public async Task<SetKindleTargetOutcome> SetKindleEnabledAsync(
-        bool enabled,
-        uint expectedVersion,
-        CancellationToken cancellationToken = default)
+    private async Task<SetKindleTargetOutcome> SendKindleAsync<TPayload>(
+        HttpMethod method, string path, TPayload payload, CancellationToken cancellationToken)
+        where TPayload : class
     {
-        using var response = await SendAsync(
-            HttpMethod.Put,
-            "api/v1/me/delivery/kindle/enabled",
-            new SetKindleEnabledRequest(enabled, expectedVersion),
-            cancellationToken);
+        using var response = await SendAsync(method, path, payload, cancellationToken);
 
         return response.IsSuccessStatusCode
             ? new SetKindleTargetOutcome(
@@ -86,12 +88,13 @@ public sealed class DeliveryTargetApiClient(HttpClient httpClient, AntiforgeryTo
     public async Task<SendExistingBookResponse?> SendExistingBookAsync(
         Guid workId,
         bool confirmLowConfidenceMatch = false,
+        IReadOnlyList<Guid>? deliveryTargetIds = null,
         CancellationToken cancellationToken = default)
     {
         using var response = await SendAsync(
             HttpMethod.Post,
             "api/v1/me/delivery/kindle/send-existing",
-            new SendExistingBookRequest(workId, confirmLowConfidenceMatch),
+            new SendExistingBookRequest(workId, confirmLowConfidenceMatch, deliveryTargetIds),
             cancellationToken);
 
         // Success, a "not owned"/"not configured" 404, and a "low-confidence
@@ -175,7 +178,7 @@ public sealed class DeliveryTargetApiClient(HttpClient httpClient, AntiforgeryTo
     {
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
-            return "Add a Kindle address first.";
+            return "That Kindle is no longer saved. Reload and try again.";
         }
 
         if (response.StatusCode == HttpStatusCode.Conflict)

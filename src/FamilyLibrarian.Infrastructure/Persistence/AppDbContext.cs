@@ -936,16 +936,25 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(participant => participant.WantsEbook).HasColumnName("wants_ebook");
             entity.Property(participant => participant.WantsAudiobook).HasColumnName("wants_audiobook");
             entity.Property(participant => participant.Note).HasColumnName("note").HasMaxLength(BookRequest.MaxNoteLength);
-            entity.Property(participant => participant.DeliveryTargetId).HasColumnName("delivery_target_id");
             entity.Property(participant => participant.JoinedAtUtc).HasColumnName("joined_at_utc");
             entity.Property(participant => participant.WithdrawnAtUtc).HasColumnName("withdrawn_at_utc");
             entity.HasOne<AppUser>().WithMany().HasForeignKey(participant => participant.UserId)
                 .OnDelete(DeleteBehavior.Restrict);
-            // Restrict: a delivery target referenced by request history must not
-            // disappear out from under it -- disable it instead of deleting it.
-            entity.HasOne<DeliveryTarget>().WithMany()
-                .HasForeignKey(participant => participant.DeliveryTargetId)
-                .OnDelete(DeleteBehavior.Restrict);
+            // Owned: the chosen Kindles are part of the participant and always load with it.
+            entity.OwnsMany(participant => participant.DeliveryTargets, targets =>
+            {
+                targets.ToTable("request_participant_delivery_targets", "requests");
+                targets.WithOwner().HasForeignKey(link => new { link.RequestId, link.UserId });
+                targets.HasKey(link => new { link.RequestId, link.UserId, link.DeliveryTargetId });
+                targets.Property(link => link.RequestId).HasColumnName("request_id");
+                targets.Property(link => link.UserId).HasColumnName("user_id");
+                targets.Property(link => link.DeliveryTargetId).HasColumnName("delivery_target_id");
+                // Restrict: a deleted Kindle is kept as an erased row, so history never points at nothing.
+                targets.HasOne<DeliveryTarget>().WithMany()
+                    .HasForeignKey(link => link.DeliveryTargetId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+            entity.Navigation(participant => participant.DeliveryTargets).UsePropertyAccessMode(PropertyAccessMode.Field);
         });
 
         builder.Entity<RequesterAcquisitionPreference>(entity =>
@@ -2098,7 +2107,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(target => target.Address).HasColumnName("address").HasMaxLength(DeliveryTarget.MaxAddressLength);
             entity.Property(target => target.IsEnabled).HasColumnName("is_enabled");
             entity.Property(target => target.SendByDefault).HasColumnName("send_by_default").HasDefaultValue(true);
-            entity.Property(target => target.IsDefault).HasColumnName("is_default");
+            entity.Property(target => target.DeletedAtUtc).HasColumnName("deleted_at_utc").HasColumnType("timestamp with time zone");
             ConfigureTimestamps(entity);
 
             // A user's own settings page lists their targets.
@@ -2138,8 +2147,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.HasIndex(attempt => new { attempt.RequestId, attempt.UserId });
             entity.HasIndex(attempt => new { attempt.DeliveryId, attempt.AttemptNumber })
                 .IsUnique().HasDatabaseName("ux_delivery_chain_attempt");
-            entity.HasIndex(attempt => new { attempt.RequestId, attempt.UserId }, "InitialRequestDelivery")
-                .IsUnique().HasDatabaseName("ux_delivery_request_user")
+            entity.HasIndex(attempt => new { attempt.RequestId, attempt.UserId, attempt.DeliveryTargetId }, "InitialRequestDelivery")
+                .IsUnique().HasDatabaseName("ux_delivery_request_user_target")
                 .HasFilter("request_id IS NOT NULL AND attempt_number = 1");
 
             // The retry sweep's own query.

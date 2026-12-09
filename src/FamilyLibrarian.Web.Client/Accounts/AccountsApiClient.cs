@@ -119,37 +119,36 @@ public sealed class AccountsApiClient(HttpClient httpClient, AntiforgeryTokenPro
             new ResetAccountPasswordRequest(password),
             cancellationToken);
 
-    public async Task<AdminKindleTargetOutcome> SetAccountKindleAddressAsync(
-        Guid userId,
-        string address,
-        uint? expectedVersion,
-        CancellationToken cancellationToken = default)
-    {
-        using var response = await SendAsync(
-            HttpMethod.Put,
-            $"api/v1/admin/accounts/{userId}/delivery/kindle",
-            new AdminSetKindleAddressRequest(address, expectedVersion),
+    public Task<AdminKindleTargetOutcome> AddAccountKindleAsync(
+        Guid userId, string? name, string address, CancellationToken cancellationToken = default) =>
+        SendKindleAsync(HttpMethod.Post, $"api/v1/admin/accounts/{userId}/delivery/kindle",
+            new AdminAddKindleRequest(name, address), cancellationToken);
+
+    public Task<AdminKindleTargetOutcome> UpdateAccountKindleAsync(
+        Guid userId, Guid targetId, string? name, string address, uint expectedVersion,
+        CancellationToken cancellationToken = default) =>
+        SendKindleAsync(HttpMethod.Put, $"api/v1/admin/accounts/{userId}/delivery/kindle/{targetId}",
+            new UpdateKindleRequest(name, address, expectedVersion), cancellationToken);
+
+    public Task<AdminKindleTargetOutcome> SetAccountKindleEnabledAsync(
+        Guid userId, Guid targetId, bool enabled, uint expectedVersion,
+        CancellationToken cancellationToken = default) =>
+        SendKindleAsync(HttpMethod.Put, $"api/v1/admin/accounts/{userId}/delivery/kindle/{targetId}/enabled",
+            new SetKindleEnabledRequest(enabled, expectedVersion), cancellationToken);
+
+    public Task<AccountActionOutcome> DeleteAccountKindleAsync(
+        Guid userId, Guid targetId, uint expectedVersion, CancellationToken cancellationToken = default) =>
+        SendForOutcomeAsync(
+            HttpMethod.Delete,
+            $"api/v1/admin/accounts/{userId}/delivery/kindle/{targetId}?expectedVersion={expectedVersion}",
+            new { },
             cancellationToken);
 
-        return response.IsSuccessStatusCode
-            ? new AdminKindleTargetOutcome(
-                true,
-                await response.Content.ReadFromJsonAsync<KindleDeliverySummaryResponse>(cancellationToken),
-                null)
-            : new AdminKindleTargetOutcome(false, null, await ReadErrorAsync(response, cancellationToken));
-    }
-
-    public async Task<AdminKindleTargetOutcome> SetAccountKindleEnabledAsync(
-        Guid userId,
-        bool enabled,
-        uint expectedVersion,
-        CancellationToken cancellationToken = default)
+    private async Task<AdminKindleTargetOutcome> SendKindleAsync<TPayload>(
+        HttpMethod method, string path, TPayload payload, CancellationToken cancellationToken)
+        where TPayload : class
     {
-        using var response = await SendAsync(
-            HttpMethod.Put,
-            $"api/v1/admin/accounts/{userId}/delivery/kindle/enabled",
-            new SetKindleEnabledRequest(enabled, expectedVersion),
-            cancellationToken);
+        using var response = await SendAsync(method, path, payload, cancellationToken);
 
         return response.IsSuccessStatusCode
             ? new AdminKindleTargetOutcome(

@@ -20,8 +20,10 @@ internal static class AccountEndpoints
         adminAccounts.MapPut("/{userId:guid}/status", SetAccountStatusAsync);
         adminAccounts.MapPut("/{userId:guid}/admin", SetAccountAdminAsync);
         adminAccounts.MapPut("/{userId:guid}/password", ResetAccountPasswordAsync);
-        adminAccounts.MapPut("/{userId:guid}/delivery/kindle", SetAccountKindleAddressAsync);
-        adminAccounts.MapPut("/{userId:guid}/delivery/kindle/enabled", SetAccountKindleEnabledAsync);
+        adminAccounts.MapPost("/{userId:guid}/delivery/kindle", AddAccountKindleAsync);
+        adminAccounts.MapPut("/{userId:guid}/delivery/kindle/{targetId:guid}", UpdateAccountKindleAsync);
+        adminAccounts.MapPut("/{userId:guid}/delivery/kindle/{targetId:guid}/enabled", SetAccountKindleEnabledAsync);
+        adminAccounts.MapDelete("/{userId:guid}/delivery/kindle/{targetId:guid}", DeleteAccountKindleAsync);
     }
 
     private static async Task<IResult> ListAccountsAsync(
@@ -35,43 +37,53 @@ internal static class AccountEndpoints
             accounts.Select(account => ToAccountResponse(account, kindleTargets)).ToArray()));
     }
 
-    private static async Task<IResult> SetAccountKindleAddressAsync(
+    private static async Task<IResult> AddAccountKindleAsync(
         Guid userId,
-        AdminSetKindleAddressRequest request,
+        AdminAddKindleRequest request,
         DeliveryTargetService deliveryTargets,
-        CancellationToken cancellationToken)
-    {
-        var result = await deliveryTargets.AdminSetKindleAddressAsync(
-            userId, request.Address, request.ExpectedVersion, cancellationToken);
+        CancellationToken cancellationToken) =>
+        ToKindleResult(await deliveryTargets.AdminAddKindleAsync(
+            userId, request.Name, request.Address, cancellationToken));
 
-        return result.Outcome switch
-        {
-            SetKindleTargetOutcome.Success => Results.Ok(ToKindleResponse(result.Target!)),
-            SetKindleTargetOutcome.Conflict => Results.Conflict(new { message = result.Error }),
-            _ => Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["address"] = [result.Error ?? "That address could not be saved."]
-            })
-        };
-    }
+    private static async Task<IResult> UpdateAccountKindleAsync(
+        Guid userId,
+        Guid targetId,
+        UpdateKindleRequest request,
+        DeliveryTargetService deliveryTargets,
+        CancellationToken cancellationToken) =>
+        ToKindleResult(await deliveryTargets.AdminUpdateKindleAsync(
+            userId, targetId, request.Name, request.Address, request.ExpectedVersion, cancellationToken));
 
     private static async Task<IResult> SetAccountKindleEnabledAsync(
         Guid userId,
+        Guid targetId,
         SetKindleEnabledRequest request,
+        DeliveryTargetService deliveryTargets,
+        CancellationToken cancellationToken) =>
+        ToKindleResult(await deliveryTargets.AdminSetKindleEnabledAsync(
+            userId, targetId, request.Enabled, request.ExpectedVersion, cancellationToken));
+
+    private static async Task<IResult> DeleteAccountKindleAsync(
+        Guid userId,
+        Guid targetId,
+        uint expectedVersion,
         DeliveryTargetService deliveryTargets,
         CancellationToken cancellationToken)
     {
-        var result = await deliveryTargets.AdminSetKindleEnabledAsync(
-            userId, request.Enabled, request.ExpectedVersion, cancellationToken);
-
-        return result.Outcome switch
-        {
-            SetKindleTargetOutcome.Success => Results.Ok(ToKindleResponse(result.Target!)),
-            SetKindleTargetOutcome.NotFound => Results.NotFound(),
-            SetKindleTargetOutcome.Conflict => Results.Conflict(new { message = result.Error }),
-            _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError)
-        };
+        var result = await deliveryTargets.AdminDeleteKindleAsync(userId, targetId, expectedVersion, cancellationToken);
+        return result.Outcome == SetKindleTargetOutcome.Success ? Results.NoContent() : ToKindleResult(result);
     }
+
+    private static IResult ToKindleResult(SetKindleTargetResult result) => result.Outcome switch
+    {
+        SetKindleTargetOutcome.Success => Results.Ok(ToKindleResponse(result.Target!)),
+        SetKindleTargetOutcome.NotFound => Results.NotFound(),
+        SetKindleTargetOutcome.Conflict => Results.Conflict(new { message = result.Error }),
+        _ => Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["address"] = [result.Error ?? "That Kindle could not be saved."]
+        })
+    };
 
     private static async Task<IResult> SetAccountStatusAsync(
         Guid userId,
@@ -112,7 +124,7 @@ internal static class AccountEndpoints
         });
 
     private static FamilyAccountResponse ToAccountResponse(
-        UserAccount account, IReadOnlyDictionary<Guid, DeliveryTarget> kindleTargets) => new(
+        UserAccount account, ILookup<Guid, DeliveryTarget> kindleTargets) => new(
         account.Id,
         account.Email,
         account.DisplayName,
@@ -120,8 +132,8 @@ internal static class AccountEndpoints
         account.IsAdmin,
         account.CreatedAtUtc,
         account.LastLoginAtUtc,
-        kindleTargets.TryGetValue(account.Id, out var target) ? ToKindleResponse(target) : null);
+        kindleTargets[account.Id].Select(ToKindleResponse).ToArray());
 
     private static KindleDeliverySummaryResponse ToKindleResponse(DeliveryTarget target) => new(
-        target.Address, target.IsEnabled, target.Version);
+        target.Id, target.Name, target.Address, target.IsEnabled, target.Version);
 }

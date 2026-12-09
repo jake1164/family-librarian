@@ -166,10 +166,10 @@ public sealed class BookRequestTests
     {
         var deliveryTargetId = Guid.NewGuid();
 
-        var request = new BookRequest(UserId, WorkId, [RequestMediaType.Ebook], null, CreatedAt, deliveryTargetId);
+        var request = new BookRequest(UserId, WorkId, [RequestMediaType.Ebook], null, CreatedAt, [deliveryTargetId]);
 
         var participant = request.Participants.Single();
-        Assert.AreEqual(deliveryTargetId, participant.DeliveryTargetId);
+        Assert.AreEqual(deliveryTargetId, participant.DeliveryTargets.Single().DeliveryTargetId);
     }
 
     [TestMethod]
@@ -177,13 +177,13 @@ public sealed class BookRequestTests
     {
         var request = Create(RequestMediaType.Ebook);
 
-        Assert.IsNull(request.Participants.Single().DeliveryTargetId);
+        Assert.IsEmpty(request.Participants.Single().DeliveryTargets);
     }
 
     [TestMethod]
     public void RequestingDeliveryWithoutTheEbookFormatIsRejected() =>
         Assert.ThrowsExactly<ArgumentException>(() =>
-            new BookRequest(UserId, WorkId, [RequestMediaType.Audiobook], null, CreatedAt, Guid.NewGuid()));
+            new BookRequest(UserId, WorkId, [RequestMediaType.Audiobook], null, CreatedAt, [Guid.NewGuid()]));
 
     [TestMethod]
     public void JoinCanAddDeliveryIntentForANewParticipant()
@@ -192,10 +192,10 @@ public sealed class BookRequestTests
         var joiningUserId = Guid.NewGuid();
         var deliveryTargetId = Guid.NewGuid();
 
-        request.Join(joiningUserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(1), deliveryTargetId);
+        request.Join(joiningUserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(1), [deliveryTargetId]);
 
         var participant = request.Participants.Single(candidate => candidate.UserId == joiningUserId);
-        Assert.AreEqual(deliveryTargetId, participant.DeliveryTargetId);
+        Assert.AreEqual(deliveryTargetId, participant.DeliveryTargets.Single().DeliveryTargetId);
     }
 
     [TestMethod]
@@ -203,11 +203,27 @@ public sealed class BookRequestTests
     {
         var request = Create(RequestMediaType.Ebook);
         var firstTargetId = Guid.NewGuid();
-        request.Join(UserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(1), firstTargetId);
+        request.Join(UserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(1), [firstTargetId]);
 
-        request.Join(UserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(2), deliveryTargetId: null);
+        request.Join(UserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(2), deliveryTargetIds: null);
 
-        Assert.IsNull(request.Participants.Single().DeliveryTargetId);
+        Assert.IsEmpty(request.Participants.Single().DeliveryTargets);
+    }
+
+    [TestMethod]
+    public void RejoiningKeepsTheKindlesStillChosenAndReplacesTheRest()
+    {
+        var request = Create(RequestMediaType.Ebook);
+        var kept = Guid.NewGuid();
+        var added = Guid.NewGuid();
+        request.Join(UserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(1), [kept, Guid.NewGuid()]);
+        var keptLink = request.Participants.Single().DeliveryTargets.Single(link => link.DeliveryTargetId == kept);
+
+        request.Join(UserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(2), [kept, added, added]);
+
+        var links = request.Participants.Single().DeliveryTargets;
+        CollectionAssert.AreEquivalent(new[] { kept, added }, links.Select(link => link.DeliveryTargetId).ToArray());
+        Assert.IsTrue(links.Contains(keptLink));
     }
 
     /// <summary>
@@ -221,12 +237,12 @@ public sealed class BookRequestTests
     {
         var request = Create(RequestMediaType.Ebook);
         var targetId = Guid.NewGuid();
-        request.Join(UserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(1), targetId);
+        request.Join(UserId, [RequestMediaType.Ebook], null, CreatedAt.AddHours(1), [targetId]);
 
-        request.Join(UserId, [RequestMediaType.Audiobook], null, CreatedAt.AddHours(2), deliveryTargetId: null);
+        request.Join(UserId, [RequestMediaType.Audiobook], null, CreatedAt.AddHours(2), deliveryTargetIds: null);
 
         var participant = request.Participants.Single();
-        Assert.AreEqual(targetId, participant.DeliveryTargetId);
+        Assert.AreEqual(targetId, participant.DeliveryTargets.Single().DeliveryTargetId);
         Assert.IsTrue(participant.WantsEbook);
         Assert.IsTrue(participant.WantsAudiobook);
     }

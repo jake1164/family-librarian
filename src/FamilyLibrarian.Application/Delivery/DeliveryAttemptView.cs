@@ -36,12 +36,14 @@ public sealed record DeliveryAttemptView(
     bool Convert,
     DateTimeOffset? StartedAtUtc,
     string? CurrentTargetAddress,
-    bool? CurrentTargetEnabled)
+    bool? CurrentTargetEnabled,
+    string? KindleName,
+    bool KindleDeleted)
 {
-    public bool CanRetry => IsLatest && DeliveryRetryPolicy.CanAdminRetry(Status, ConfirmationStatus);
-    public DateTimeOffset? NextAutomaticRetryAtUtc => DeliveryRetryPolicy.NextAutomaticRetryAt(
+    public bool CanRetry => IsLatest && !KindleDeleted && DeliveryRetryPolicy.CanAdminRetry(Status, ConfirmationStatus);
+    public DateTimeOffset? NextAutomaticRetryAtUtc => KindleDeleted ? null : DeliveryRetryPolicy.NextAutomaticRetryAt(
         Status, IsRetryable, AttemptNumber, CompletedAtUtc, IsLatest);
-    public bool AutomaticRetriesExhausted => IsLatest && Status == DeliveryAttemptStatus.Failed &&
+    public bool AutomaticRetriesExhausted => IsLatest && !KindleDeleted && Status == DeliveryAttemptStatus.Failed &&
         IsRetryable && AttemptNumber >= DeliveryRetryPolicy.MaxAttempts;
 
     /// <summary>
@@ -50,7 +52,7 @@ public sealed record DeliveryAttemptView(
     /// user-reported non-arrival -- so an admin needs to look at it. Mirrors
     /// the trigger for <c>NotificationService.RecordDeliveryNeedsAttentionAsync</c>.
     /// </summary>
-    public bool NeedsAttention => IsLatest && (
+    public bool NeedsAttention => IsLatest && !KindleDeleted && (
         ConfirmationStatus == DeliveryConfirmationStatus.ReportedMissing ||
         Status == DeliveryAttemptStatus.SubmissionUnknown ||
         (Status == DeliveryAttemptStatus.Failed && (!IsRetryable || AttemptNumber >= DeliveryRetryPolicy.MaxAttempts)));

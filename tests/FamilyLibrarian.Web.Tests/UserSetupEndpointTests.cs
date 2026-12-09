@@ -29,11 +29,11 @@ public sealed class UserSetupEndpointTests
             "/api/v1/me/communications/matrix/"))!.IsAvailable);
         Assert.IsFalse((await client.GetFromJsonAsync<QuietHoursResponse>("/api/v1/me/quiet-hours/"))!.IsAvailable);
 
-        var added = await client.PutAsJsonAsync(
-            "/api/v1/me/delivery/kindle", new SetKindleAddressRequest("reader@kindle.example", null, true));
+        var added = await client.PostAsJsonAsync(
+            "/api/v1/me/delivery/kindle", new AddKindleRequest(null, "reader@kindle.example", true));
         Assert.AreEqual(HttpStatusCode.BadRequest, added.StatusCode);
         StringAssert.Contains(await added.Content.ReadAsStringAsync(), "An administrator needs to set up");
-        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/me/delivery/kindle")).StatusCode);
+        Assert.IsEmpty((await client.GetFromJsonAsync<DeliveryTargetResponse[]>("/api/v1/me/delivery/kindle"))!);
     }
 
     [TestMethod]

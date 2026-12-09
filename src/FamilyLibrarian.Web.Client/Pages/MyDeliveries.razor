@@ -32,7 +32,7 @@
             <MudStack Spacing="2">
                 <MudLink Href="@($"deliveries/{attempt.Id}")">@(attempt.BookTitle ?? "Book from your library")</MudLink>
                 <div><KindleStatusChip Status="@attempt.Status" ConfirmationStatus="@attempt.ConfirmationStatus" /></div>
-                <MudText Typo="Typo.caption">Attempt @attempt.AttemptNumber · @attempt.CreatedAtUtc.ToLocalTime().ToString("g")</MudText>
+                <MudText Typo="Typo.caption">@(attempt.KindleName is { } kindleName ? $"{kindleName} · " : string.Empty)Attempt @attempt.AttemptNumber · @attempt.CreatedAtUtc.ToLocalTime().ToString("g")</MudText>
                 @if (attempt.ConfirmedAtUtc is { } answered)
                 {
                     <MudText Typo="Typo.caption">Receipt answer updated @answered.ToLocalTime().ToString("g")</MudText>

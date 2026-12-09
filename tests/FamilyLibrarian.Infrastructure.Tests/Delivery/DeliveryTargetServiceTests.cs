@@ -7,8 +7,8 @@ using FamilyLibrarian.Domain.Delivery;
 namespace FamilyLibrarian.Infrastructure.Tests.Delivery;
 
 /// <summary>
-/// Ownership, concurrency, and the create-vs-correct behavior behind the
-/// ebook delivery (Kindle) settings page.
+/// Ownership, concurrency, naming, defaults and deletion behind the ebook
+/// delivery (Kindle) settings page.
 /// </summary>
 [TestClass]
 public sealed class DeliveryTargetServiceTests
@@ -18,45 +18,93 @@ public sealed class DeliveryTargetServiceTests
     private static readonly Guid OtherUser = Guid.NewGuid();
 
     [TestMethod]
-    public async Task SettingAnAddressForTheFirstTimeCreatesARow()
+    public async Task AddingAKindleCreatesAnEnabledRow()
     {
         var repository = new InMemoryDeliveryTargetRepository();
-        var service = Create(repository, Owner);
 
-        var result = await service.SetMyKindleAddressAsync(
-            "reader@kindle.com", expectedVersion: null, sendByDefault: true, CancellationToken.None);
+        var result = await AddAsync(Create(repository, Owner), "reader@kindle.com");
 
         Assert.AreEqual(SetKindleTargetOutcome.Success, result.Outcome);
         var stored = repository.Rows.Single();
         Assert.AreEqual(Owner, stored.UserId);
+        Assert.AreEqual("Kindle", stored.Name);
         Assert.AreEqual("reader@kindle.com", stored.Address);
         Assert.IsTrue(stored.IsEnabled);
         Assert.IsTrue(stored.SendByDefault);
     }
 
     [TestMethod]
-    public async Task SettingTheAddressASecondTimeCorrectsTheExistingRowInstead()
+    public async Task SeveralKindlesCanBeSavedWithTheirOwnNamesAndSeveralCanBeDefaults()
     {
         var repository = new InMemoryDeliveryTargetRepository();
         var service = Create(repository, Owner);
-        var first = await service.SetMyKindleAddressAsync("old@kindle.com", null, true, CancellationToken.None);
 
-        var second = await service.SetMyKindleAddressAsync(
-            "new@kindle.com", first.Target!.Version, false, CancellationToken.None);
+        await service.AddMyKindleAsync(null, "one@kindle.com", true, CancellationToken.None);
+        await service.AddMyKindleAsync(null, "two@kindle.com", true, CancellationToken.None);
+        await service.AddMyKindleAsync(" Phone ", "three@kindle.com", false, CancellationToken.None);
 
-        Assert.AreEqual(SetKindleTargetOutcome.Success, second.Outcome);
+        var mine = await service.ListMyKindlesAsync(CancellationToken.None);
+        Assert.AreEqual("Kindle, Kindle 2, Phone", string.Join(", ", mine.Select(kindle => kindle.Name).Order(StringComparer.Ordinal)));
+        Assert.AreEqual(2, mine.Count(kindle => kindle.SendByDefault));
+    }
+
+    [TestMethod]
+    public async Task TheSameAddressOrNameCannotBeSavedTwice()
+    {
+        var repository = new InMemoryDeliveryTargetRepository();
+        var service = Create(repository, Owner);
+        await service.AddMyKindleAsync("Phone", "reader@kindle.com", true, CancellationToken.None);
+
+        var sameAddress = await service.AddMyKindleAsync("Tablet", "Reader@Kindle.com", true, CancellationToken.None);
+        var sameName = await service.AddMyKindleAsync("phone", "other@kindle.com", true, CancellationToken.None);
+
+        Assert.AreEqual(SetKindleTargetOutcome.Invalid, sameAddress.Outcome);
+        Assert.AreEqual(SetKindleTargetOutcome.Invalid, sameName.Outcome);
         Assert.AreEqual(1, repository.Rows.Count);
-        Assert.AreEqual("new@kindle.com", repository.Rows.Single().Address);
-        Assert.IsFalse(repository.Rows.Single().SendByDefault);
+    }
+
+    [TestMethod]
+    public async Task TheNumberOfKindlesIsBounded()
+    {
+        var repository = new InMemoryDeliveryTargetRepository();
+        var service = Create(repository, Owner);
+        for (var number = 0; number < DeliveryTargetService.MaxKindlesPerUser; number++)
+        {
+            await AddAsync(service, $"reader{number}@kindle.com");
+        }
+
+        var result = await AddAsync(service, "one-more@kindle.com");
+
+        Assert.AreEqual(SetKindleTargetOutcome.Invalid, result.Outcome);
+        Assert.AreEqual(DeliveryTargetService.MaxKindlesPerUser, repository.Rows.Count);
+    }
+
+    [TestMethod]
+    public async Task ChangingOneKindleLeavesTheOthersAlone()
+    {
+        var repository = new InMemoryDeliveryTargetRepository();
+        var service = Create(repository, Owner);
+        var first = (await AddAsync(service, "first@kindle.com")).Target!;
+        var second = (await AddAsync(service, "second@kindle.com")).Target!;
+
+        var result = await service.UpdateMyKindleAsync(
+            second.Id, "Tablet", "new@kindle.com", second.Version, CancellationToken.None);
+        await service.SetMyKindleSendByDefaultAsync(second.Id, false, second.Version, CancellationToken.None);
+
+        Assert.AreEqual(SetKindleTargetOutcome.Success, result.Outcome);
+        Assert.AreEqual("first@kindle.com", first.Address);
+        Assert.IsTrue(first.SendByDefault);
+        Assert.AreEqual("new@kindle.com", second.Address);
+        Assert.AreEqual("Tablet", second.Name);
+        Assert.IsFalse(second.SendByDefault);
     }
 
     [TestMethod]
     public async Task AnInvalidEmailAddressIsRejectedBeforeAnyDatabaseWork()
     {
         var repository = new InMemoryDeliveryTargetRepository();
-        var service = Create(repository, Owner);
 
-        var result = await service.SetMyKindleAddressAsync("not-an-email", null, true, CancellationToken.None);
+        var result = await AddAsync(Create(repository, Owner), "not-an-email");
 
         Assert.AreEqual(SetKindleTargetOutcome.Invalid, result.Outcome);
         Assert.AreEqual(0, repository.Rows.Count);
@@ -66,65 +114,31 @@ public sealed class DeliveryTargetServiceTests
     public async Task AnAnonymousCallerRecordsNothing()
     {
         var repository = new InMemoryDeliveryTargetRepository();
-        var service = Create(repository, userId: null);
 
-        var result = await service.SetMyKindleAddressAsync("reader@kindle.com", null, true, CancellationToken.None);
+        var result = await AddAsync(Create(repository, userId: null), "reader@kindle.com");
 
         Assert.AreEqual(SetKindleTargetOutcome.Unauthenticated, result.Outcome);
         Assert.AreEqual(0, repository.Rows.Count);
     }
 
     [TestMethod]
-    public async Task ExpectingAVersionThatDoesNotExistYetIsAConflictNotABlindCreate()
-    {
-        var repository = new InMemoryDeliveryTargetRepository();
-        var service = Create(repository, Owner);
-
-        var result = await service.SetMyKindleAddressAsync(
-            "reader@kindle.com", expectedVersion: 1, sendByDefault: true, CancellationToken.None);
-
-        Assert.AreEqual(SetKindleTargetOutcome.Conflict, result.Outcome);
-        Assert.AreEqual(0, repository.Rows.Count);
-    }
-
-    [TestMethod]
-    public async Task AUserCannotSeeAnotherUsersTarget()
-    {
-        var repository = new InMemoryDeliveryTargetRepository();
-        repository.Seed(new DeliveryTarget(OtherUser, DeliveryTargetProvider.CwaKindleEmail, "Kindle", "them@kindle.com", Now));
-        var service = Create(repository, Owner);
-
-        var mine = await service.GetMyKindleTargetAsync(CancellationToken.None);
-
-        Assert.IsNull(mine);
-    }
-
-    [TestMethod]
-    public async Task AUserCannotCorrectAnotherUsersTargetAndItCreatesTheirOwnInstead()
+    public async Task AUserCannotSeeChangeOrDeleteAnotherUsersKindle()
     {
         var repository = new InMemoryDeliveryTargetRepository();
         var theirs = new DeliveryTarget(OtherUser, DeliveryTargetProvider.CwaKindleEmail, "Kindle", "them@kindle.com", Now);
         repository.Seed(theirs);
         var service = Create(repository, Owner);
 
-        // No expectedVersion supplied means "create", but a row already exists
-        // for CwaKindleEmail under a different user, so nothing should collide.
-        var result = await service.SetMyKindleAddressAsync("me@kindle.com", null, true, CancellationToken.None);
+        Assert.IsEmpty(await service.ListMyKindlesAsync(CancellationToken.None));
+        var updated = await service.UpdateMyKindleAsync(theirs.Id, null, "me@kindle.com", theirs.Version, CancellationToken.None);
+        var disabled = await service.SetMyKindleEnabledAsync(theirs.Id, false, theirs.Version, CancellationToken.None);
+        var deleted = await service.DeleteMyKindleAsync(theirs.Id, theirs.Version, CancellationToken.None);
 
-        Assert.AreEqual(SetKindleTargetOutcome.Success, result.Outcome);
-        Assert.AreEqual(2, repository.Rows.Count);
+        Assert.AreEqual(SetKindleTargetOutcome.NotFound, updated.Outcome);
+        Assert.AreEqual(SetKindleTargetOutcome.NotFound, disabled.Outcome);
+        Assert.AreEqual(SetKindleTargetOutcome.NotFound, deleted.Outcome);
         Assert.AreEqual("them@kindle.com", theirs.Address);
-    }
-
-    [TestMethod]
-    public async Task EnablingRequiresAnExistingTarget()
-    {
-        var repository = new InMemoryDeliveryTargetRepository();
-        var service = Create(repository, Owner);
-
-        var result = await service.SetMyKindleEnabledAsync(false, expectedVersion: 0, CancellationToken.None);
-
-        Assert.AreEqual(SetKindleTargetOutcome.NotFound, result.Outcome);
+        Assert.IsTrue(theirs.IsEnabled);
     }
 
     [TestMethod]
@@ -132,25 +146,48 @@ public sealed class DeliveryTargetServiceTests
     {
         var repository = new InMemoryDeliveryTargetRepository();
         var service = Create(repository, Owner);
-        var created = await service.SetMyKindleAddressAsync("reader@kindle.com", null, true, CancellationToken.None);
+        var created = (await AddAsync(service, "reader@kindle.com")).Target!;
 
-        var disabled = await service.SetMyKindleEnabledAsync(false, created.Target!.Version, CancellationToken.None);
+        var disabled = await service.SetMyKindleEnabledAsync(created.Id, false, created.Version, CancellationToken.None);
 
         Assert.AreEqual(SetKindleTargetOutcome.Success, disabled.Outcome);
         Assert.IsFalse(disabled.Target!.IsEnabled);
     }
 
     [TestMethod]
-    public async Task DisablingWithAStaleVersionIsAConflict()
+    public async Task AStaleVersionIsAConflictForEveryChange()
     {
         var repository = new InMemoryDeliveryTargetRepository();
         var service = Create(repository, Owner);
-        var created = await service.SetMyKindleAddressAsync("reader@kindle.com", null, true, CancellationToken.None);
+        var created = (await AddAsync(service, "reader@kindle.com")).Target!;
+        var stale = created.Version + 1;
 
-        var result = await service.SetMyKindleEnabledAsync(false, created.Target!.Version + 1, CancellationToken.None);
+        var disabled = await service.SetMyKindleEnabledAsync(created.Id, false, stale, CancellationToken.None);
+        var updated = await service.UpdateMyKindleAsync(created.Id, null, "new@kindle.com", stale, CancellationToken.None);
+        var deleted = await service.DeleteMyKindleAsync(created.Id, stale, CancellationToken.None);
 
-        Assert.AreEqual(SetKindleTargetOutcome.Conflict, result.Outcome);
-        Assert.IsTrue(repository.Rows.Single().IsEnabled);
+        Assert.AreEqual(SetKindleTargetOutcome.Conflict, disabled.Outcome);
+        Assert.AreEqual(SetKindleTargetOutcome.Conflict, updated.Outcome);
+        Assert.AreEqual(SetKindleTargetOutcome.Conflict, deleted.Outcome);
+        Assert.IsTrue(created.IsEnabled);
+        Assert.AreEqual("reader@kindle.com", created.Address);
+    }
+
+    [TestMethod]
+    public async Task ADeletedKindleIsGoneErasedAndItsAddressCanBeAddedAgain()
+    {
+        var repository = new InMemoryDeliveryTargetRepository();
+        var service = Create(repository, Owner);
+        var created = (await AddAsync(service, "reader@kindle.com")).Target!;
+
+        var result = await service.DeleteMyKindleAsync(created.Id, created.Version, CancellationToken.None);
+
+        Assert.AreEqual(SetKindleTargetOutcome.Success, result.Outcome);
+        Assert.IsEmpty(await service.ListMyKindlesAsync(CancellationToken.None));
+        Assert.AreEqual(string.Empty, created.Address);
+        Assert.AreEqual(SetKindleTargetOutcome.NotFound,
+            (await service.SetMyKindleEnabledAsync(created.Id, true, created.Version, CancellationToken.None)).Outcome);
+        Assert.AreEqual(SetKindleTargetOutcome.Success, (await AddAsync(service, "reader@kindle.com")).Outcome);
     }
 
     [TestMethod]
@@ -195,7 +232,7 @@ public sealed class DeliveryTargetServiceTests
         var repository = new InMemoryDeliveryTargetRepository();
         var service = Create(repository, Owner, providers: [UnavailableProvider()]);
 
-        var result = await service.SetMyKindleAddressAsync("reader@kindle.com", null, true, CancellationToken.None);
+        var result = await AddAsync(service, "reader@kindle.com");
 
         Assert.AreEqual(SetKindleTargetOutcome.Invalid, result.Outcome);
         Assert.AreEqual(DeliveryTargetService.DeliveryUnavailableMessage, result.Error);
@@ -203,19 +240,19 @@ public sealed class DeliveryTargetServiceTests
     }
 
     [TestMethod]
-    public async Task AnExistingKindleStaysEditableAfterTheDeliveryServiceIsRemoved()
+    public async Task AnExistingKindleStaysEditableAndDeletableAfterTheDeliveryServiceIsRemoved()
     {
         var repository = new InMemoryDeliveryTargetRepository();
-        var created = await Create(repository, Owner)
-            .SetMyKindleAddressAsync("old@kindle.com", null, true, CancellationToken.None);
+        var created = (await AddAsync(Create(repository, Owner), "old@kindle.com")).Target!;
         var service = Create(repository, Owner, providers: [UnavailableProvider()]);
 
-        var updated = await service.SetMyKindleAddressAsync(
-            "new@kindle.com", created.Target!.Version, true, CancellationToken.None);
-        var disabled = await service.SetMyKindleEnabledAsync(false, updated.Target!.Version, CancellationToken.None);
+        var updated = await service.UpdateMyKindleAsync(created.Id, null, "new@kindle.com", created.Version, CancellationToken.None);
+        var disabled = await service.SetMyKindleEnabledAsync(created.Id, false, created.Version, CancellationToken.None);
+        var deleted = await service.DeleteMyKindleAsync(created.Id, created.Version, CancellationToken.None);
 
         Assert.AreEqual(SetKindleTargetOutcome.Success, updated.Outcome);
         Assert.AreEqual(SetKindleTargetOutcome.Success, disabled.Outcome);
+        Assert.AreEqual(SetKindleTargetOutcome.Success, deleted.Outcome);
     }
 
     [TestMethod]
@@ -231,19 +268,17 @@ public sealed class DeliveryTargetServiceTests
     }
 
     [TestMethod]
-    public async Task AdminCanSetTheAddressForAUserWhoHasNoneYet()
+    public async Task AKindleAnAdminAddsIsADefaultOnlyWhenItIsTheAccountsFirst()
     {
         var repository = new InMemoryDeliveryTargetRepository();
         var service = Create(repository, Owner);
 
-        var result = await service.AdminSetKindleAddressAsync(
-            OtherUser, "them@kindle.com", expectedVersion: null, CancellationToken.None);
+        var first = await service.AdminAddKindleAsync(OtherUser, null, "them@kindle.com", CancellationToken.None);
+        var second = await service.AdminAddKindleAsync(OtherUser, null, "also@kindle.com", CancellationToken.None);
 
-        Assert.AreEqual(SetKindleTargetOutcome.Success, result.Outcome);
-        var stored = repository.Rows.Single();
-        Assert.AreEqual(OtherUser, stored.UserId);
-        Assert.AreEqual("them@kindle.com", stored.Address);
-        Assert.IsTrue(stored.SendByDefault, "Admin address creation still defaults SendByDefault, matching self-service creation.");
+        Assert.AreEqual(OtherUser, first.Target!.UserId);
+        Assert.IsTrue(first.Target.SendByDefault);
+        Assert.IsFalse(second.Target!.SendByDefault);
     }
 
     [TestMethod]
@@ -251,10 +286,10 @@ public sealed class DeliveryTargetServiceTests
     {
         var repository = new InMemoryDeliveryTargetRepository();
         var service = Create(repository, Owner);
-        var mine = await service.SetMyKindleAddressAsync("old@kindle.com", null, sendByDefault: false, CancellationToken.None);
+        var mine = (await service.AddMyKindleAsync(null, "old@kindle.com", false, CancellationToken.None)).Target!;
 
-        var result = await service.AdminSetKindleAddressAsync(
-            Owner, "new@kindle.com", mine.Target!.Version, CancellationToken.None);
+        var result = await service.AdminUpdateKindleAsync(
+            Owner, mine.Id, null, "new@kindle.com", mine.Version, CancellationToken.None);
 
         Assert.AreEqual(SetKindleTargetOutcome.Success, result.Outcome);
         Assert.AreEqual("new@kindle.com", repository.Rows.Single().Address);
@@ -262,46 +297,50 @@ public sealed class DeliveryTargetServiceTests
     }
 
     [TestMethod]
-    public async Task AdminSettingAStaleVersionIsAConflict()
+    public async Task AdminCanDisableAndDeleteAUsersKindle()
     {
         var repository = new InMemoryDeliveryTargetRepository();
         var service = Create(repository, Owner);
-        var mine = await service.SetMyKindleAddressAsync("old@kindle.com", null, true, CancellationToken.None);
+        var mine = (await AddAsync(service, "reader@kindle.com")).Target!;
 
-        var result = await service.AdminSetKindleAddressAsync(
-            Owner, "new@kindle.com", mine.Target!.Version + 1, CancellationToken.None);
+        var disabled = await service.AdminSetKindleEnabledAsync(Owner, mine.Id, false, mine.Version, CancellationToken.None);
+        var deleted = await service.AdminDeleteKindleAsync(Owner, mine.Id, mine.Version, CancellationToken.None);
 
-        Assert.AreEqual(SetKindleTargetOutcome.Conflict, result.Outcome);
-        Assert.AreEqual("old@kindle.com", repository.Rows.Single().Address);
+        Assert.AreEqual(SetKindleTargetOutcome.Success, disabled.Outcome);
+        Assert.AreEqual(SetKindleTargetOutcome.Success, deleted.Outcome);
+        Assert.IsTrue(mine.IsDeleted);
     }
 
     [TestMethod]
-    public async Task AdminCanDisableAUsersTarget()
+    public async Task AdminActionsNeedTheKindleToBelongToTheNamedAccount()
     {
         var repository = new InMemoryDeliveryTargetRepository();
         var service = Create(repository, Owner);
-        var mine = await service.SetMyKindleAddressAsync("reader@kindle.com", null, true, CancellationToken.None);
+        var mine = (await AddAsync(service, "reader@kindle.com")).Target!;
 
-        var result = await service.AdminSetKindleEnabledAsync(Owner, false, mine.Target!.Version, CancellationToken.None);
+        var result = await service.AdminDeleteKindleAsync(OtherUser, mine.Id, mine.Version, CancellationToken.None);
 
-        Assert.AreEqual(SetKindleTargetOutcome.Success, result.Outcome);
-        Assert.IsFalse(result.Target!.IsEnabled);
+        Assert.AreEqual(SetKindleTargetOutcome.NotFound, result.Outcome);
+        Assert.IsFalse(mine.IsDeleted);
     }
 
     [TestMethod]
-    public async Task AdminListingKindleTargetsReturnsEveryUsersTargetKeyedByUserId()
+    public async Task AdminListingKindleTargetsGroupsEveryUsersKindlesByUserId()
     {
         var repository = new InMemoryDeliveryTargetRepository();
         repository.Seed(new DeliveryTarget(Owner, DeliveryTargetProvider.CwaKindleEmail, "Kindle", "mine@kindle.com", Now));
+        repository.Seed(new DeliveryTarget(Owner, DeliveryTargetProvider.CwaKindleEmail, "Phone", "phone@kindle.com", Now));
         repository.Seed(new DeliveryTarget(OtherUser, DeliveryTargetProvider.CwaKindleEmail, "Kindle", "theirs@kindle.com", Now));
         var service = Create(repository, Owner);
 
         var all = await service.AdminListKindleTargetsAsync(CancellationToken.None);
 
-        Assert.AreEqual(2, all.Count);
-        Assert.AreEqual("mine@kindle.com", all[Owner].Address);
-        Assert.AreEqual("theirs@kindle.com", all[OtherUser].Address);
+        Assert.AreEqual(2, all[Owner].Count());
+        Assert.AreEqual("theirs@kindle.com", all[OtherUser].Single().Address);
     }
+
+    private static Task<SetKindleTargetResult> AddAsync(DeliveryTargetService service, string address) =>
+        service.AddMyKindleAsync(null, address, true, CancellationToken.None);
 
     private static DeliveryTargetService Create(
         IDeliveryTargetRepository repository, Guid? userId, IEnumerable<IEbookDeliveryProvider>? providers = null) =>
@@ -349,11 +388,13 @@ public sealed class DeliveryTargetServiceTests
             Task.FromResult(Rows.SingleOrDefault(row => row.Id == id));
 
         public Task<IReadOnlyList<DeliveryTarget>> ListForUserAsync(Guid userId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<DeliveryTarget>>(
-                Rows.Where(row => row.UserId == userId).ToArray());
+            Task.FromResult<IReadOnlyList<DeliveryTarget>>(Rows.Where(row => row.UserId == userId && !row.IsDeleted).ToArray());
+
+        public Task<IReadOnlyList<DeliveryTarget>> ListForUserWithDeletedAsync(Guid userId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<DeliveryTarget>>(Rows.Where(row => row.UserId == userId).ToArray());
 
         public Task<IReadOnlyList<DeliveryTarget>> ListAllAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<DeliveryTarget>>(Rows.ToArray());
+            Task.FromResult<IReadOnlyList<DeliveryTarget>>(Rows.Where(row => !row.IsDeleted).ToArray());
 
         public void Add(DeliveryTarget target) => Rows.Add(target);
 

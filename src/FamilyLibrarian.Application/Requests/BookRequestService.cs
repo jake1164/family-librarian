@@ -68,7 +68,7 @@ public sealed class BookRequestService(
         CancellationToken cancellationToken,
         string? versionKind = null,
         string? versionDetails = null,
-        Guid? deliveryTargetId = null)
+        IReadOnlyList<Guid>? deliveryTargetIds = null)
     {
         ArgumentNullException.ThrowIfNull(mediaTypes);
 
@@ -89,20 +89,29 @@ public sealed class BookRequestService(
                 $"A note may not exceed {BookRequest.MaxNoteLength} characters.");
         }
 
-        if (deliveryTargetId is not null)
+        var chosenKindles = deliveryTargetIds?.Distinct().ToArray() ?? [];
+        if (chosenKindles.Length > 0)
         {
             if (!requestedFormats.Contains(RequestMediaType.Ebook))
             {
                 return CreateBookRequestResult.Invalid("Kindle delivery requires the ebook format.");
             }
 
-            var target = await deliveryTargets.FindAsync(deliveryTargetId.Value, cancellationToken);
-            if (target is null || target.UserId != userId || !target.IsEnabled)
+            if (chosenKindles.Length > DeliveryTargetService.MaxKindlesPerUser)
             {
-                // Reported the same as any other bad input rather than distinguishing
-                // "not yours" from "disabled" -- neither should leak another user's
-                // delivery-target existence.
                 return CreateBookRequestResult.Invalid("That Kindle delivery target is not available.");
+            }
+
+            foreach (var chosen in chosenKindles)
+            {
+                var target = await deliveryTargets.FindAsync(chosen, cancellationToken);
+                if (target is null || target.UserId != userId || !target.IsEnabled)
+                {
+                    // Reported the same as any other bad input rather than distinguishing
+                    // "not yours" from "disabled" -- neither should leak another user's
+                    // delivery-target existence.
+                    return CreateBookRequestResult.Invalid("That Kindle delivery target is not available.");
+                }
             }
         }
 
@@ -172,14 +181,14 @@ public sealed class BookRequestService(
 
                 if (shared is not null)
                 {
-                    shared.Join(userId, requestedFormats, note, clock.UtcNow, deliveryTargetId);
+                    shared.Join(userId, requestedFormats, note, clock.UtcNow, chosenKindles);
                     ChargeNewFormats(userId, shared, accepted);
                     await repository.SaveChangesAsync(token);
                     var joined = await repository.FindViewAsync(shared.Id, userId, token);
                     return CreateBookRequestResult.Created(joined!);
                 }
 
-                var request = new BookRequest(userId, workId, requestedFormats, note, clock.UtcNow, deliveryTargetId);
+                var request = new BookRequest(userId, workId, requestedFormats, note, clock.UtcNow, chosenKindles);
                 if (isVersionRequest)
                     request.RequireVersionReview(versionKind!, versionDetails!, userId, clock.UtcNow);
                 repository.AddRequest(request);
@@ -272,7 +281,8 @@ public sealed class BookRequestService(
                     request.TransitionTo(RequestStatus.PendingAcquisition, userId, reason, clock.UtcNow);
                     shared = request;
                 }
-                shared.Join(userId, formats, participant.Note, clock.UtcNow, participant.DeliveryTargetId);
+                shared.Join(userId, formats, participant.Note, clock.UtcNow,
+                    participant.DeliveryTargets.Select(link => link.DeliveryTargetId).ToArray());
                 ChargeNewFormats(userId, shared, added);
                 requestId = shared.Id;
             }

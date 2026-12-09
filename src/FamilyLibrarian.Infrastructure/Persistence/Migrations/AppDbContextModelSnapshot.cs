@@ -3293,9 +3293,9 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Status", "IsRetryable", "CompletedAtUtc");
 
-                    b.HasIndex(new[] { "RequestId", "UserId" }, "InitialRequestDelivery")
+                    b.HasIndex(new[] { "RequestId", "UserId", "DeliveryTargetId" }, "InitialRequestDelivery")
                         .IsUnique()
-                        .HasDatabaseName("ux_delivery_request_user")
+                        .HasDatabaseName("ux_delivery_request_user_target")
                         .HasFilter("request_id IS NOT NULL AND attempt_number = 1");
 
                     b.ToTable("delivery_attempts", "delivery");
@@ -3317,9 +3317,9 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
 
-                    b.Property<bool>("IsDefault")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_default");
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at_utc");
 
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("boolean")
@@ -5266,10 +5266,6 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
 
-                    b.Property<Guid?>("DeliveryTargetId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("delivery_target_id");
-
                     b.Property<DateTimeOffset>("JoinedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("joined_at_utc");
@@ -5292,8 +5288,6 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnName("withdrawn_at_utc");
 
                     b.HasKey("RequestId", "UserId");
-
-                    b.HasIndex("DeliveryTargetId");
 
                     b.HasIndex("UserId");
 
@@ -6810,11 +6804,6 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("FamilyLibrarian.Domain.Requests.RequestParticipant", b =>
                 {
-                    b.HasOne("FamilyLibrarian.Domain.Delivery.DeliveryTarget", null)
-                        .WithMany()
-                        .HasForeignKey("DeliveryTargetId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
                     b.HasOne("FamilyLibrarian.Domain.Requests.BookRequest", null)
                         .WithMany("Participants")
                         .HasForeignKey("RequestId")
@@ -6826,6 +6815,38 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.OwnsMany("FamilyLibrarian.Domain.Requests.ParticipantDeliveryTarget", "DeliveryTargets", b1 =>
+                        {
+                            b1.Property<Guid>("RequestId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("request_id");
+
+                            b1.Property<Guid>("UserId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("user_id");
+
+                            b1.Property<Guid>("DeliveryTargetId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("delivery_target_id");
+
+                            b1.HasKey("RequestId", "UserId", "DeliveryTargetId");
+
+                            b1.HasIndex("DeliveryTargetId");
+
+                            b1.ToTable("request_participant_delivery_targets", "requests");
+
+                            b1.HasOne("FamilyLibrarian.Domain.Delivery.DeliveryTarget", null)
+                                .WithMany()
+                                .HasForeignKey("DeliveryTargetId")
+                                .OnDelete(DeleteBehavior.Restrict)
+                                .IsRequired();
+
+                            b1.WithOwner()
+                                .HasForeignKey("RequestId", "UserId");
+                        });
+
+                    b.Navigation("DeliveryTargets");
                 });
 
             modelBuilder.Entity("FamilyLibrarian.Domain.Requests.RequestReviewCandidate", b =>

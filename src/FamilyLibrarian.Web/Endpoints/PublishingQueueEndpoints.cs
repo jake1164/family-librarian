@@ -205,5 +205,7 @@ internal static class PublishingQueueEndpoints
         view.Convert,
         view.StartedAtUtc,
         view.CurrentTargetAddress,
-        view.CurrentTargetEnabled);
+        view.CurrentTargetEnabled,
+        view.KindleName,
+        view.KindleDeleted);
 }

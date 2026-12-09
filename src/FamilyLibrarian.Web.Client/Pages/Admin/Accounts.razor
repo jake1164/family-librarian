@@ -13,7 +13,7 @@
    requires the Admin policy and an anti-forgery token. *@
 
 <PageTitle>Family accounts · Family Librarian</PageTitle>
-<SettingsDraftGuard IsDirty="@((resettingAccountId is not null && (!string.IsNullOrEmpty(resetPassword) || !string.IsNullOrEmpty(resetConfirmPassword))) || (kindleEditingAccountId is { } accountId && (kindleAddress ?? string.Empty) != (accounts.FirstOrDefault(account => account.Id == accountId)?.Kindle?.Address ?? string.Empty)))" />
+<SettingsDraftGuard IsDirty="@((resettingAccountId is not null && (!string.IsNullOrEmpty(resetPassword) || !string.IsNullOrEmpty(resetConfirmPassword))) || HasUnsavedKindle)" />
 
 <MudStack Spacing="4">
     <div>
@@ -101,21 +101,40 @@
                         </MudText>
 
                         <MudDivider Class="my-1" />
-                        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
-                            <MudText Typo="Typo.body2">Kindle:</MudText>
-                            @if (account.Kindle is { } kindle)
-                            {
+                        @if (account.Kindles.Count == 0)
+                        {
+                            <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+                                <MudText Typo="Typo.body2">Kindle:</MudText>
+                                <MudChip T="string" Size="Size.Small" Color="Color.Default">Not set up</MudChip>
+                            </MudStack>
+                        }
+                        @foreach (var kindle in account.Kindles)
+                        {
+                            <MudStack @key="kindle.Id" Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap"
+                                      data-kindle-id="@kindle.Id">
+                                <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">@kindle.Name:</MudText>
                                 <MudChip T="string" Size="Size.Small"
                                          Color="@(kindle.IsEnabled ? Color.Success : Color.Warning)">
                                     @(kindle.IsEnabled ? "Enabled" : "Disabled")
                                 </MudChip>
-                                <MudText Typo="Typo.body2" Class="font-monospace">@kindle.Address</MudText>
-                            }
-                            else
-                            {
-                                <MudChip T="string" Size="Size.Small" Color="Color.Default">Not set up</MudChip>
-                            }
-                        </MudStack>
+                                <MudText Typo="Typo.body2" Class="font-monospace" Style="overflow-wrap: anywhere;">@kindle.Address</MudText>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@isBusy"
+                                           aria-label="@($"Change {kindle.Name} for {account.Email}")"
+                                           OnClick="() => StartKindleEdit(account, kindle)">
+                                    Change
+                                </MudButton>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@isBusy"
+                                           aria-label="@($"{(kindle.IsEnabled ? "Disable" : "Enable")} {kindle.Name} for {account.Email}")"
+                                           OnClick="() => SetAccountKindleEnabledAsync(account, kindle, !kindle.IsEnabled)">
+                                    @(kindle.IsEnabled ? "Disable" : "Enable")
+                                </MudButton>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Error" Disabled="@isBusy"
+                                           aria-label="@($"Delete {kindle.Name} for {account.Email}")"
+                                           OnClick="() => DeleteAccountKindleAsync(account, kindle)">
+                                    Delete
+                                </MudButton>
+                            </MudStack>
+                        }
 
                         @if (allowances.TryGetValue(account.Id, out var allowance))
                         {
@@ -126,6 +145,11 @@
 
                         @if (kindleEditingAccountId == account.Id)
                         {
+                            <MudTextField Immediate="true" @bind-Value="kindleName"
+                                          Label="Kindle name (optional)"
+                                          Variant="Variant.Outlined"
+                                          MaxLength="128"
+                                          Disabled="@isBusy" />
                             <MudTextField Immediate="true" @bind-Value="kindleAddress"
                                           Label="Kindle email address"
                                           Variant="Variant.Outlined"
@@ -202,8 +226,8 @@
                     @if (kindleEditingAccountId == account.Id)
                     {
                         <MudButton Variant="Variant.Text" Color="Color.Primary" Disabled="@isBusy"
-                                   OnClick="() => ConfirmSetKindleAddressAsync(account)">
-                            Save Kindle email
+                                   OnClick="() => ConfirmSaveKindleAsync(account)">
+                            Save Kindle
                         </MudButton>
                         <MudButton Variant="Variant.Text" Disabled="@isBusy"
                                    OnClick="CancelKindleEdit">
@@ -213,16 +237,9 @@
                     else
                     {
                         <MudButton Variant="Variant.Text" Disabled="@isBusy"
-                                   OnClick="() => StartKindleEdit(account)">
-                            @(account.Kindle is null ? "Set Kindle email" : "Change Kindle email")
+                                   OnClick="() => StartKindleEdit(account, null)">
+                            Add Kindle
                         </MudButton>
-                        @if (account.Kindle is { } editableKindle)
-                        {
-                            <MudButton Variant="Variant.Text" Disabled="@isBusy"
-                                       OnClick="() => SetAccountKindleEnabledAsync(account, editableKindle, !editableKindle.IsEnabled)">
-                                @(editableKindle.IsEnabled ? "Disable Kindle" : "Enable Kindle")
-                            </MudButton>
-                        }
                     }
                 </MudCardActions>
             </MudCard>
@@ -279,6 +296,8 @@
     private string resetConfirmPassword = string.Empty;
     private string? resetErrorMessage;
     private Guid? kindleEditingAccountId;
+    private KindleDeliverySummaryResponse? editingKindle;
+    private string kindleName = string.Empty;
     private string kindleAddress = string.Empty;
     private string? kindleErrorMessage;
 
@@ -443,33 +462,45 @@
         }
     }
 
-    private void StartKindleEdit(FamilyAccountResponse account)
+    private bool HasUnsavedKindle =>
+        kindleEditingAccountId is not null &&
+        ((kindleName ?? string.Empty) != (editingKindle?.Name ?? string.Empty) ||
+         (kindleAddress ?? string.Empty) != (editingKindle?.Address ?? string.Empty));
+
+    /// <param name="kindle">The Kindle being changed, or <see langword="null"/> to add one.</param>
+    private void StartKindleEdit(FamilyAccountResponse account, KindleDeliverySummaryResponse? kindle)
     {
         kindleEditingAccountId = account.Id;
-        kindleAddress = account.Kindle?.Address ?? string.Empty;
+        editingKindle = kindle;
+        kindleName = kindle?.Name ?? string.Empty;
+        kindleAddress = kindle?.Address ?? string.Empty;
         kindleErrorMessage = null;
     }
 
     private void CancelKindleEdit()
     {
         kindleEditingAccountId = null;
+        editingKindle = null;
+        kindleName = string.Empty;
         kindleAddress = string.Empty;
         kindleErrorMessage = null;
     }
 
-    private async Task ConfirmSetKindleAddressAsync(FamilyAccountResponse account)
+    private async Task ConfirmSaveKindleAsync(FamilyAccountResponse account)
     {
         kindleErrorMessage = null;
         isBusy = true;
 
         try
         {
-            var outcome = await AccountsApi.SetAccountKindleAddressAsync(
-                account.Id, kindleAddress, account.Kindle?.Version);
+            var outcome = editingKindle is { } kindle
+                ? await AccountsApi.UpdateAccountKindleAsync(
+                    account.Id, kindle.Id, kindleName, kindleAddress, kindle.Version)
+                : await AccountsApi.AddAccountKindleAsync(account.Id, kindleName, kindleAddress);
             if (outcome.Succeeded)
             {
-                kindleEditingAccountId = null;
-                Snackbar.Add($"Kindle email saved for {account.Email}.", Severity.Success);
+                CancelKindleEdit();
+                Snackbar.Add($"Kindle saved for {account.Email}.", Severity.Success);
                 await LoadAsync();
             }
             else
@@ -490,7 +521,27 @@
     private Task SetAccountKindleEnabledAsync(
         FamilyAccountResponse account, KindleDeliverySummaryResponse kindle, bool enabled) =>
         RunAsync(async () =>
-            (await AccountsApi.SetAccountKindleEnabledAsync(account.Id, enabled, kindle.Version)).Error);
+            (await AccountsApi.SetAccountKindleEnabledAsync(account.Id, kindle.Id, enabled, kindle.Version)).Error);
+
+    private async Task DeleteAccountKindleAsync(FamilyAccountResponse account, KindleDeliverySummaryResponse kindle)
+    {
+        if (!await Dialogs.ConfirmRemovalAsync(
+                $"Delete {kindle.Name} for {account.Email}?",
+                "Its address is erased and nothing more is sent to it, including requests still waiting. " +
+                "Delivery history is kept.",
+                "Delete"))
+        {
+            return;
+        }
+
+        if (editingKindle?.Id == kindle.Id)
+        {
+            CancelKindleEdit();
+        }
+
+        await RunAsync(async () =>
+            (await AccountsApi.DeleteAccountKindleAsync(account.Id, kindle.Id, kindle.Version)).Error);
+    }
 
     private async Task RevokeAsync(InvitationResponse invitation)
     {

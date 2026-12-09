@@ -1,0 +1,52 @@
+@using FamilyLibrarian.Contracts.Delivery
+
+@* Which of the user's enabled Kindles a book should go to. One Kindle is a single yes/no; several are listed by name. *@
+@if (Kindles.Count == 1)
+{
+    <MudCheckBox T="bool" Value="@Selected.Contains(Kindles[0].Id)"
+                 ValueChanged="@(chosen => ToggleAsync(Kindles[0].Id, chosen))"
+                 Label="@SingleLabel" Disabled="@Disabled" />
+}
+else
+{
+    <fieldset class="pa-0 kindle-choices" style="border: 0; min-width: 0;">
+        <legend class="mud-typography mud-typography-body2">@Legend</legend>
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2">
+            @foreach (var kindle in Kindles)
+            {
+                <MudCheckBox @key="kindle.Id" T="bool" Value="@Selected.Contains(kindle.Id)"
+                             ValueChanged="@(chosen => ToggleAsync(kindle.Id, chosen))"
+                             Label="@kindle.Name" Disabled="@Disabled" />
+            }
+        </MudStack>
+    </fieldset>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<DeliveryTargetResponse> Kindles { get; set; } = [];
+
+    /// <summary>Changed in place; <see cref="SelectedChanged"/> tells the page to redraw.</summary>
+    [Parameter, EditorRequired] public HashSet<Guid> Selected { get; set; } = [];
+
+    [Parameter] public EventCallback SelectedChanged { get; set; }
+
+    [Parameter] public string SingleLabel { get; set; } = "Send to my Kindle when ready";
+
+    [Parameter] public string Legend { get; set; } = "Send to these Kindles when ready";
+
+    [Parameter] public bool Disabled { get; set; }
+
+    private Task ToggleAsync(Guid id, bool chosen)
+    {
+        if (chosen)
+        {
+            Selected.Add(id);
+        }
+        else
+        {
+            Selected.Remove(id);
+        }
+
+        return SelectedChanged.InvokeAsync();
+    }
+}

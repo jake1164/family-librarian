@@ -322,7 +322,7 @@ public sealed class RequestRepository(
         // Independent of the format-progress lookups below (a Kindle delivery
         // attempt can exist -- and this needs to keep showing it -- even once
         // its request has no outstanding formats left).
-        var kindleDeliveries = await LoadKindleDeliveriesAsync(requests, cancellationToken);
+        var kindleDeliveries = await LoadKindleDeliveriesAsync(requests, viewerId, cancellationToken);
         var needsReview = await LoadNeedsReviewAsync(requests, viewerId, cancellationToken);
         requests = ApplyNeedsReview(requests, needsReview);
 
@@ -510,42 +510,41 @@ public sealed class RequestRepository(
     }
 
     /// <summary>
-    /// The viewer's own most recent Kindle delivery attempt per request, keyed
-    /// by <c>RequestId</c>. Matched by <c>(RequestId, DeliveryTargetId)</c> --
-    /// <see cref="BookRequestView.DeliveryTargetId"/> is already viewer-scoped
-    /// (set by <see cref="ProjectViews"/>), and a <see cref="DeliveryTarget"/>
-    /// belongs to exactly one user, so this never leaks another participant's
-    /// delivery status on a shared request.
+    /// The viewer's own most recent attempt for each Kindle a request was sent
+    /// to, keyed by <c>RequestId</c>. Filtered by the viewer, so another
+    /// participant's delivery status on a shared request never shows.
     /// </summary>
-    private async Task<IReadOnlyDictionary<Guid, RequestKindleDeliveryView>> LoadKindleDeliveriesAsync(
-        IReadOnlyList<BookRequestView> requests, CancellationToken cancellationToken)
+    private async Task<IReadOnlyDictionary<Guid, IReadOnlyList<RequestKindleDeliveryView>>> LoadKindleDeliveriesAsync(
+        IReadOnlyList<BookRequestView> requests, Guid? viewerId, CancellationToken cancellationToken)
     {
-        var targetByRequest = requests
-            .Where(request => request.DeliveryTargetId.HasValue)
-            .ToDictionary(request => request.Id, request => request.DeliveryTargetId!.Value);
-        if (targetByRequest.Count == 0)
+        if (viewerId is not { } userId || requests.Count == 0)
         {
-            return new Dictionary<Guid, RequestKindleDeliveryView>();
+            return new Dictionary<Guid, IReadOnlyList<RequestKindleDeliveryView>>();
         }
 
-        var requestIds = targetByRequest.Keys.ToArray();
-        var attempts = await database.DeliveryAttempts
-            .AsNoTracking()
-            .Where(attempt => attempt.RequestId != null && requestIds.Contains(attempt.RequestId!.Value))
-            .OrderByDescending(attempt => attempt.AttemptNumber)
-            .Select(attempt => new KindleDeliveryProgressRow(
-                attempt.RequestId!.Value, attempt.DeliveryTargetId, attempt.Id, attempt.Status,
-                attempt.FailureReason, attempt.AttemptNumber, attempt.ConfirmationStatus))
+        var requestIds = requests.Select(request => request.Id).ToArray();
+        var attempts = await (
+                from attempt in database.DeliveryAttempts.AsNoTracking()
+                join target in database.DeliveryTargets.AsNoTracking() on attempt.DeliveryTargetId equals target.Id
+                where attempt.UserId == userId && attempt.RequestId != null && requestIds.Contains(attempt.RequestId!.Value)
+                select new KindleDeliveryProgressRow(
+                    attempt.RequestId!.Value, attempt.DeliveryTargetId, attempt.Id, attempt.Status,
+                    attempt.FailureReason, attempt.AttemptNumber, attempt.ConfirmationStatus,
+                    target.Name, target.DeletedAtUtc != null, target.CreatedAtUtc))
             .ToArrayAsync(cancellationToken);
 
         return attempts
-            .Where(attempt => targetByRequest[attempt.RequestId] == attempt.DeliveryTargetId)
             .GroupBy(attempt => attempt.RequestId)
             .ToDictionary(
                 group => group.Key,
-                group => new RequestKindleDeliveryView(
-                    group.First().AttemptId, group.First().Status, group.First().FailureReason,
-                    group.First().AttemptNumber, group.First().ConfirmationStatus));
+                group => (IReadOnlyList<RequestKindleDeliveryView>)group
+                    .GroupBy(attempt => attempt.DeliveryTargetId)
+                    .Select(kindle => kindle.MaxBy(attempt => attempt.AttemptNumber)!)
+                    .OrderBy(attempt => attempt.KindleAddedAtUtc).ThenBy(attempt => attempt.DeliveryTargetId)
+                    .Select(attempt => new RequestKindleDeliveryView(
+                        attempt.AttemptId, attempt.Status, attempt.FailureReason,
+                        attempt.AttemptNumber, attempt.ConfirmationStatus, attempt.KindleName, attempt.KindleDeleted))
+                    .ToArray());
     }
 
     /// <summary>
@@ -596,12 +595,13 @@ public sealed class RequestRepository(
         };
 
     private static IReadOnlyList<BookRequestView> ApplyKindleDeliveries(
-        IReadOnlyList<BookRequestView> requests, IReadOnlyDictionary<Guid, RequestKindleDeliveryView> deliveries) =>
+        IReadOnlyList<BookRequestView> requests,
+        IReadOnlyDictionary<Guid, IReadOnlyList<RequestKindleDeliveryView>> deliveries) =>
         deliveries.Count == 0
             ? requests
             : requests
-                .Select(request => deliveries.TryGetValue(request.Id, out var kindle)
-                    ? request with { KindleDelivery = kindle }
+                .Select(request => deliveries.TryGetValue(request.Id, out var kindles)
+                    ? request with { KindleDeliveries = kindles }
                     : request)
                 .ToArray();
 
@@ -791,7 +791,11 @@ public sealed class RequestRepository(
             request.VersionKind,
             request.VersionDetails,
             request.Participants.Where(participant => participant.UserId == userId)
-                .Select(participant => participant.DeliveryTargetId).FirstOrDefault());
+                .SelectMany(participant => participant.DeliveryTargets)
+                .Where(link => database.DeliveryTargets.Any(target =>
+                    target.Id == link.DeliveryTargetId && target.DeletedAtUtc == null))
+                .Select(link => link.DeliveryTargetId)
+                .ToList());
 
     /// <summary>
     /// The queue projection explicitly joins the Identity user. This association
@@ -886,7 +890,8 @@ public sealed class RequestRepository(
 
     private sealed record KindleDeliveryProgressRow(
         Guid RequestId, Guid DeliveryTargetId, Guid AttemptId, DeliveryAttemptStatus Status,
-        string? FailureReason, int AttemptNumber, DeliveryConfirmationStatus ConfirmationStatus);
+        string? FailureReason, int AttemptNumber, DeliveryConfirmationStatus ConfirmationStatus,
+        string KindleName, bool KindleDeleted, DateTimeOffset KindleAddedAtUtc);
 
     private sealed record RequestReviewCandidateRow(
         Guid RequestId, Guid CandidateId, string Title, string? Author, string? Language, string? Details, bool ReleaseOnlyIdentity, string ProviderId);

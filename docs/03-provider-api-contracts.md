@@ -1254,10 +1254,17 @@ malformed or unrecognized acknowledgements after dispatch return
 See [domain workflows](02-domain-workflows.md#deliveryattempt-implemented-2026-09-09--cwa-send-to-kindle-only)
 for recovery and attempt history.
 
+The caller's own Kindles are listed by `GET /api/v1/me/delivery/kindle` (an
+array), added with `POST`, and changed or removed under `/{targetId}`; changes
+and `DELETE` carry the row version. Administrators have the matching routes under
+`/api/v1/admin/accounts/{userId}/delivery/kindle`. Request creation and
+send-existing accept `deliveryTargetIds`; without it, send-existing uses the
+default Kindles, or the only one.
+
 The host exposes owner-scoped `GET /api/v1/me/delivery/kindle/attempts` and
 `GET /api/v1/me/delivery/kindle/attempts/{id}` with explicit DTOs; another owner's
-ID returns 404. Send-existing responses include `attemptId` when work was
-created. Retry and receipt changes remain cookie-authenticated, anti-forgery
+ID returns 404. Send-existing responses include `attemptId` and `attemptIds`
+when work was created. Retry and receipt changes remain cookie-authenticated, anti-forgery
 protected POST actions. The admin publishing queue exposes receipt and retry
 policy data, while the personal projection omits other users' identity and all
 credentials. Live messages carry invalidation topics only.

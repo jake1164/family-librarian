@@ -1003,7 +1003,12 @@ visibility. The actual shape differs from this forward design:
 - `DeliveryTarget` has no `ProviderType`/`ConfigurationReference` fields —
   today it only models one provider (`CwaKindleEmail`), so those were not
   needed yet. Its real fields are `Id`, `UserId`, `Provider`, `Name`,
-  `Address`, `IsEnabled`, `SendByDefault`, `IsDefault`, plus timestamps/`Version`.
+  `Address`, `IsEnabled`, `SendByDefault`, `DeletedAtUtc`, plus timestamps/`Version`.
+- A user may have up to ten Kindles (one per device or app), and any number of
+  them may be a default (`SendByDefault`). A request or an existing-book send
+  can go to several; each gets its own `DeliveryAttempt`. Deleting a Kindle
+  erases its address and stops further sends, keeping only the row and name that
+  delivery history refers to.
 - `DeliveryAttempt` has no `Method` field and none of `AwaitingDevice`,
   `SubmittedToAmazon`, `Delivered`, or `UserReportedMissing` below — those
   belong to the still-unimplemented `DirectDevice`/`BrowserDownload` methods

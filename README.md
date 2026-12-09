@@ -184,7 +184,8 @@ people see the right addresses and sign-in steps.
 Administrators enable **Settings → Publishing → Send to Kindle through CWA**
 and complete its setup guide, including CWA's outgoing mail and the family
 sender instructions. Kindle delivery has its own switch and sign-in status,
-separate from ebook publishing and OPDS. Members configure **Ebook delivery**, then opt in on an ebook
+separate from ebook publishing and OPDS. Members add each of their Kindle devices or apps under
+**Ebook delivery**, mark which receive books by default, then opt in on an ebook
 request or choose **Send to Kindle** for a book already in the library.
 **My Kindle deliveries** includes both paths, receipt confirmation, failures,
 and retry history. Receipt notifications link to the particular attempt.

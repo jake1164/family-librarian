@@ -189,7 +189,9 @@ public sealed record DeliveryAttemptResponse(
     bool Convert,
     DateTimeOffset? StartedAtUtc,
     string? CurrentTargetAddress,
-    bool? CurrentTargetEnabled);
+    bool? CurrentTargetEnabled,
+    string? KindleName = null,
+    bool KindleDeleted = false);
 
 public sealed record PublishingQueueResponse(
     IReadOnlyList<LibraryImportResponse> LibraryImports,

@@ -119,7 +119,7 @@ public sealed class PublishingHistoryIndex(AppDbContext database) : IPublishingH
         var attempts = database.DeliveryAttempts
             .Where(attempt => !database.DeliveryAttempts.Any(later => later.DeliveryId == attempt.DeliveryId &&
                 later.AttemptNumber > attempt.AttemptNumber))
-            .Where(KindleResolution.IsResolved);
+            .Where(KindleResolution.IsResolved(database.DeliveryTargets));
         attempts = status switch
         {
             PublishingHistoryStatuses.Received => attempts.Where(attempt =>

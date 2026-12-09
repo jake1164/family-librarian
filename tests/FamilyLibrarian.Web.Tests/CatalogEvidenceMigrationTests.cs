@@ -57,7 +57,8 @@ public sealed class CatalogEvidenceMigrationTests
         "providers.provider_catalogs", "conversation.settings", "communications.setup_guidance_settings",
         "acquisition.charges", "acquisition.control_settings", "acquisition.user_allowances",
         "acquisition.supervised_searches", "acquisition.provider_job_events",
-        "providers.browser_link_settings", "providers.browser_network_settings"
+        "providers.browser_link_settings", "providers.browser_network_settings",
+        "requests.request_participant_delivery_targets"
     ];
 
     /// <summary>
@@ -76,6 +77,10 @@ public sealed class CatalogEvidenceMigrationTests
         ["requests.request_status_history"] = ["is_note"],
         ["providers.external_providers"] = ["fallback_search_enabled", "inconclusive_source_grace_minutes"]
     };
+
+    /// <summary>Columns that a newer migration drops. Reversing brings them back, empty here, on the older side only.</summary>
+    private static readonly (string Table, string[] Columns) DroppedByLaterMigrations =
+        ("requests.request_participants", ["delivery_target_id"]);
 
     [TestMethod]
     public async Task EveryPreExistingValueSurvivesTheMigrationItsReversalAndItsReapplication()
@@ -110,7 +115,7 @@ public sealed class CatalogEvidenceMigrationTests
         }
 
         var older = await DumpAsync(connection);
-        AssertSameRows(StripAdded(before), older, "after Down");
+        AssertSameRows(StripAdded(before), Strip(older, DroppedByLaterMigrations), "after Down");
 
         // Reapply: identical to the starting point, with every new column NULL and both new tables empty.
         await database.Database.MigrateAsync();

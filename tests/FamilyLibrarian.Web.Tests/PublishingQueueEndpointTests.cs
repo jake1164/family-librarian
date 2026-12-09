@@ -623,7 +623,7 @@ public sealed class PublishingQueueEndpointTests
     }
 
     [TestMethod]
-    public async Task ARequesterSeesTheirKindleDeliveryStatusOnceTheEbookIsSent()
+    public async Task ARequesterSeesADeliveryPerChosenKindleAndDeletingOneKeepsItsHistory()
     {
         var fixture = WebTestFixture.Require(_fixture);
         await using var factory = new FamilyLibrarianAppFactory(
@@ -642,11 +642,8 @@ public sealed class PublishingQueueEndpointTests
 
         await ConfigureCwaAsync(client);
 
-        var kindleSet = await client.PutAsJsonAsync(
-            "/api/v1/me/delivery/kindle", new SetKindleAddressRequest("reader@kindle.example", null, true));
-        Assert.AreEqual(HttpStatusCode.OK, kindleSet.StatusCode);
-        var target = await kindleSet.Content.ReadFromJsonAsync<DeliveryTargetResponse>();
-        Assert.IsNotNull(target);
+        var target = await SetKindleTargetAsync(client, "reader@kindle.example");
+        var tablet = await SetKindleTargetAsync(client, "tablet@kindle.example");
 
         var resolve = await client.PostAsync("/api/v1/catalog/candidates/demo/the-hobbit/resolve", content: null);
         resolve.EnsureSuccessStatusCode();
@@ -660,11 +657,11 @@ public sealed class PublishingQueueEndpointTests
         // match once manual-import needs to verify the just-published file.
         var created = await client.PostAsJsonAsync(
             "/api/v1/requests/",
-            new CreateBookRequestRequest(workId, ["Ebook"], null, false, false, DeliveryTargetId: target.Id));
+            new CreateBookRequestRequest(workId, ["Ebook"], null, false, false, DeliveryTargetIds: [target.Id, tablet.Id]));
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
         var request = await created.Content.ReadFromJsonAsync<BookRequestResponse>();
         Assert.IsNotNull(request);
-        Assert.AreEqual(target.Id, request.DeliveryTargetId);
+        CollectionAssert.AreEquivalent(new[] { target.Id, tablet.Id }, request.DeliveryTargetIds!.ToArray());
         var formatId = request.Formats.Single().FormatId;
 
         var catalogClient = (DeterministicCatalogClient)factory.Services.GetRequiredService<ICwaCatalogClient>();
@@ -675,8 +672,18 @@ public sealed class PublishingQueueEndpointTests
         var mine = await client.GetFromJsonAsync<BookRequestListResponse>("/api/v1/me/requests");
         Assert.IsNotNull(mine);
         var updated = mine.Active.Concat(mine.History).Single(item => item.Id == request.Id);
-        Assert.IsNotNull(updated.KindleDelivery, "The request should show a Kindle delivery status.");
-        Assert.AreEqual("Submitted", updated.KindleDelivery!.Status);
+        Assert.IsNotNull(updated.KindleDeliveries, "The request should show a Kindle delivery status.");
+        Assert.HasCount(2, updated.KindleDeliveries!);
+        Assert.IsTrue(updated.KindleDeliveries!.All(delivery => delivery.Status == "Submitted" && !delivery.KindleDeleted));
+
+        var removed = await client.DeleteAsync($"/api/v1/me/delivery/kindle/{tablet.Id}?expectedVersion={tablet.Version}");
+        Assert.AreEqual(HttpStatusCode.NoContent, removed.StatusCode);
+
+        var after = await client.GetFromJsonAsync<BookRequestListResponse>("/api/v1/me/requests");
+        var history = after!.Active.Concat(after.History).Single(item => item.Id == request.Id);
+        Assert.AreEqual(target.Id, history.DeliveryTargetIds!.Single());
+        Assert.HasCount(2, history.KindleDeliveries!);
+        Assert.AreEqual(tablet.Name, history.KindleDeliveries!.Single(delivery => delivery.KindleDeleted).KindleName);
     }
 
     /// <summary>
@@ -721,13 +728,13 @@ public sealed class PublishingQueueEndpointTests
         var workId = await fixture.CopyWorkForTestAsync(work.Id);
 
         var createdA = await userA.PostAsJsonAsync("/api/v1/requests/",
-            new CreateBookRequestRequest(workId, ["Ebook"], null, false, false, DeliveryTargetId: targetA.Id));
+            new CreateBookRequestRequest(workId, ["Ebook"], null, false, false, DeliveryTargetIds: [targetA.Id]));
         Assert.AreEqual(HttpStatusCode.Created, createdA.StatusCode);
         var requestA = await createdA.Content.ReadFromJsonAsync<BookRequestResponse>();
         Assert.IsNotNull(requestA);
 
         var createdB = await userB.PostAsJsonAsync("/api/v1/requests/",
-            new CreateBookRequestRequest(workId, ["Ebook"], null, false, false, DeliveryTargetId: targetB.Id));
+            new CreateBookRequestRequest(workId, ["Ebook"], null, false, false, DeliveryTargetIds: [targetB.Id]));
         Assert.AreEqual(HttpStatusCode.Created, createdB.StatusCode);
         var requestB = await createdB.Content.ReadFromJsonAsync<BookRequestResponse>();
         Assert.IsNotNull(requestB);
@@ -794,7 +801,7 @@ public sealed class PublishingQueueEndpointTests
         var workId = await fixture.CopyWorkForTestAsync(work.Id);
 
         var createdA = await userA.PostAsJsonAsync("/api/v1/requests/",
-            new CreateBookRequestRequest(workId, ["Ebook"], null, false, false, DeliveryTargetId: targetA.Id));
+            new CreateBookRequestRequest(workId, ["Ebook"], null, false, false, DeliveryTargetIds: [targetA.Id]));
         Assert.AreEqual(HttpStatusCode.Created, createdA.StatusCode);
         var requestA = await createdA.Content.ReadFromJsonAsync<BookRequestResponse>();
         Assert.IsNotNull(requestA);
@@ -824,36 +831,26 @@ public sealed class PublishingQueueEndpointTests
     }
 
     /// <summary>
-    /// Idempotent create-or-correct: the shared class-level fixture persists
-    /// data across tests in this class, so a fixed identity (e.g. the admin
-    /// account, reused as "User A" across these tests) may already have a
-    /// target from an earlier test -- a bare create would then 409.
+    /// The shared class-level fixture persists data across tests in this class, so a fixed identity (e.g. the admin
+    /// account, reused as "User A") may already have this Kindle from an earlier test: reuse it, enabled.
     /// </summary>
     private static async Task<DeliveryTargetResponse> SetKindleTargetAsync(HttpClient client, string address)
     {
-        var existing = await client.GetAsync("/api/v1/me/delivery/kindle");
-        uint? expectedVersion = null;
-        if (existing.StatusCode == HttpStatusCode.OK)
+        var saved = await client.GetFromJsonAsync<DeliveryTargetResponse[]>("/api/v1/me/delivery/kindle");
+        var target = saved!.SingleOrDefault(kindle => kindle.Address == address);
+        if (target is null)
         {
-            var current = await existing.Content.ReadFromJsonAsync<DeliveryTargetResponse>();
-            Assert.IsNotNull(current);
-            if (current.Address == address && current.IsEnabled)
-            {
-                return current;
-            }
-            expectedVersion = current.Version;
+            var added = await client.PostAsJsonAsync(
+                "/api/v1/me/delivery/kindle", new AddKindleRequest(null, address, true));
+            Assert.AreEqual(HttpStatusCode.OK, added.StatusCode);
+            target = await added.Content.ReadFromJsonAsync<DeliveryTargetResponse>();
         }
 
-        var response = await client.PutAsJsonAsync(
-            "/api/v1/me/delivery/kindle", new SetKindleAddressRequest(address, expectedVersion, true));
-        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-        var target = await response.Content.ReadFromJsonAsync<DeliveryTargetResponse>();
         Assert.IsNotNull(target);
-
         if (!target.IsEnabled)
         {
             var enabled = await client.PutAsJsonAsync(
-                "/api/v1/me/delivery/kindle/enabled", new SetKindleEnabledRequest(true, target.Version));
+                $"/api/v1/me/delivery/kindle/{target.Id}/enabled", new SetKindleEnabledRequest(true, target.Version));
             Assert.AreEqual(HttpStatusCode.OK, enabled.StatusCode);
             target = await enabled.Content.ReadFromJsonAsync<DeliveryTargetResponse>();
             Assert.IsNotNull(target);
