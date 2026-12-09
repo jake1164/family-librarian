@@ -10,10 +10,9 @@ namespace FamilyLibrarian.Contracts.Requests;
 /// <param name="ConfirmOwned">
 /// Legacy ownership confirmation flag. It cannot bypass required version details.
 /// </param>
-/// <param name="DeliveryTargetId">
-/// The caller's own, enabled <c>DeliveryTarget</c> to send the ebook to once
-/// ready (e.g. "send to my Kindle"), or <see langword="null"/> for no delivery.
-/// Requires "Ebook" among <see cref="Formats"/>.
+/// <param name="DeliveryTargetIds">
+/// The caller's own, enabled Kindles to send the ebook to once ready, or
+/// <see langword="null"/> for no delivery. Requires "Ebook" among <see cref="Formats"/>.
 /// </param>
 public sealed record CreateBookRequestRequest(
     Guid WorkId,
@@ -23,7 +22,7 @@ public sealed record CreateBookRequestRequest(
     bool ConfirmOwned,
     string? VersionKind = null,
     string? VersionDetails = null,
-    Guid? DeliveryTargetId = null);
+    IReadOnlyList<Guid>? DeliveryTargetIds = null);
 
 public sealed record ChangeBookRequestStatusRequest(
     string Status,
@@ -54,11 +53,11 @@ public sealed record BookRequestResponse(
     bool RequiresManualFulfillment = false,
     string? VersionKind = null,
     string? VersionDetails = null,
-    Guid? DeliveryTargetId = null,
-    KindleDeliveryResponse? KindleDelivery = null,
+    IReadOnlyList<Guid>? DeliveryTargetIds = null,
+    IReadOnlyList<KindleDeliveryResponse>? KindleDeliveries = null,
     NeedsReviewResponse? NeedsReview = null);
 
-/// <summary>The viewer's own most recent Kindle delivery attempt for this request.</summary>
+/// <summary>The viewer's own most recent delivery attempt to one Kindle for this request.</summary>
 /// <param name="ConfirmationStatus">
 /// "Unconfirmed", "Confirmed", or "ReportedMissing" -- only meaningful when
 /// <paramref name="Status"/> is "Submitted" (KINDLE-7).
@@ -68,7 +67,9 @@ public sealed record KindleDeliveryResponse(
     string Status,
     string? FailureReason,
     int AttemptNumber,
-    string ConfirmationStatus = "Unconfirmed");
+    string ConfirmationStatus = "Unconfirmed",
+    string? KindleName = null,
+    bool KindleDeleted = false);
 
 /// <summary>
 /// SELFSERV-1: present only for a "PreferenceAmbiguity" review -- the

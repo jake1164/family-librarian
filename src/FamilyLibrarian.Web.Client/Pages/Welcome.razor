@@ -118,6 +118,9 @@ else
                         }
                         <MudCheckBox T="bool" @bind-Value="sendByDefault" Disabled="@busy"
                                      Label="Send to my Kindle by default when I request an ebook" />
+                        <MudText Typo="Typo.caption">
+                            Read on more than one device? Add the others later in Settings, under Ebook delivery.
+                        </MudText>
                         @if (kindleError is not null)
                         {
                             <MudAlert Severity="Severity.Error">@kindleError</MudAlert>
@@ -190,7 +193,8 @@ else
     private string savedKindleAddress = string.Empty;
     private bool sendByDefault = true;
     private bool savedSendByDefault = true;
-    private uint? kindleVersion;
+    private Guid? kindleId;
+    private uint kindleVersion;
     private string? kindleError;
 
     private bool KindleDirty =>
@@ -221,10 +225,11 @@ else
             }
 
             messagingConnected = overview.Steps.Any(step => step.Step == SetupStepNames.Messaging && step.IsSet);
+            // The wizard works with the first Kindle; further ones are managed in Ebook delivery settings.
             if (pages.Contains(SetupStepNames.Kindle) &&
-                await DeliveryTargets.GetMyKindleTargetAsync() is { } target)
+                (await DeliveryTargets.ListMyKindlesAsync()) is [var target, ..])
             {
-                ApplyKindle(target.Address, target.SendByDefault, target.Version);
+                ApplyKindle(target);
             }
 
             if (!overview.WizardSeen)
@@ -294,12 +299,31 @@ else
         }
         : skipped.Contains(page) ? "skipped" : "not set up";
 
-    private void ApplyKindle(string address, bool byDefault, uint version)
+    private void ApplyKindle(FamilyLibrarian.Contracts.Delivery.DeliveryTargetResponse target)
     {
         kindleSaved = true;
-        kindleAddress = savedKindleAddress = address;
-        sendByDefault = savedSendByDefault = byDefault;
-        kindleVersion = version;
+        kindleId = target.Id;
+        kindleAddress = savedKindleAddress = target.Address;
+        sendByDefault = savedSendByDefault = target.SendByDefault;
+        kindleVersion = target.Version;
+    }
+
+    private async Task<SetKindleTargetOutcome> StoreKindleAsync()
+    {
+        if (kindleId is not { } id)
+        {
+            return await DeliveryTargets.AddKindleAsync(null, kindleAddress, sendByDefault);
+        }
+
+        var result = await DeliveryTargets.UpdateKindleAsync(id, null, kindleAddress, kindleVersion);
+        if (result.Target is not { } updated || updated.SendByDefault == sendByDefault)
+        {
+            return result;
+        }
+
+        // If only the default fails, a second try starts from the version the address save left.
+        kindleVersion = updated.Version;
+        return await DeliveryTargets.SetKindleSendByDefaultAsync(id, sendByDefault, updated.Version);
     }
 
     private void MessagingChanged(FamilyLibrarian.Contracts.Communications.MatrixLinkStatusResponse status)
@@ -314,14 +338,14 @@ else
         kindleError = null;
         try
         {
-            var result = await DeliveryTargets.SetKindleAddressAsync(kindleAddress, kindleVersion, sendByDefault);
+            var result = await StoreKindleAsync();
             if (!result.Succeeded || result.Target is not { } target)
             {
                 kindleError = result.Error;
                 return;
             }
 
-            ApplyKindle(target.Address, target.SendByDefault, target.Version);
+            ApplyKindle(target);
             // If only the progress fails, the address stays saved and Continue tries the progress again.
             if (await RecordCompletedAsync(SetupStepNames.Kindle))
             {

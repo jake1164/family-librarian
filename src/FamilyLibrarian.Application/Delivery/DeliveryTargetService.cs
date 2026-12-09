@@ -18,11 +18,8 @@ namespace FamilyLibrarian.Application.Delivery;
 /// calling them are already <c>RequireAuthorization("Admin")</c>, so ownership
 /// is deliberately not re-checked here.
 /// <para>
-/// Beta scope keeps this to exactly one <see cref="DeliveryTargetProvider.CwaKindleEmail"/>
-/// target per user. <see cref="DeliveryTarget"/> itself is not limited to one
-/// per user -- nothing in this service exposes creating a second yet; see
-/// docs/01-product-architecture-spec.md §15 for the future multi-target
-/// direction.
+/// A user may have several Kindles. Deleting one keeps an erased row for
+/// delivery history; deleted rows are not reachable through this service.
 /// </para>
 /// </remarks>
 public sealed class DeliveryTargetService(
@@ -33,6 +30,11 @@ public sealed class DeliveryTargetService(
     IClock clock)
 {
     private const string CwaProviderId = "cwa";
+
+    public const int MaxKindlesPerUser = 10;
+
+    /// <summary>The name of a Kindle saved without one.</summary>
+    public const string DefaultName = "Kindle";
 
     /// <summary>Shown to any signed-in user, so it names who can fix it rather than which settings are missing.</summary>
     public const string DeliveryUnavailableMessage =
@@ -46,21 +48,15 @@ public sealed class DeliveryTargetService(
     public async Task<bool> IsKindleDeliveryAvailableAsync(CancellationToken cancellationToken) =>
         FindDeliveryProvider() is { } provider && await provider.CanDeliverAsync(cancellationToken);
 
-    public async Task<DeliveryTarget?> GetMyKindleTargetAsync(CancellationToken cancellationToken) =>
+    public async Task<IReadOnlyList<DeliveryTarget>> ListMyKindlesAsync(CancellationToken cancellationToken) =>
         currentUser.UserId is { } userId
-            ? await FindKindleTargetAsync(userId, cancellationToken)
-            : null;
+            ? await ListKindlesAsync(userId, cancellationToken)
+            : [];
 
-    /// <param name="expectedVersion">
-    /// <see langword="null"/> when adding a Kindle address for the first time;
-    /// the row's current <c>Version</c> when correcting it, read from a prior
-    /// <see cref="GetMyKindleTargetAsync"/>. A stale or missing value where one
-    /// was required answers <see cref="SetKindleTargetOutcome.Conflict"/>
-    /// rather than silently overwriting a change the caller has not seen.
-    /// </param>
-    public async Task<SetKindleTargetResult> SetMyKindleAddressAsync(
+    /// <param name="name">Blank picks the next free "Kindle" name.</param>
+    public async Task<SetKindleTargetResult> AddMyKindleAsync(
+        string? name,
         string address,
-        uint? expectedVersion,
         bool sendByDefault,
         CancellationToken cancellationToken)
     {
@@ -69,49 +65,53 @@ public sealed class DeliveryTargetService(
             return SetKindleTargetResult.Unauthenticated();
         }
 
-        if (!TryNormalizeEmail(address, out var normalized, out var error))
+        // Only adding is refused. Saved Kindles stay editable if the service is
+        // later removed, so their owner is never stuck with them.
+        if (!await IsKindleDeliveryAvailableAsync(cancellationToken))
         {
-            return SetKindleTargetResult.Invalid(error);
+            return SetKindleTargetResult.Invalid(DeliveryUnavailableMessage);
         }
 
-        var existing = await FindKindleTargetAsync(userId, cancellationToken);
-        if (existing is null)
-        {
-            if (expectedVersion is not null)
-            {
-                // The client's expectedVersion came from a row that is gone now
-                // (removed from another tab, say) -- not a blind create.
-                return SetKindleTargetResult.Conflict();
-            }
-
-            // Only adding is refused. An existing address stays editable if the
-            // service is later removed, so its owner is never stuck with it.
-            if (!await IsKindleDeliveryAvailableAsync(cancellationToken))
-            {
-                return SetKindleTargetResult.Invalid(DeliveryUnavailableMessage);
-            }
-
-            var created = new DeliveryTarget(
-                userId, DeliveryTargetProvider.CwaKindleEmail, "Kindle", normalized, clock.UtcNow);
-            created.SetSendByDefault(sendByDefault, clock.UtcNow);
-            repository.Add(created);
-            await repository.SaveChangesAsync(cancellationToken);
-            return SetKindleTargetResult.Success(created);
-        }
-
-        if (existing.Version != expectedVersion)
-        {
-            return SetKindleTargetResult.Conflict();
-        }
-
-        existing.UpdateAddress(normalized, clock.UtcNow);
-        existing.SetSendByDefault(sendByDefault, clock.UtcNow);
-        await repository.SaveChangesAsync(cancellationToken);
-        return SetKindleTargetResult.Success(existing);
+        return await AddAsync(userId, name, address, _ => sendByDefault, cancellationToken);
     }
 
+    /// <param name="expectedVersion">
+    /// The row's current <c>Version</c>, read from <see cref="ListMyKindlesAsync"/>.
+    /// A stale value answers <see cref="SetKindleTargetOutcome.Conflict"/>
+    /// rather than silently overwriting a change the caller has not seen.
+    /// </param>
+    public async Task<SetKindleTargetResult> UpdateMyKindleAsync(
+        Guid targetId,
+        string? name,
+        string address,
+        uint expectedVersion,
+        CancellationToken cancellationToken) =>
+        currentUser.UserId is { } userId
+            ? await UpdateAsync(userId, targetId, name, address, expectedVersion, cancellationToken)
+            : SetKindleTargetResult.Unauthenticated();
+
+    public async Task<SetKindleTargetResult> SetMyKindleSendByDefaultAsync(
+        Guid targetId,
+        bool sendByDefault,
+        uint expectedVersion,
+        CancellationToken cancellationToken) =>
+        currentUser.UserId is { } userId
+            ? await ChangeAsync(userId, targetId, expectedVersion,
+                target => target.SetSendByDefault(sendByDefault, clock.UtcNow), cancellationToken)
+            : SetKindleTargetResult.Unauthenticated();
+
     public async Task<SetKindleTargetResult> SetMyKindleEnabledAsync(
+        Guid targetId,
         bool enabled,
+        uint expectedVersion,
+        CancellationToken cancellationToken) =>
+        currentUser.UserId is { } userId
+            ? await ChangeAsync(userId, targetId, expectedVersion,
+                target => target.SetEnabled(enabled, clock.UtcNow), cancellationToken)
+            : SetKindleTargetResult.Unauthenticated();
+
+    public async Task<SetKindleTargetResult> DeleteMyKindleAsync(
+        Guid targetId,
         uint expectedVersion,
         CancellationToken cancellationToken)
     {
@@ -120,20 +120,14 @@ public sealed class DeliveryTargetService(
             return SetKindleTargetResult.Unauthenticated();
         }
 
-        var existing = await FindKindleTargetAsync(userId, cancellationToken);
-        if (existing is null)
+        var result = await ChangeAsync(userId, targetId, expectedVersion,
+            target => target.Delete(clock.UtcNow), cancellationToken);
+        if (result.Target is { } deleted)
         {
-            return SetKindleTargetResult.NotFound();
+            await WriteAuditAsync(AuditActions.DeliveryTargetDeleted, deleted, cancellationToken);
         }
 
-        if (existing.Version != expectedVersion)
-        {
-            return SetKindleTargetResult.Conflict();
-        }
-
-        existing.SetEnabled(enabled, clock.UtcNow);
-        await repository.SaveChangesAsync(cancellationToken);
-        return SetKindleTargetResult.Success(existing);
+        return result;
     }
 
     /// <summary>
@@ -160,94 +154,94 @@ public sealed class DeliveryTargetService(
         return new TestKindleDeliveryResult(outcome.Succeeded, outcome.Message);
     }
 
-    /// <summary>
-    /// The admin accounts page's Kindle column: every user's <see cref="DeliveryTargetProvider.CwaKindleEmail"/>
-    /// target, keyed by <see cref="DeliveryTarget.UserId"/> (at most one per user, per the beta scope note above).
-    /// </summary>
-    public async Task<IReadOnlyDictionary<Guid, DeliveryTarget>> AdminListKindleTargetsAsync(
+    /// <summary>The admin accounts page's Kindle list: every user's Kindles, keyed by <see cref="DeliveryTarget.UserId"/>.</summary>
+    public async Task<ILookup<Guid, DeliveryTarget>> AdminListKindleTargetsAsync(
         CancellationToken cancellationToken)
     {
         var all = await repository.ListAllAsync(cancellationToken);
         return all
             .Where(target => target.Provider == DeliveryTargetProvider.CwaKindleEmail)
-            .ToDictionary(target => target.UserId);
+            .ToLookup(target => target.UserId);
     }
 
     /// <summary>
-    /// The admin accounts page's "set/change Kindle email" action. Mirrors
-    /// <see cref="SetMyKindleAddressAsync"/>'s create-vs-correct/concurrency
-    /// behavior, but never touches <see cref="DeliveryTarget.SendByDefault"/> --
-    /// that is the account owner's own request-time preference, not something
-    /// an administrator setting the address on their behalf should decide.
+    /// The admin accounts page's "add Kindle" action. The account's first Kindle
+    /// is a default, as it would be if its owner added it; a further one is not,
+    /// because choosing where books go is the owner's own preference.
     /// </summary>
-    public async Task<SetKindleTargetResult> AdminSetKindleAddressAsync(
+    public async Task<SetKindleTargetResult> AdminAddKindleAsync(
         Guid userId,
+        string? name,
         string address,
-        uint? expectedVersion,
         CancellationToken cancellationToken)
     {
-        if (!TryNormalizeEmail(address, out var normalized, out var error))
+        var result = await AddAsync(userId, name, address, existing => existing == 0, cancellationToken);
+        if (result.Target is { } created)
         {
-            return SetKindleTargetResult.Invalid(error);
+            await WriteAuditAsync(AuditActions.DeliveryTargetAdminAddressChanged, created, cancellationToken);
         }
 
-        var existing = await FindKindleTargetAsync(userId, cancellationToken);
-        if (existing is null)
-        {
-            if (expectedVersion is not null)
-            {
-                return SetKindleTargetResult.Conflict();
-            }
-
-            var created = new DeliveryTarget(
-                userId, DeliveryTargetProvider.CwaKindleEmail, "Kindle", normalized, clock.UtcNow);
-            repository.Add(created);
-            await repository.SaveChangesAsync(cancellationToken);
-            await WriteAdminAuditAsync(AuditActions.DeliveryTargetAdminAddressChanged, created, cancellationToken);
-            return SetKindleTargetResult.Success(created);
-        }
-
-        if (existing.Version != expectedVersion)
-        {
-            return SetKindleTargetResult.Conflict();
-        }
-
-        existing.UpdateAddress(normalized, clock.UtcNow);
-        await repository.SaveChangesAsync(cancellationToken);
-        await WriteAdminAuditAsync(AuditActions.DeliveryTargetAdminAddressChanged, existing, cancellationToken);
-        return SetKindleTargetResult.Success(existing);
+        return result;
     }
 
-    /// <summary>The admin accounts page's enable/disable toggle. Mirrors <see cref="SetMyKindleEnabledAsync"/>.</summary>
+    /// <summary>Never touches <see cref="DeliveryTarget.SendByDefault"/>, which stays the account owner's choice.</summary>
+    public async Task<SetKindleTargetResult> AdminUpdateKindleAsync(
+        Guid userId,
+        Guid targetId,
+        string? name,
+        string address,
+        uint expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        var result = await UpdateAsync(userId, targetId, name, address, expectedVersion, cancellationToken);
+        if (result.Target is { } updated)
+        {
+            await WriteAuditAsync(AuditActions.DeliveryTargetAdminAddressChanged, updated, cancellationToken);
+        }
+
+        return result;
+    }
+
+    /// <summary>The admin accounts page's enable/disable action. Mirrors <see cref="SetMyKindleEnabledAsync"/>.</summary>
     public async Task<SetKindleTargetResult> AdminSetKindleEnabledAsync(
         Guid userId,
+        Guid targetId,
         bool enabled,
         uint expectedVersion,
         CancellationToken cancellationToken)
     {
-        var existing = await FindKindleTargetAsync(userId, cancellationToken);
-        if (existing is null)
+        var result = await ChangeAsync(userId, targetId, expectedVersion,
+            target => target.SetEnabled(enabled, clock.UtcNow), cancellationToken);
+        if (result.Target is { } changed)
         {
-            return SetKindleTargetResult.NotFound();
+            await WriteAuditAsync(AuditActions.DeliveryTargetAdminEnabledChanged, changed, cancellationToken);
         }
 
-        if (existing.Version != expectedVersion)
+        return result;
+    }
+
+    public async Task<SetKindleTargetResult> AdminDeleteKindleAsync(
+        Guid userId,
+        Guid targetId,
+        uint expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        var result = await ChangeAsync(userId, targetId, expectedVersion,
+            target => target.Delete(clock.UtcNow), cancellationToken);
+        if (result.Target is { } deleted)
         {
-            return SetKindleTargetResult.Conflict();
+            await WriteAuditAsync(AuditActions.DeliveryTargetAdminDeleted, deleted, cancellationToken);
         }
 
-        existing.SetEnabled(enabled, clock.UtcNow);
-        await repository.SaveChangesAsync(cancellationToken);
-        await WriteAdminAuditAsync(AuditActions.DeliveryTargetAdminEnabledChanged, existing, cancellationToken);
-        return SetKindleTargetResult.Success(existing);
+        return result;
     }
 
     /// <summary>
     /// Never includes the address itself, mirroring <c>DeliveryAttemptService</c>'s
-    /// audit entries -- the audit log records that an administrator changed a
-    /// household member's delivery settings, not what the new address was.
+    /// audit entries -- the audit log records that a delivery target changed, not
+    /// what the address was.
     /// </summary>
-    private Task WriteAdminAuditAsync(string action, DeliveryTarget target, CancellationToken cancellationToken) =>
+    private Task WriteAuditAsync(string action, DeliveryTarget target, CancellationToken cancellationToken) =>
         audit.WriteAsync(
             action,
             AuditSubjectTypes.DeliveryTarget,
@@ -258,10 +252,140 @@ public sealed class DeliveryTargetService(
     private IEbookDeliveryProvider? FindDeliveryProvider() =>
         deliveryProviders.FirstOrDefault(candidate => candidate.Id == CwaProviderId);
 
-    private async Task<DeliveryTarget?> FindKindleTargetAsync(Guid userId, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<DeliveryTarget>> ListKindlesAsync(Guid userId, CancellationToken cancellationToken)
     {
         var targets = await repository.ListForUserAsync(userId, cancellationToken);
-        return targets.FirstOrDefault(target => target.Provider == DeliveryTargetProvider.CwaKindleEmail);
+        return targets.Where(target => target.Provider == DeliveryTargetProvider.CwaKindleEmail).ToArray();
+    }
+
+    private async Task<SetKindleTargetResult> AddAsync(
+        Guid userId,
+        string? name,
+        string address,
+        Func<int, bool> sendByDefault,
+        CancellationToken cancellationToken)
+    {
+        if (!TryNormalizeEmail(address, out var normalized, out var error))
+        {
+            return SetKindleTargetResult.Invalid(error);
+        }
+
+        var existing = await ListKindlesAsync(userId, cancellationToken);
+        if (existing.Count >= MaxKindlesPerUser)
+        {
+            return SetKindleTargetResult.Invalid(
+                $"No more than {MaxKindlesPerUser} Kindles can be saved. Delete one you no longer use.");
+        }
+
+        var chosenName = string.IsNullOrWhiteSpace(name) ? NextFreeName(existing) : name.Trim();
+        if (FindClash(existing, chosenName, normalized) is { } clash)
+        {
+            return SetKindleTargetResult.Invalid(clash);
+        }
+
+        var created = new DeliveryTarget(
+            userId, DeliveryTargetProvider.CwaKindleEmail, chosenName, normalized, clock.UtcNow);
+        created.SetSendByDefault(sendByDefault(existing.Count), clock.UtcNow);
+        repository.Add(created);
+        await repository.SaveChangesAsync(cancellationToken);
+        return SetKindleTargetResult.Success(created);
+    }
+
+    private async Task<SetKindleTargetResult> UpdateAsync(
+        Guid userId,
+        Guid targetId,
+        string? name,
+        string address,
+        uint expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        if (!TryNormalizeEmail(address, out var normalized, out var error))
+        {
+            return SetKindleTargetResult.Invalid(error);
+        }
+
+        var existing = await ListKindlesAsync(userId, cancellationToken);
+        if (existing.FirstOrDefault(target => target.Id == targetId) is not { } current)
+        {
+            return SetKindleTargetResult.NotFound();
+        }
+
+        if (current.Version != expectedVersion)
+        {
+            return SetKindleTargetResult.Conflict();
+        }
+
+        var chosenName = string.IsNullOrWhiteSpace(name) ? current.Name : name.Trim();
+        if (FindClash(existing.Where(target => target.Id != targetId), chosenName, normalized) is { } clash)
+        {
+            return SetKindleTargetResult.Invalid(clash);
+        }
+
+        current.Rename(chosenName, clock.UtcNow);
+        current.UpdateAddress(normalized, clock.UtcNow);
+        await repository.SaveChangesAsync(cancellationToken);
+        return SetKindleTargetResult.Success(current);
+    }
+
+    private async Task<SetKindleTargetResult> ChangeAsync(
+        Guid userId,
+        Guid targetId,
+        uint expectedVersion,
+        Action<DeliveryTarget> change,
+        CancellationToken cancellationToken)
+    {
+        var existing = await ListKindlesAsync(userId, cancellationToken);
+        if (existing.FirstOrDefault(target => target.Id == targetId) is not { } current)
+        {
+            return SetKindleTargetResult.NotFound();
+        }
+
+        if (current.Version != expectedVersion)
+        {
+            return SetKindleTargetResult.Conflict();
+        }
+
+        change(current);
+        await repository.SaveChangesAsync(cancellationToken);
+        return SetKindleTargetResult.Success(current);
+    }
+
+    /// <summary>
+    /// Two Kindles with one name cannot be told apart when choosing where to
+    /// send; one address saved twice would send the same book twice.
+    /// </summary>
+    private static string? FindClash(IEnumerable<DeliveryTarget> others, string name, string address)
+    {
+        if (name.Length > DeliveryTarget.MaxNameLength)
+        {
+            return $"The name may not exceed {DeliveryTarget.MaxNameLength} characters.";
+        }
+
+        foreach (var other in others)
+        {
+            if (string.Equals(other.Address, address, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"That address is already saved as \"{other.Name}\".";
+            }
+
+            if (string.Equals(other.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"A Kindle named \"{other.Name}\" is already saved.";
+            }
+        }
+
+        return null;
+    }
+
+    private static string NextFreeName(IReadOnlyList<DeliveryTarget> existing)
+    {
+        var name = DefaultName;
+        for (var number = 2; existing.Any(target => string.Equals(target.Name, name, StringComparison.OrdinalIgnoreCase)); number++)
+        {
+            name = $"{DefaultName} {number}";
+        }
+
+        return name;
     }
 
     private static bool TryNormalizeEmail(string? address, out string normalized, out string? error)

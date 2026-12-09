@@ -69,8 +69,8 @@ public sealed class SetupEndpointTests
         using var admin = await WithTokenAsync(await fixture.CreateAdminClientAsync());
         await ConfigureKindleDeliveryAsync(fixture, admin);
 
-        var added = await user.PutAsJsonAsync(
-            "/api/v1/me/delivery/kindle", new SetKindleAddressRequest("reader@kindle.com", null, true));
+        var added = await user.PostAsJsonAsync(
+            "/api/v1/me/delivery/kindle", new AddKindleRequest(null, "reader@kindle.com", true));
         Assert.AreEqual(HttpStatusCode.OK, added.StatusCode);
         Assert.IsTrue(Step(await GetMineAsync(user), SetupStepNames.Kindle).IsSet);
         Assert.IsEmpty((await GetMineAsync(user)).ReminderSteps);

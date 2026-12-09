@@ -88,7 +88,7 @@ The Publishing activity page (`Pages/Admin/LibraryPublishing.razor`) shows **Cur
 **Publishing history** below it (`Publishing/PublishingHistoryPanel.razor`). The split is one rule, defined once in
 `Infrastructure/Delivery/KindleResolution.cs` and the repositories: a record is *current* until it is resolved (a CWA
 import is Available, an Audiobookshelf delivery is Delivered, a Kindle delivery's latest attempt is Received, Sent with the
-receipt unconfirmed, or Cancelled), and *history* afterwards. Every record is in exactly one of the two. Current work is
+receipt unconfirmed, or Cancelled; or its Kindle was deleted and no send is still in progress), and *history* afterwards. Every record is in exactly one of the two. Current work is
 never paged or filtered, so a failure, a held delivery or a send whose outcome is unknown cannot be pushed off the page by
 newer history.
 
@@ -230,7 +230,9 @@ The household's own libraries are checked first. When either holds the book, no
 acquisition source is contacted for it, in either format.
 
 The book pages then lead with `LibraryCopyPanel`: **Send to Kindle** is the main
-action, with links to read or open the copy. The request form is closed. It
+action, with links to read or open the copy. Wherever a user picks Kindles, use
+`Delivery/KindleChoices`: one Kindle is a single yes/no, several are listed by
+name with the defaults already ticked. The request form is closed. It
 opens only from the small text buttons under the panel: one for a wrong or
 different version, which becomes a specific-version request for librarian
 review, and one for a format the library does not have.

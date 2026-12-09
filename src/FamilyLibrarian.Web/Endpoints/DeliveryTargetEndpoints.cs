@@ -17,10 +17,13 @@ internal static class DeliveryTargetEndpoints
             .RequireAuthorization()
             .AddEndpointFilter<AntiforgeryEndpointFilter>();
 
-        kindle.MapGet("/", GetMyKindleTargetAsync);
+        kindle.MapGet("/", ListMyKindlesAsync);
         kindle.MapGet("/availability", GetKindleAvailabilityAsync);
-        kindle.MapPut("/", SetMyKindleAddressAsync);
-        kindle.MapPut("/enabled", SetMyKindleEnabledAsync);
+        kindle.MapPost("/", AddMyKindleAsync);
+        kindle.MapPut("/{targetId:guid}", UpdateMyKindleAsync);
+        kindle.MapPut("/{targetId:guid}/enabled", SetMyKindleEnabledAsync);
+        kindle.MapPut("/{targetId:guid}/default", SetMyKindleSendByDefaultAsync);
+        kindle.MapDelete("/{targetId:guid}", DeleteMyKindleAsync);
         kindle.MapPost("/test", TestMyKindleDeliveryAsync);
         kindle.MapPost("/send-existing", SendExistingBookAsync);
         kindle.MapGet("/attempts", ListMyAttemptsAsync);
@@ -46,14 +49,14 @@ internal static class DeliveryTargetEndpoints
         view.Id, view.DeliveryId, view.RequestId, view.BookTitle, view.Status.ToString(),
         view.ConfirmationStatus.ToString(), view.AttemptNumber, view.FailureReason, view.CreatedAtUtc,
         view.CompletedAtUtc, view.ConfirmedAtUtc, view.LatestAttemptId, view.CanRetry,
-        view.NextAutomaticRetryAtUtc, view.AutomaticRetriesExhausted);
+        view.NextAutomaticRetryAtUtc, view.AutomaticRetriesExhausted, view.KindleName);
 
-    private static async Task<IResult> GetMyKindleTargetAsync(
+    private static async Task<IResult> ListMyKindlesAsync(
         DeliveryTargetService service,
         CancellationToken cancellationToken)
     {
-        var target = await service.GetMyKindleTargetAsync(cancellationToken);
-        return target is null ? Results.NotFound() : Results.Ok(ToResponse(target));
+        var targets = await service.ListMyKindlesAsync(cancellationToken);
+        return Results.Ok(targets.Select(ToResponse).ToArray());
     }
 
     private static async Task<IResult> GetKindleAvailabilityAsync(
@@ -62,42 +65,58 @@ internal static class DeliveryTargetEndpoints
         Results.Ok(new KindleDeliveryAvailabilityResponse(
             await service.IsKindleDeliveryAvailableAsync(cancellationToken)));
 
-    private static async Task<IResult> SetMyKindleAddressAsync(
-        SetKindleAddressRequest request,
+    private static async Task<IResult> AddMyKindleAsync(
+        AddKindleRequest request,
         DeliveryTargetService service,
-        CancellationToken cancellationToken)
-    {
-        var result = await service.SetMyKindleAddressAsync(
-            request.Address, request.ExpectedVersion, request.SendByDefault, cancellationToken);
+        CancellationToken cancellationToken) =>
+        ToTargetResult(await service.AddMyKindleAsync(
+            request.Name, request.Address, request.SendByDefault, cancellationToken));
 
-        return result.Outcome switch
-        {
-            SetKindleTargetOutcome.Success => Results.Ok(ToResponse(result.Target!)),
-            SetKindleTargetOutcome.Unauthenticated => Results.Unauthorized(),
-            SetKindleTargetOutcome.Conflict => Results.Conflict(new { message = result.Error }),
-            _ => Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["address"] = [result.Error ?? "That address could not be saved."]
-            })
-        };
-    }
+    private static async Task<IResult> UpdateMyKindleAsync(
+        Guid targetId,
+        UpdateKindleRequest request,
+        DeliveryTargetService service,
+        CancellationToken cancellationToken) =>
+        ToTargetResult(await service.UpdateMyKindleAsync(
+            targetId, request.Name, request.Address, request.ExpectedVersion, cancellationToken));
 
     private static async Task<IResult> SetMyKindleEnabledAsync(
+        Guid targetId,
         SetKindleEnabledRequest request,
+        DeliveryTargetService service,
+        CancellationToken cancellationToken) =>
+        ToTargetResult(await service.SetMyKindleEnabledAsync(
+            targetId, request.Enabled, request.ExpectedVersion, cancellationToken));
+
+    private static async Task<IResult> SetMyKindleSendByDefaultAsync(
+        Guid targetId,
+        SetKindleSendByDefaultRequest request,
+        DeliveryTargetService service,
+        CancellationToken cancellationToken) =>
+        ToTargetResult(await service.SetMyKindleSendByDefaultAsync(
+            targetId, request.SendByDefault, request.ExpectedVersion, cancellationToken));
+
+    private static async Task<IResult> DeleteMyKindleAsync(
+        Guid targetId,
+        uint expectedVersion,
         DeliveryTargetService service,
         CancellationToken cancellationToken)
     {
-        var result = await service.SetMyKindleEnabledAsync(request.Enabled, request.ExpectedVersion, cancellationToken);
-
-        return result.Outcome switch
-        {
-            SetKindleTargetOutcome.Success => Results.Ok(ToResponse(result.Target!)),
-            SetKindleTargetOutcome.NotFound => Results.NotFound(),
-            SetKindleTargetOutcome.Unauthenticated => Results.Unauthorized(),
-            SetKindleTargetOutcome.Conflict => Results.Conflict(new { message = result.Error }),
-            _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError)
-        };
+        var result = await service.DeleteMyKindleAsync(targetId, expectedVersion, cancellationToken);
+        return result.Outcome == SetKindleTargetOutcome.Success ? Results.NoContent() : ToTargetResult(result);
     }
+
+    private static IResult ToTargetResult(SetKindleTargetResult result) => result.Outcome switch
+    {
+        SetKindleTargetOutcome.Success => Results.Ok(ToResponse(result.Target!)),
+        SetKindleTargetOutcome.NotFound => Results.NotFound(),
+        SetKindleTargetOutcome.Unauthenticated => Results.Unauthorized(),
+        SetKindleTargetOutcome.Conflict => Results.Conflict(new { message = result.Error }),
+        _ => Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["address"] = [result.Error ?? "That Kindle could not be saved."]
+        })
+    };
 
     private static async Task<IResult> TestMyKindleDeliveryAsync(
         DeliveryTargetService service,
@@ -113,12 +132,15 @@ internal static class DeliveryTargetEndpoints
         CancellationToken cancellationToken)
     {
         var result = await service.SendExistingBookAsync(
-            request.WorkId, cancellationToken, request.ConfirmLowConfidenceMatch);
+            request.WorkId, cancellationToken, request.ConfirmLowConfidenceMatch, request.DeliveryTargetIds);
+        var attemptIds = result.Attempts.Select(attempt => attempt.Id).ToArray();
 
         return result.Outcome switch
         {
-            SendExistingBookOutcome.Success => Results.Ok(new SendExistingBookResponse(true, null, result.Attempt!.Id)),
-            SendExistingBookOutcome.Failed => Results.Ok(new SendExistingBookResponse(false, result.Error, result.Attempt!.Id)),
+            SendExistingBookOutcome.Success => Results.Ok(
+                new SendExistingBookResponse(true, null, result.Attempt!.Id, AttemptIds: attemptIds)),
+            SendExistingBookOutcome.Failed => Results.Ok(
+                new SendExistingBookResponse(false, result.Error, result.Attempt!.Id, AttemptIds: attemptIds)),
             SendExistingBookOutcome.Unauthenticated => Results.Unauthorized(),
             SendExistingBookOutcome.LowConfidenceMatchConfirmationRequired => Results.Conflict(
                 new SendExistingBookResponse(false, result.Error, RequiresConfirmation: true)),
@@ -142,6 +164,8 @@ internal static class DeliveryTargetEndpoints
             RetryDeliveryOutcome.NotFound => Results.NotFound(),
             RetryDeliveryOutcome.NotFailed => Results.Conflict(
                 new { message = "This delivery isn't in a failed state." }),
+            RetryDeliveryOutcome.TargetDeleted => Results.Conflict(
+                new { message = "That Kindle was deleted. Send the book again to another one." }),
             _ => Results.Unauthorized()
         };
     }

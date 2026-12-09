@@ -10,9 +10,16 @@
     @if (Attempts.MaxBy(a => a.AttemptNumber) is { } current)
     {
         <MudText Typo="Typo.body2" Style="overflow-wrap: anywhere;">
-            Current saved Kindle address: @(current.CurrentTargetAddress ?? "No saved target")
-            (@(current.CurrentTargetEnabled == true ? "enabled" : "disabled or unavailable")).
-            The address used for these past attempts was not recorded; the saved address may have changed.
+            @if (current.KindleDeleted)
+            {
+                <text>This Kindle was deleted and its address erased. Nothing more can be sent to it.</text>
+            }
+            else
+            {
+                <text>Current saved Kindle address: @(current.CurrentTargetAddress ?? "No saved target")
+                (@(current.CurrentTargetEnabled == true ? "enabled" : "disabled or unavailable")).
+                The address used for these past attempts was not recorded; the saved address may have changed.</text>
+            }
         </MudText>
     }
     <ol class="pl-4">

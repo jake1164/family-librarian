@@ -218,7 +218,7 @@ internal static class AdminTasksEndpoints
             providerResponses.Count(attempt => attempt.Outcome is "Failed" or "Blocked"),
             importResponses.Count(import => import.Status != "Available") +
             deliveryResponses.Count(delivery => delivery.Status != "Delivered") +
-            kindleDeliveryResponses.Count(attempt => attempt.Status == "Failed") +
+            kindleDeliveryResponses.Count(attempt => attempt.Status == "Failed" && !attempt.KindleDeleted) +
             publishingIssues.Length);
 
         return Results.Ok(new AdminTasksResponse(

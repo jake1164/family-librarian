@@ -414,7 +414,7 @@ public sealed class PublishingHistoryQueryTests
         private async Task<(Work Work, RequestFormat Format)> WorkAsync(string title, RequestMediaType mediaType)
         {
             var work = new Work(title, null, null, null, PublicationStatus.Published, Start);
-            var request = new BookRequest(_user.Id, work.Id, [mediaType], null, Start, mediaType == RequestMediaType.Ebook ? _target.Id : null);
+            var request = new BookRequest(_user.Id, work.Id, [mediaType], null, Start, mediaType == RequestMediaType.Ebook ? [_target.Id] : null);
             _database.Works.Add(work);
             _database.BookRequests.Add(request);
             await _database.SaveChangesAsync();

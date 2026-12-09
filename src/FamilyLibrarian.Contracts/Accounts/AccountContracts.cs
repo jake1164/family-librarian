@@ -2,11 +2,10 @@ using FamilyLibrarian.Contracts.Delivery;
 
 namespace FamilyLibrarian.Contracts.Accounts;
 
-/// <param name="Kindle">
-/// <see langword="null"/> when this account has never configured a Kindle
-/// address. Shown to administrators on the family accounts page so they can
-/// tell at a glance whether Kindle delivery is set up and enabled for each
-/// household member, and set or correct it on their behalf.
+/// <param name="Kindles">
+/// The account's saved Kindles, shown to administrators on the family accounts
+/// page so they can see what is set up for each household member, and add,
+/// correct or delete them on their behalf.
 /// </param>
 public sealed record FamilyAccountResponse(
     Guid Id,
@@ -16,7 +15,7 @@ public sealed record FamilyAccountResponse(
     bool IsAdmin,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? LastLoginAtUtc,
-    KindleDeliverySummaryResponse? Kindle);
+    IReadOnlyList<KindleDeliverySummaryResponse> Kindles);
 
 public sealed record FamilyAccountListResponse(IReadOnlyList<FamilyAccountResponse> Accounts);
 

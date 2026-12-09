@@ -38,10 +38,10 @@ public sealed class DeliveryAttemptService(
 
 
     /// <summary>
-    /// Releases a Pending delivery attempt for every active participant who
-    /// asked for Kindle delivery on this request's ebook format. Safe to call
-    /// more than once for the same request -- a participant who already has a
-    /// row is skipped, so this is a no-op the second time a caller invokes it.
+    /// Releases a Pending delivery attempt for every Kindle an active participant
+    /// chose for this request's ebook format. Safe to call more than once for
+    /// the same request -- a Kindle that already has a row is skipped, so this
+    /// is a no-op the second time a caller invokes it.
     /// </summary>
     public async Task ReleaseForRequestFormatAsync(
         BookRequest request,
@@ -52,7 +52,7 @@ public sealed class DeliveryAttemptService(
         string? workTitle = null)
     {
         var existing = await repository.ListForRequestAsync(request.Id, cancellationToken);
-        var alreadyReleasedUserIds = existing.Select(attempt => attempt.UserId).ToHashSet();
+        var alreadyReleased = existing.Select(attempt => (attempt.UserId, attempt.DeliveryTargetId)).ToHashSet();
 
         // MediaAsset.Format carries a leading dot (Path.GetExtension's shape,
         // e.g. ".epub") for its own extension-policy purposes, but CWA's
@@ -65,28 +65,33 @@ public sealed class DeliveryAttemptService(
         var pending = new List<DeliveryAttempt>();
         foreach (var participant in request.Participants)
         {
-            if (participant.WithdrawnAtUtc is not null ||
-                !participant.WantsEbook ||
-                participant.DeliveryTargetId is not { } deliveryTargetId ||
-                alreadyReleasedUserIds.Contains(participant.UserId))
+            if (participant.WithdrawnAtUtc is not null || !participant.WantsEbook)
             {
                 continue;
             }
 
-            var target = await targetRepository.FindAsync(deliveryTargetId, cancellationToken);
-            if (target is null || !target.IsEnabled)
+            foreach (var link in participant.DeliveryTargets)
             {
-                // No attempt yet: recovery can release this intent once the
-                // target is enabled again and the recipient is eligible.
-                continue;
-            }
+                if (alreadyReleased.Contains((participant.UserId, link.DeliveryTargetId)))
+                {
+                    continue;
+                }
 
-            var attempt = new DeliveryAttempt(
-                request.Id, participant.UserId, target.Id, ResolveProviderId(target.Provider),
-                externalBookId, normalizedBookFormat, convert: false, attemptNumber: 1, atUtc, workTitle);
-            if (target.UserId == participant.UserId && await repository.TryAddAsync(attempt, cancellationToken))
-            {
-                pending.Add(attempt);
+                var target = await targetRepository.FindAsync(link.DeliveryTargetId, cancellationToken);
+                if (target is null || !target.IsEnabled)
+                {
+                    // No attempt yet: recovery can release this intent once the
+                    // target is enabled again and the recipient is eligible.
+                    continue;
+                }
+
+                var attempt = new DeliveryAttempt(
+                    request.Id, participant.UserId, target.Id, ResolveProviderId(target.Provider),
+                    externalBookId, normalizedBookFormat, convert: false, attemptNumber: 1, atUtc, workTitle);
+                if (target.UserId == participant.UserId && await repository.TryAddAsync(attempt, cancellationToken))
+                {
+                    pending.Add(attempt);
+                }
             }
         }
 
@@ -109,20 +114,49 @@ public sealed class DeliveryAttemptService(
     /// <see cref="FulfillmentOption.MatchBasis"/>). No <see cref="DeliveryAttempt"/>
     /// is created, and nothing is sent, until the caller confirms.
     /// </param>
+    /// <param name="deliveryTargetIds">
+    /// The Kindles to send to. When empty, the caller's default Kindles are used,
+    /// or their only Kindle if none is marked as a default.
+    /// </param>
     public async Task<SendExistingBookResult> SendExistingBookAsync(
-        Guid workId, CancellationToken cancellationToken, bool confirmLowConfidenceMatch = false)
+        Guid workId, CancellationToken cancellationToken, bool confirmLowConfidenceMatch = false,
+        IReadOnlyCollection<Guid>? deliveryTargetIds = null)
     {
         if (currentUser.UserId is not { } userId)
         {
             return SendExistingBookResult.Unauthenticated();
         }
 
-        var targets = await targetRepository.ListForUserAsync(userId, cancellationToken);
-        var target = targets.FirstOrDefault(
-            candidate => candidate.Provider == DeliveryTargetProvider.CwaKindleEmail && candidate.IsEnabled);
-        if (target is null)
+        var enabled = (await targetRepository.ListForUserAsync(userId, cancellationToken))
+            .Where(candidate => candidate.Provider == DeliveryTargetProvider.CwaKindleEmail && candidate.IsEnabled)
+            .ToArray();
+        if (enabled.Length == 0)
         {
             return SendExistingBookResult.TargetNotConfigured();
+        }
+
+        DeliveryTarget[] chosen;
+        if (deliveryTargetIds is { Count: > 0 })
+        {
+            chosen = enabled.Where(candidate => deliveryTargetIds.Contains(candidate.Id)).ToArray();
+            if (chosen.Length != deliveryTargetIds.Distinct().Count())
+            {
+                // The same answer for a disabled, deleted or someone else's Kindle.
+                return SendExistingBookResult.TargetNotAvailable();
+            }
+        }
+        else
+        {
+            chosen = enabled.Where(candidate => candidate.SendByDefault).ToArray();
+            if (chosen.Length == 0)
+            {
+                if (enabled.Length > 1)
+                {
+                    return SendExistingBookResult.TargetNotChosen();
+                }
+
+                chosen = enabled;
+            }
         }
 
         string? externalBookId = null;
@@ -164,16 +198,23 @@ public sealed class DeliveryAttemptService(
         // failed with "mobi format not found for book id: ...". convert=false
         // sends the assumed format directly, the same way the release path
         // above does.
-        var attempt = new DeliveryAttempt(
-            requestId: null, userId, target.Id, ResolveProviderId(target.Provider),
-            externalBookId, bookFormat: "epub", convert: false, attemptNumber: 1, clock.UtcNow, work?.CanonicalTitle);
-        await repository.TryAddAsync(attempt, cancellationToken);
+        var attempts = new List<DeliveryAttempt>();
+        foreach (var target in chosen)
+        {
+            var attempt = new DeliveryAttempt(
+                requestId: null, userId, target.Id, ResolveProviderId(target.Provider),
+                externalBookId, bookFormat: "epub", convert: false, attemptNumber: 1, clock.UtcNow, work?.CanonicalTitle);
+            await repository.TryAddAsync(attempt, cancellationToken);
+            attempts.Add(attempt);
+        }
 
-        await TrySubmitAsync(attempt, cancellationToken);
+        // As on release, every send is durable before the first external side effect.
+        foreach (var attempt in attempts)
+        {
+            await TrySubmitAsync(attempt, cancellationToken);
+        }
 
-        return attempt.Status == DeliveryAttemptStatus.Submitted
-            ? SendExistingBookResult.Success(attempt)
-            : SendExistingBookResult.Failed(attempt);
+        return SendExistingBookResult.Sent(attempts, chosen.ToDictionary(target => target.Id, target => target.Name));
     }
 
     /// <summary>
@@ -234,6 +275,11 @@ public sealed class DeliveryAttemptService(
             return RetryDeliveryResult.NotFound();
         }
 
+        if (await IsTargetDeletedAsync(attempt, cancellationToken))
+        {
+            return RetryDeliveryResult.TargetDeleted();
+        }
+
         if (attempt.Status == DeliveryAttemptStatus.SubmissionUnknown && !confirmPossibleDuplicate)
         {
             return RetryDeliveryResult.DuplicateConfirmationRequired();
@@ -258,7 +304,8 @@ public sealed class DeliveryAttemptService(
     {
         var attempt = await repository.FindAsync(attemptId, cancellationToken);
         if (attempt is null || !DeliveryRetryPolicy.CanAdminRetry(attempt.Status, attempt.ConfirmationStatus) ||
-            (DeliveryRetryPolicy.RequiresAdminDuplicateConfirmation(attempt.Status, attempt.ConfirmationStatus) && !confirmPossibleDuplicate))
+            (DeliveryRetryPolicy.RequiresAdminDuplicateConfirmation(attempt.Status, attempt.ConfirmationStatus) && !confirmPossibleDuplicate) ||
+            await IsTargetDeletedAsync(attempt, cancellationToken))
         {
             return false;
         }
@@ -361,7 +408,10 @@ public sealed class DeliveryAttemptService(
         var attempts = await repository.ListForUserAsync(userId, cancellationToken);
         var latest = attempts.GroupBy(attempt => attempt.DeliveryId)
             .ToDictionary(group => group.Key, group => group.MaxBy(attempt => attempt.AttemptNumber)!.Id);
-        return attempts.Select(attempt => PersonalDeliveryAttemptView.From(attempt, latest[attempt.DeliveryId])).ToArray();
+        var targets = (await targetRepository.ListForUserWithDeletedAsync(userId, cancellationToken))
+            .ToDictionary(target => target.Id);
+        return attempts.Select(attempt => PersonalDeliveryAttemptView.From(
+            attempt, latest[attempt.DeliveryId], targets.GetValueOrDefault(attempt.DeliveryTargetId))).ToArray();
     }
 
     public async Task<PersonalDeliveryAttemptView?> GetMineAsync(Guid id, CancellationToken cancellationToken)
@@ -370,8 +420,12 @@ public sealed class DeliveryAttemptService(
         var attempt = await repository.FindAsync(id, cancellationToken);
         if (attempt is null || attempt.UserId != userId) return null;
         var latest = await repository.FindLatestAsync(attempt.DeliveryId, cancellationToken);
-        return PersonalDeliveryAttemptView.From(attempt, latest?.Id ?? attempt.Id);
+        var target = await targetRepository.FindAsync(attempt.DeliveryTargetId, cancellationToken);
+        return PersonalDeliveryAttemptView.From(attempt, latest?.Id ?? attempt.Id, target);
     }
+
+    private async Task<bool> IsTargetDeletedAsync(DeliveryAttempt attempt, CancellationToken cancellationToken) =>
+        await targetRepository.FindAsync(attempt.DeliveryTargetId, cancellationToken) is { IsDeleted: true };
 
     /// <summary>Recover durable work using verified library state, never by repeating an uncertain send.</summary>
     public async Task RecoverAsync(CancellationToken cancellationToken)
@@ -496,7 +550,7 @@ public sealed class DeliveryAttemptService(
             try
             {
                 await notifications.RecordKindleDeliverySubmittedAsync(
-                    attempt.UserId, attempt.Id, attempt.BookTitle, completion.Token);
+                    attempt.UserId, attempt.Id, attempt.BookTitle, completion.Token, target.Name);
             }
             catch (Exception)
             {
@@ -508,7 +562,7 @@ public sealed class DeliveryAttemptService(
                 await outboundCommunications.EnqueueAsync(
                     attempt.UserId,
                     OutboundCommunicationTypes.KindleDeliveryConfirmationRequested,
-                    body: BuildDeliveryConfirmationBody(attempt.BookTitle),
+                    body: BuildDeliveryConfirmationBody(attempt.BookTitle, target.Name),
                     subject: "Family Librarian — did your book arrive?",
                     relatedEntityType: "DeliveryAttempt",
                     relatedEntityId: attempt.Id,
@@ -556,10 +610,10 @@ public sealed class DeliveryAttemptService(
         }
     }
 
-    private static string BuildDeliveryConfirmationBody(string? bookTitle) =>
+    private static string BuildDeliveryConfirmationBody(string? bookTitle, string kindleName) =>
         (bookTitle is { } title
-            ? $"Did \"{title}\" arrive on your Kindle?"
-            : "Did your book arrive on your Kindle?") +
+            ? $"Did \"{title}\" arrive on {NotificationService.DescribeKindle(kindleName)}?"
+            : $"Did your book arrive on {NotificationService.DescribeKindle(kindleName)}?") +
         " Open Family Librarian's Requests page and let us know. If the Librarian sent you this as a message, you can reply YES or NO.";
 
     private static string ResolveProviderId(DeliveryTargetProvider provider) => provider switch
@@ -569,25 +623,51 @@ public sealed class DeliveryAttemptService(
     };
 }
 
-public sealed record SendExistingBookResult(SendExistingBookOutcome Outcome, DeliveryAttempt? Attempt, string? Error)
+public sealed record SendExistingBookResult(
+    SendExistingBookOutcome Outcome, IReadOnlyList<DeliveryAttempt> Attempts, string? Error)
 {
-    public static SendExistingBookResult Success(DeliveryAttempt attempt) =>
-        new(SendExistingBookOutcome.Success, attempt, null);
+    public DeliveryAttempt? Attempt => Attempts.Count > 0 ? Attempts[0] : null;
 
-    public static SendExistingBookResult Failed(DeliveryAttempt attempt) =>
-        new(SendExistingBookOutcome.Failed, attempt, attempt.FailureReason);
+    /// <summary>Success only when every chosen Kindle's send was accepted; otherwise the error says which were not.</summary>
+    public static SendExistingBookResult Sent(
+        IReadOnlyList<DeliveryAttempt> attempts, IReadOnlyDictionary<Guid, string> kindleNames)
+    {
+        var rejected = attempts.Where(attempt => attempt.Status != DeliveryAttemptStatus.Submitted).ToArray();
+        if (rejected.Length == 0)
+        {
+            return new(SendExistingBookOutcome.Success, attempts, null);
+        }
+
+        if (attempts.Count == 1)
+        {
+            return new(SendExistingBookOutcome.Failed, attempts, attempts[0].FailureReason);
+        }
+
+        var accepted = attempts.Except(rejected).Select(attempt => kindleNames[attempt.DeliveryTargetId]).ToArray();
+        var problems = rejected.Select(attempt =>
+            $"{kindleNames[attempt.DeliveryTargetId]}: {attempt.FailureReason ?? "the send did not complete."}");
+        return new(SendExistingBookOutcome.Failed, attempts,
+            (accepted.Length > 0 ? $"Sent to {string.Join(", ", accepted)}. " : string.Empty) +
+            $"Not sent — {string.Join(" ", problems)}");
+    }
 
     public static SendExistingBookResult NotOwned() =>
-        new(SendExistingBookOutcome.NotOwned, null, "This book was not found in the library.");
+        new(SendExistingBookOutcome.NotOwned, [], "This book was not found in the library.");
 
     public static SendExistingBookResult TargetNotConfigured() =>
-        new(SendExistingBookOutcome.TargetNotConfigured, null, "Kindle delivery is not configured.");
+        new(SendExistingBookOutcome.TargetNotConfigured, [], "Kindle delivery is not configured.");
+
+    public static SendExistingBookResult TargetNotAvailable() =>
+        new(SendExistingBookOutcome.TargetNotAvailable, [], "That Kindle is not available. Reload and try again.");
+
+    public static SendExistingBookResult TargetNotChosen() =>
+        new(SendExistingBookOutcome.TargetNotChosen, [], "Choose which Kindle to send to.");
 
     public static SendExistingBookResult Unauthenticated() =>
-        new(SendExistingBookOutcome.Unauthenticated, null, null);
+        new(SendExistingBookOutcome.Unauthenticated, [], null);
 
     public static SendExistingBookResult LowConfidenceMatchConfirmationRequired() =>
-        new(SendExistingBookOutcome.LowConfidenceMatchConfirmationRequired, null,
+        new(SendExistingBookOutcome.LowConfidenceMatchConfirmationRequired, [],
             "We found a likely match by title and author, not a verified identifier. " +
             "Confirm you want to send this copy, or ask for a specific replacement copy instead.");
 }
@@ -598,6 +678,8 @@ public enum SendExistingBookOutcome
     Failed,
     NotOwned,
     TargetNotConfigured,
+    TargetNotAvailable,
+    TargetNotChosen,
     Unauthenticated,
     LowConfidenceMatchConfirmationRequired
 }
@@ -613,6 +695,8 @@ public sealed record RetryDeliveryResult(RetryDeliveryOutcome Outcome, DeliveryA
     public static RetryDeliveryResult DuplicateConfirmationRequired() =>
         new(RetryDeliveryOutcome.DuplicateConfirmationRequired, null);
 
+    public static RetryDeliveryResult TargetDeleted() => new(RetryDeliveryOutcome.TargetDeleted, null);
+
     public static RetryDeliveryResult Unauthenticated() => new(RetryDeliveryOutcome.Unauthenticated, null);
 }
 
@@ -622,6 +706,7 @@ public enum RetryDeliveryOutcome
     Success,
     NotFound,
     NotFailed,
+    TargetDeleted,
     Unauthenticated
 }
 

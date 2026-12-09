@@ -917,9 +917,14 @@ Send-to-Kindle path — see `docs/01-product-architecture-spec.md` §15.1 for ho
 its real fields differ from the sketch below. Delivery-attempt history,
 retry, and receipt confirmation are implemented. A `DeliveryConfirmationStatus`
 (Unconfirmed/Confirmed/ReportedMissing) is tracked on a `Submitted` attempt.
-Per-user delivery intent lives on `RequestParticipant.DeliveryTargetId`,
-alongside `WantsEbook`/`WantsAudiobook`. An audiobook-only join preserves any
-existing ebook delivery choice; an explicit ebook choice can change it.
+Per-user delivery intent lives on `RequestParticipant.DeliveryTargets`, one
+entry per chosen Kindle, alongside `WantsEbook`/`WantsAudiobook`. An
+audiobook-only join preserves the existing ebook delivery choices; an explicit
+ebook choice replaces them.
+
+A user may have several targets, each enabled and defaulted independently.
+Deleting one is permanent: the address is erased, it is never offered or sent to
+again, and its past attempts stay in history under its name.
 
 ---
 
@@ -949,7 +954,8 @@ below exist today.
 
 Every logical delivery has a stable `DeliveryId`; retries keep it and create a
 new row with an incremented `AttemptNumber`. Initial request releases are
-unique per request/user, and attempt numbers are unique within a delivery.
+unique per request, user and Kindle, and attempt numbers are unique within a
+delivery.
 Standalone sends have independent identities, so sending another book cannot
 suppress an earlier book's retry. Concurrent calls reuse the winning successor;
 only the worker that durably claims a Pending row may dispatch it.
@@ -962,8 +968,9 @@ create another successor for an already superseded row.
 
 Before dispatch, the server freshly checks that the target is enabled and
 belongs to an active account; request deliveries also require an active ebook
-participant with the same target and a request that is not cancelled. Failing
-this check cancels the attempt. An audiobook-only join leaves Kindle intent
+participant who still has that target chosen and a request that is not
+cancelled. A deleted target never passes, and offers no retry. Failing this check
+cancels the attempt. An audiobook-only join leaves Kindle intent
 unchanged.
 
 All recipients' initial attempts are saved before the first external send.

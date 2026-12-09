@@ -36,7 +36,7 @@ public sealed class DeliveryAttemptRepository(AppDbContext database) : IDelivery
         var unresolvedDeliveries = database.DeliveryAttempts
             .Where(latest => !database.DeliveryAttempts.Any(later => later.DeliveryId == latest.DeliveryId &&
                 later.AttemptNumber > latest.AttemptNumber))
-            .Where(KindleResolution.IsUnresolved)
+            .Where(KindleResolution.IsUnresolved(database.DeliveryTargets))
             .Select(latest => latest.DeliveryId);
         return await Project(database.DeliveryAttempts.Where(attempt => unresolvedDeliveries.Contains(attempt.DeliveryId)))
             .ToArrayAsync(cancellationToken);
@@ -93,8 +93,10 @@ public sealed class DeliveryAttemptRepository(AppDbContext database) : IDelivery
             attempt.BookFormat,
             attempt.Convert,
             attempt.StartedAtUtc,
-            target == null ? null : target.Address,
-            target == null ? (bool?)null : target.IsEnabled);
+            target == null || target.DeletedAtUtc != null ? null : target.Address,
+            target == null ? (bool?)null : target.IsEnabled,
+            target == null ? null : target.Name,
+            target != null && target.DeletedAtUtc != null);
 
     public async Task<IReadOnlyList<DeliveryAttempt>> ListRetryableFailedAsync(
         DateTimeOffset olderThanUtc, int maxAttemptNumber, CancellationToken cancellationToken) =>
@@ -105,6 +107,7 @@ public sealed class DeliveryAttemptRepository(AppDbContext database) : IDelivery
                 attempt.Status == DeliveryAttemptStatus.Failed &&
                 attempt.IsRetryable &&
                 attempt.AttemptNumber < maxAttemptNumber &&
+                !database.DeliveryTargets.Any(target => target.Id == attempt.DeliveryTargetId && target.DeletedAtUtc != null) &&
                 attempt.CompletedAtUtc != null &&
                 attempt.CompletedAtUtc <= olderThanUtc)
             .ToArrayAsync(cancellationToken);
@@ -120,7 +123,8 @@ public sealed class DeliveryAttemptRepository(AppDbContext database) : IDelivery
             (attempt.RequestId == null || database.BookRequests.Any(request => request.Id == attempt.RequestId &&
                 request.Status != RequestStatus.Cancelled && request.Participants.Any(participant =>
                     participant.UserId == attempt.UserId && participant.WithdrawnAtUtc == null &&
-                    participant.WantsEbook && participant.DeliveryTargetId == target.Id))))
+                    participant.WantsEbook &&
+                    participant.DeliveryTargets.Any(link => link.DeliveryTargetId == target.Id)))))
             .SingleOrDefaultAsync(cancellationToken);
 
     public async Task<bool> TryAddAsync(DeliveryAttempt attempt, CancellationToken cancellationToken)
@@ -132,7 +136,7 @@ public sealed class DeliveryAttemptRepository(AppDbContext database) : IDelivery
             return true;
         }
         catch (DbUpdateException exception) when (exception.InnerException is PostgresException
-            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "ux_delivery_chain_attempt" or "ux_delivery_request_user" })
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "ux_delivery_chain_attempt" or "ux_delivery_request_user_target" })
         {
             database.Entry(attempt).State = EntityState.Detached;
             return false;
@@ -170,10 +174,12 @@ public sealed class DeliveryAttemptRepository(AppDbContext database) : IDelivery
             where import.Status == LibraryImportStatus.Available && import.ExternalBookId != null &&
                 format.MediaType == RequestMediaType.Ebook && format.Status == RequestFormatStatus.Available &&
                 request.Status != RequestStatus.Cancelled && request.Participants.Any(participant =>
-                    participant.WithdrawnAtUtc == null && participant.WantsEbook && participant.DeliveryTargetId != null &&
-                    !database.DeliveryAttempts.Any(attempt => attempt.RequestId == request.Id && attempt.UserId == participant.UserId) &&
-                    database.DeliveryTargets.Any(target => target.Id == participant.DeliveryTargetId && target.IsEnabled &&
-                        target.UserId == participant.UserId) &&
+                    participant.WithdrawnAtUtc == null && participant.WantsEbook &&
+                    participant.DeliveryTargets.Any(link =>
+                        !database.DeliveryAttempts.Any(attempt => attempt.RequestId == request.Id &&
+                            attempt.UserId == participant.UserId && attempt.DeliveryTargetId == link.DeliveryTargetId) &&
+                        database.DeliveryTargets.Any(target => target.Id == link.DeliveryTargetId && target.IsEnabled &&
+                            target.UserId == participant.UserId)) &&
                     database.Users.Any(user => user.Id == participant.UserId && user.Status == UserStatus.Active))
             orderby import.CompletedAtUtc descending
             select new { RequestId = request.Id, import.ExternalBookId, asset.Format, work.CanonicalTitle })

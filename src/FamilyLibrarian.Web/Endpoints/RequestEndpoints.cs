@@ -57,7 +57,7 @@ internal static class RequestEndpoints
             cancellationToken,
             request.VersionKind,
             request.VersionDetails,
-            request.DeliveryTargetId);
+            request.DeliveryTargetIds);
 
         return result.Outcome switch
         {
@@ -250,15 +250,15 @@ internal static class RequestEndpoints
         request.RequiresManualFulfillment,
         request.VersionKind,
         request.VersionDetails,
-        request.DeliveryTargetId,
-        request.KindleDelivery is { } kindleDelivery
-            ? new KindleDeliveryResponse(
-                kindleDelivery.AttemptId,
-                kindleDelivery.Status.ToString(),
-                kindleDelivery.FailureReason,
-                kindleDelivery.AttemptNumber,
-                kindleDelivery.ConfirmationStatus.ToString())
-            : null,
+        request.DeliveryTargetIds,
+        request.KindleDeliveries?.Select(kindle => new KindleDeliveryResponse(
+            kindle.AttemptId,
+            kindle.Status.ToString(),
+            kindle.FailureReason,
+            kindle.AttemptNumber,
+            kindle.ConfirmationStatus.ToString(),
+            kindle.KindleName,
+            kindle.KindleDeleted)).ToArray(),
         request.NeedsReview is { } needsReview
             ? new NeedsReviewResponse(
                 needsReview.Category.ToString(),

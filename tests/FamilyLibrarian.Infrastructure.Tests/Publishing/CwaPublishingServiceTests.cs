@@ -399,7 +399,7 @@ public sealed class CwaPublishingServiceTests
         context.DeliveryTargets.Add(target);
         var workId = Guid.NewGuid();
         var request = new BookRequest(
-            target.UserId, workId, [RequestMediaType.Ebook], requesterNote: null, Now, deliveryTargetId: target.Id);
+            target.UserId, workId, [RequestMediaType.Ebook], requesterNote: null, Now, deliveryTargetIds: [target.Id]);
         var formatId = request.Formats.Single().Id;
         context.RequestFulfillment.Requests[formatId] = request;
         var asset = context.CreateAsset(formatId, workId);
@@ -426,7 +426,7 @@ public sealed class CwaPublishingServiceTests
         // for it -- the asset below is created as an audiobook regardless
         // (the format published, not the delivery target, decides eligibility).
         var request = new BookRequest(
-            target.UserId, workId, [RequestMediaType.Ebook], requesterNote: null, Now, deliveryTargetId: target.Id);
+            target.UserId, workId, [RequestMediaType.Ebook], requesterNote: null, Now, deliveryTargetIds: [target.Id]);
         request.Join(Guid.NewGuid(), [RequestMediaType.Audiobook], null, Now);
         var audiobookFormatId = request.Formats.Single(format => format.MediaType == RequestMediaType.Audiobook).Id;
         context.RequestFulfillment.Requests[audiobookFormatId] = request;
@@ -893,6 +893,9 @@ public sealed class CwaPublishingServiceTests
             Task.FromResult(Rows.SingleOrDefault(row => row.Id == id));
 
         public Task<IReadOnlyList<DeliveryTarget>> ListForUserAsync(Guid userId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<DeliveryTarget>>(Rows.Where(row => row.UserId == userId && !row.IsDeleted).ToArray());
+
+        public Task<IReadOnlyList<DeliveryTarget>> ListForUserWithDeletedAsync(Guid userId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<DeliveryTarget>>(Rows.Where(row => row.UserId == userId).ToArray());
 
         public Task<IReadOnlyList<DeliveryTarget>> ListAllAsync(CancellationToken cancellationToken) =>

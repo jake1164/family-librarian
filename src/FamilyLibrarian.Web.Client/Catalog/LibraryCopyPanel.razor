@@ -1,4 +1,6 @@
 @using FamilyLibrarian.Contracts.Catalog
+@using FamilyLibrarian.Contracts.Delivery
+@using FamilyLibrarian.Web.Client.Delivery
 
 @* A book the household already has: getting it is the main action; asking for anything else is a quiet one. *@
 <MudPaper Class="pa-4 library-copy-panel" Outlined="true">
@@ -11,11 +13,16 @@
                 <MudChip T="string" Color="Color.Success" Icon="@Icons.Material.Filled.CheckCircle">
                     Ebook — already in CWA
                 </MudChip>
-                @if (CanSendToKindle)
+                @if (Kindles.Count > 0)
                 {
+                    @if (Kindles.Count > 1)
+                    {
+                        <KindleChoices Kindles="@Kindles" Selected="@SelectedKindles" Legend="Send to" Disabled="@IsSending"
+                                       SelectedChanged="@(() => SelectedKindlesChanged.InvokeAsync())" />
+                    }
                     <MudButton Variant="Variant.Filled"
                                Color="Color.Primary"
-                               Disabled="@IsSending"
+                               Disabled="@(IsSending || NothingChosen)"
                                OnClick="@(() => OnSendToKindle.InvokeAsync(false))">
                         @(IsSending ? "Sending…" : "Send to Kindle")
                     </MudButton>
@@ -51,9 +58,13 @@
             </MudStack>
         }
 
-        @if (SentAttemptId is { } attemptId)
+        @if (SentAttemptIds.Count == 1)
         {
-            <MudLink Href="@($"deliveries/{attemptId}")">View delivery and confirm receipt</MudLink>
+            <MudLink Href="@($"deliveries/{SentAttemptIds[0]}")">View delivery and confirm receipt</MudLink>
+        }
+        else if (SentAttemptIds.Count > 1)
+        {
+            <MudLink Href="deliveries">View deliveries and confirm receipt</MudLink>
         }
         @if (SendMessage is not null)
         {
@@ -64,7 +75,7 @@
                 {
                     <div class="mt-2">
                         <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
-                                   Disabled="@IsSending"
+                                   Disabled="@(IsSending || NothingChosen)"
                                    OnClick="@(() => OnSendToKindle.InvokeAsync(true))">
                             Send anyway
                         </MudButton>
@@ -96,13 +107,22 @@
     [Parameter, EditorRequired]
     public CandidateAvailabilityResponse Copies { get; set; } = new([], []);
 
-    [Parameter] public bool CanSendToKindle { get; set; }
+    /// <summary>The user's enabled Kindles. With none, nothing offers a send.</summary>
+    [Parameter] public IReadOnlyList<DeliveryTargetResponse> Kindles { get; set; } = [];
+
+    [Parameter] public HashSet<Guid> SelectedKindles { get; set; } = [];
+
+    /// <summary>The page shares the set with its request form, so it redraws when a choice changes here.</summary>
+    [Parameter] public EventCallback SelectedKindlesChanged { get; set; }
+
     [Parameter] public bool KindleAvailable { get; set; }
     [Parameter] public bool IsSending { get; set; }
     [Parameter] public string? SendMessage { get; set; }
     [Parameter] public bool SendSucceeded { get; set; }
     [Parameter] public bool SendRequiresConfirmation { get; set; }
-    [Parameter] public Guid? SentAttemptId { get; set; }
+    [Parameter] public IReadOnlyList<Guid> SentAttemptIds { get; set; } = [];
+
+    private bool NothingChosen => Kindles.Count > 1 && !Kindles.Any(kindle => SelectedKindles.Contains(kindle.Id));
 
     /// <summary>The argument is true when the user has confirmed a low-confidence match.</summary>
     [Parameter] public EventCallback<bool> OnSendToKindle { get; set; }

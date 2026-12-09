@@ -219,13 +219,15 @@
                 @if (InLibrary)
                 {
                     <LibraryCopyPanel Copies="@libraryCopies"
-                                      CanSendToKindle="@(kindleTarget is { IsEnabled: true })"
+                                      Kindles="@kindles"
+                                      SelectedKindles="@selectedKindles"
+                                      SelectedKindlesChanged="@(() => { })"
                                       KindleAvailable="@kindleAvailable"
                                       IsSending="@isSendingExisting"
                                       SendMessage="@sendExistingMessage"
                                       SendSucceeded="@sendExistingSucceeded"
                                       SendRequiresConfirmation="@sendExistingRequiresConfirmation"
-                                      SentAttemptId="@sentAttemptId"
+                                      SentAttemptIds="@sentAttemptIds"
                                       OnSendToKindle="@(confirmed => SendExistingToKindleAsync(confirmed))"
                                       ShowRequestActions="@(!requestFormOpened && createdRequest is null && (EbookOffered || AudiobookOffered))"
                                       MissingFormat="@MissingFormat"
@@ -275,8 +277,9 @@
     private bool wantsAudiobook;
     private string? defaultFormat;
     private bool kindleAvailable;
-    private DeliveryTargetResponse? kindleTarget;
-    private bool sendToKindle;
+    // Only enabled Kindles are offered; the defaults start out ticked.
+    private IReadOnlyList<DeliveryTargetResponse> kindles = [];
+    private readonly HashSet<Guid> selectedKindles = [];
     private string? note;
     private bool isSubmitting;
     private string? errorMessage;
@@ -286,7 +289,7 @@
     private BookRequestOwnedResponse? owned;
     private BookRequestResponse? createdRequest;
     private CatalogWorkResponse? resolvedWork;
-    private Guid? sentAttemptId;
+    private IReadOnlyList<Guid> sentAttemptIds = [];
     private bool isSendingExisting;
     private bool sendExistingSucceeded;
     private string? sendExistingMessage;
@@ -364,8 +367,11 @@
         {
             // With no delivery service, leave the target unset so nothing offers a send.
             kindleAvailable = await DeliveryTargets.IsKindleDeliveryAvailableAsync();
-            kindleTarget = kindleAvailable ? await DeliveryTargets.GetMyKindleTargetAsync() : null;
-            sendToKindle = kindleTarget is { IsEnabled: true, SendByDefault: true };
+            kindles = kindleAvailable
+                ? (await DeliveryTargets.ListMyKindlesAsync()).Where(kindle => kindle.IsEnabled).ToArray()
+                : [];
+            selectedKindles.Clear();
+            selectedKindles.UnionWith(kindles.Where(kindle => kindle.SendByDefault).Select(kindle => kindle.Id));
         }
         catch (HttpRequestException)
         {
@@ -401,9 +407,9 @@
                         <MudAlert Severity="@RequestStatusSeverity(createdRequest.Status)">
                             Your interest is saved. @createdRequest.StatusDescription
                         </MudAlert>
-                        @if (createdRequest.DeliveryTargetId is not null)
+                        @if (createdRequest.DeliveryTargetIds is { Count: > 0 } sendingTo)
                         {
-                            <MudText Typo="Typo.caption">Sending to your Kindle once it's ready.</MudText>
+                            <MudText Typo="Typo.caption">Sending to @DescribeKindles(sendingTo) once it's ready.</MudText>
                         }
                         <MudStack Row="true" Spacing="2">
                             <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="requests">
@@ -434,9 +440,10 @@
                                         <MudCheckBox @bind-Value="wantsEbook" Label="Ebook" Disabled="@(isSubmitting || !IsEbookReady)" />
                                         @if (wantsEbook)
                                         {
-                                            @if (kindleTarget is { IsEnabled: true })
+                                            @if (kindles.Count > 0)
                                             {
-                                                <MudCheckBox @bind-Value="sendToKindle" Label="Send to my Kindle when ready" Disabled="@isSubmitting" />
+                                                <KindleChoices Kindles="@kindles" Selected="@selectedKindles" Disabled="@isSubmitting"
+                                                               SelectedChanged="@(() => { })" />
                                             }
                                             else if (kindleAvailable)
                                             {
@@ -493,21 +500,29 @@
                                         {
                                             <MudLink Href="@format.ExternalActionUri" Target="_blank" rel="noopener noreferrer">Open it</MudLink>
                                         }
-                                        @if (format.MediaType == "Ebook" && kindleTarget is { IsEnabled: true } && resolvedWork is not null)
-                                        {
-                                            <MudButton Variant="Variant.Outlined"
-                                                       Size="Size.Small"
-                                                       Class="ml-2"
-                                                       Disabled="@isSendingExisting"
-                                                       OnClick="@(() => SendExistingToKindleAsync())">
-                                                @(isSendingExisting ? "Sending…" : "Send to Kindle")
-                                            </MudButton>
-                                        }
                                     </MudText>
+                                    @if (format.MediaType == "Ebook" && kindles.Count > 0 && resolvedWork is not null)
+                                    {
+                                        @if (kindles.Count > 1)
+                                        {
+                                            <KindleChoices Kindles="@kindles" Selected="@selectedKindles" Legend="Send to"
+                                                           Disabled="@isSendingExisting" SelectedChanged="@(() => { })" />
+                                        }
+                                        <MudButton Variant="Variant.Outlined"
+                                                   Size="Size.Small"
+                                                   Disabled="@(isSendingExisting || NoKindleChosen)"
+                                                   OnClick="@(() => SendExistingToKindleAsync())">
+                                            @(isSendingExisting ? "Sending…" : "Send to Kindle")
+                                        </MudButton>
+                                    }
                                 }
-                                @if (sentAttemptId is { } attemptId)
+                                @if (sentAttemptIds.Count == 1)
                                 {
-                                    <MudLink Href="@($"deliveries/{attemptId}")">View delivery and confirm receipt</MudLink>
+                                    <MudLink Href="@($"deliveries/{sentAttemptIds[0]}")">View delivery and confirm receipt</MudLink>
+                                }
+                                else if (sentAttemptIds.Count > 1)
+                                {
+                                    <MudLink Href="deliveries">View deliveries and confirm receipt</MudLink>
                                 }
                                 @if (sendExistingMessage is not null)
                                 {
@@ -517,7 +532,7 @@
                                     @if (sendExistingRequiresConfirmation)
                                     {
                                         <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" Class="mt-1"
-                                                   Disabled="@isSendingExisting"
+                                                   Disabled="@(isSendingExisting || NoKindleChosen)"
                                                    OnClick="@(() => SendExistingToKindleAsync(confirmLowConfidenceMatch: true))">
                                             Send anyway
                                         </MudButton>
@@ -644,7 +659,7 @@
         resolvedWork = null;
         sendExistingMessage = null;
         sendExistingRequiresConfirmation = false;
-        sentAttemptId = null;
+        sentAttemptIds = [];
         availability = null;
         libraryCopies = null;
         requestFormOpened = false;
@@ -824,12 +839,10 @@
                 formats.Add("Audiobook");
             }
 
-            var deliveryTargetId = wantsEbook && sendToKindle && kindleTarget is { IsEnabled: true } target
-                ? target.Id
-                : (Guid?)null;
+            var deliveryTargetIds = wantsEbook ? selectedKindles.ToArray() : [];
             var outcome = await Requests.CreateAsync(
                 resolvedWork.Id, formats, note, false, false, versionKind: versionKind, versionDetails: versionDetails,
-                deliveryTargetId: deliveryTargetId);
+                deliveryTargetIds: deliveryTargetIds);
             switch (outcome.Status)
             {
                 case CreateRequestStatus.Created:
@@ -860,18 +873,28 @@
         }
     }
 
+    private bool NoKindleChosen => kindles.Count > 1 && selectedKindles.Count == 0;
+
+    private string DescribeKindles(IReadOnlyList<Guid> ids)
+    {
+        var names = kindles.Where(kindle => ids.Contains(kindle.Id)).Select(kindle => kindle.Name).ToArray();
+        return names.Length == 0 ? "your Kindle" : string.Join(", ", names);
+    }
+
     private async Task SendExistingToKindleAsync(bool confirmLowConfidenceMatch = false)
     {
         isSendingExisting = true;
         sendExistingMessage = null;
         sendExistingRequiresConfirmation = false;
-        sentAttemptId = null;
+        sentAttemptIds = [];
 
         try
         {
             resolvedWork ??= await Catalog.ResolveCandidateAsync(ProviderId, ExternalId);
-            var result = await DeliveryTargets.SendExistingBookAsync(resolvedWork.Id, confirmLowConfidenceMatch);
-            sentAttemptId = result?.AttemptId;
+            // With one Kindle the host picks it; with several, the ticked ones are sent to.
+            var result = await DeliveryTargets.SendExistingBookAsync(
+                resolvedWork.Id, confirmLowConfidenceMatch, kindles.Count > 1 ? selectedKindles.ToArray() : null);
+            sentAttemptIds = result?.AttemptIds ?? [];
             sendExistingSucceeded = result?.Succeeded ?? false;
             sendExistingRequiresConfirmation = result?.RequiresConfirmation ?? false;
             sendExistingMessage = result is null

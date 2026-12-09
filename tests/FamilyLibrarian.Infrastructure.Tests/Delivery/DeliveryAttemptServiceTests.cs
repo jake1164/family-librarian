@@ -31,9 +31,9 @@ public sealed class DeliveryAttemptServiceTests
         var noDelivery = Guid.NewGuid();
         var withdrawn = context.SeedEnabledTarget();
         var request = new BookRequest(
-            wantsDelivery.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: wantsDelivery.Id);
+            wantsDelivery.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [wantsDelivery.Id]);
         request.Join(noDelivery, [RequestMediaType.Ebook], null, Now);
-        request.Join(withdrawn.UserId, [RequestMediaType.Ebook], null, Now, deliveryTargetId: withdrawn.Id);
+        request.Join(withdrawn.UserId, [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [withdrawn.Id]);
         request.Withdraw(withdrawn.UserId, Now);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
@@ -59,7 +59,7 @@ public sealed class DeliveryAttemptServiceTests
         var context = new TestContext();
         var wantsDelivery = context.SeedEnabledTarget();
         var request = new BookRequest(
-            wantsDelivery.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: wantsDelivery.Id);
+            wantsDelivery.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [wantsDelivery.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", ".epub", Now, CancellationToken.None);
 
@@ -73,7 +73,7 @@ public sealed class DeliveryAttemptServiceTests
         var context = new TestContext();
         var target = context.SeedEnabledTarget();
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
@@ -89,7 +89,7 @@ public sealed class DeliveryAttemptServiceTests
         target.SetEnabled(false, Now);
         context.DeliveryTargets.Add(target);
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
 
@@ -103,7 +103,7 @@ public sealed class DeliveryAttemptServiceTests
         context.Provider.NextOutcome = EbookDeliveryOutcome.Delivered("Sent.");
         var target = context.SeedEnabledTarget();
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
 
@@ -123,7 +123,7 @@ public sealed class DeliveryAttemptServiceTests
         context.Provider.NextOutcome = EbookDeliveryOutcome.Delivered("Sent.");
         var target = context.SeedEnabledTarget();
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None, "Dune");
 
@@ -143,7 +143,7 @@ public sealed class DeliveryAttemptServiceTests
         context.Provider.NextOutcome = EbookDeliveryOutcome.TransportFailure("timed out");
         var target = context.SeedEnabledTarget();
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
 
@@ -159,7 +159,7 @@ public sealed class DeliveryAttemptServiceTests
         context.Provider.NextOutcome = EbookDeliveryOutcome.Rejected("SMTP not configured");
         var target = context.SeedEnabledTarget();
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
 
@@ -472,7 +472,7 @@ public sealed class DeliveryAttemptServiceTests
         context.Provider.NextOutcome = EbookDeliveryOutcome.Delivered("Sent.");
         var target = context.SeedEnabledTarget();
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(
             request, "42", "epub", Now, CancellationToken.None, workTitle: "Debt of Honor");
@@ -492,7 +492,7 @@ public sealed class DeliveryAttemptServiceTests
         context.Provider.NextOutcome = EbookDeliveryOutcome.Rejected("not configured");
         var target = context.SeedEnabledTarget();
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
 
@@ -507,7 +507,7 @@ public sealed class DeliveryAttemptServiceTests
         context.Provider.NextOutcome = EbookDeliveryOutcome.Rejected("not configured");
         var target = context.SeedEnabledTarget();
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(
             request, "42", "epub", Now, CancellationToken.None, workTitle: "Debt of Honor");
@@ -527,7 +527,7 @@ public sealed class DeliveryAttemptServiceTests
         context.Provider.NextOutcome = EbookDeliveryOutcome.TransportFailure("timed out");
         var target = context.SeedEnabledTarget();
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
 
@@ -543,7 +543,7 @@ public sealed class DeliveryAttemptServiceTests
         var target = context.SeedEnabledTarget();
         context.CurrentUser.SetUser(target.UserId);
         var request = new BookRequest(
-            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+            target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
 
         await context.Service.ReleaseForRequestFormatAsync(
             request, "42", "epub", Now, CancellationToken.None, workTitle: "Debt of Honor");
@@ -661,7 +661,7 @@ public sealed class DeliveryAttemptServiceTests
     {
         var context = new TestContext();
         var target = context.SeedEnabledTarget();
-        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
         context.Provider.NextOutcome = EbookDeliveryOutcome.TransportFailure("timeout");
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
         context.Clock.UtcNow = Now.AddMinutes(3);
@@ -676,7 +676,7 @@ public sealed class DeliveryAttemptServiceTests
     {
         var context = new TestContext();
         var target = context.SeedEnabledTarget();
-        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
         context.Provider.NextOutcome = EbookDeliveryOutcome.TransportFailure("timeout");
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
         context.Clock.UtcNow = Now.AddMinutes(3);
@@ -692,7 +692,7 @@ public sealed class DeliveryAttemptServiceTests
     {
         var context = new TestContext();
         var target = context.SeedEnabledTarget();
-        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
         context.Provider.NextOutcome = EbookDeliveryOutcome.TransportFailure("timeout");
         await context.Service.ReleaseForRequestFormatAsync(request, "42", "epub", Now, CancellationToken.None);
         target.SetEnabled(false, Now.AddMinutes(1));
@@ -738,9 +738,9 @@ public sealed class DeliveryAttemptServiceTests
     {
         var userId = Guid.NewGuid();
         var targetId = Guid.NewGuid();
-        var request = new BookRequest(userId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: targetId);
+        var request = new BookRequest(userId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [targetId]);
         request.Join(userId, [RequestMediaType.Audiobook], null, Now.AddMinutes(1));
-        Assert.AreEqual(targetId, request.Participants.Single().DeliveryTargetId, "Adding an audiobook is not an instruction to cancel ebook delivery.");
+        Assert.AreEqual(targetId, request.Participants.Single().DeliveryTargets.Single().DeliveryTargetId, "Adding an audiobook is not an instruction to cancel ebook delivery.");
     }
 
     [TestMethod]
@@ -813,8 +813,8 @@ public sealed class DeliveryAttemptServiceTests
         var context = new TestContext();
         var first = context.SeedEnabledTarget();
         var second = context.SeedEnabledTarget();
-        var request = new BookRequest(first.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: first.Id);
-        request.Join(second.UserId, [RequestMediaType.Ebook], null, Now, second.Id);
+        var request = new BookRequest(first.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [first.Id]);
+        request.Join(second.UserId, [RequestMediaType.Ebook], null, Now, [second.Id]);
         context.Provider.BeforeSend = () => Assert.HasCount(2, context.DeliveryAttempts.Rows);
         context.Provider.ThrowOnce = true;
 
@@ -830,7 +830,7 @@ public sealed class DeliveryAttemptServiceTests
     {
         var context = new TestContext();
         var target = context.SeedEnabledTarget();
-        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, target.Id);
+        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, [target.Id]);
         using var disconnectedBrowser = new CancellationTokenSource();
         context.Provider.BeforeSend = disconnectedBrowser.Cancel;
         context.Provider.PendingResponse = new TaskCompletionSource<EbookDeliveryOutcome>().Task;
@@ -870,7 +870,7 @@ public sealed class DeliveryAttemptServiceTests
     {
         var context = new TestContext();
         var target = context.SeedEnabledTarget();
-        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetId: target.Id);
+        var request = new BookRequest(target.UserId, Guid.NewGuid(), [RequestMediaType.Ebook], null, Now, deliveryTargetIds: [target.Id]);
         context.DeliveryAttempts.Ready.Add(new ReadyRequestDelivery(request, "42", ".epub", "Test book"));
 
         await context.Service.RecoverAsync(CancellationToken.None);
@@ -1150,6 +1150,9 @@ public sealed class DeliveryAttemptServiceTests
             Task.FromResult(Rows.SingleOrDefault(row => row.Id == id));
 
         public Task<IReadOnlyList<DeliveryTarget>> ListForUserAsync(Guid userId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<DeliveryTarget>>(Rows.Where(row => row.UserId == userId && !row.IsDeleted).ToArray());
+
+        public Task<IReadOnlyList<DeliveryTarget>> ListForUserWithDeletedAsync(Guid userId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<DeliveryTarget>>(Rows.Where(row => row.UserId == userId).ToArray());
 
         public Task<IReadOnlyList<DeliveryTarget>> ListAllAsync(CancellationToken cancellationToken) =>

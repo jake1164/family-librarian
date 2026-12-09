@@ -511,12 +511,12 @@ public sealed class BookRequestServiceTests
             confirmDuplicate: false,
             confirmOwned: false,
             CancellationToken.None,
-            deliveryTargetId: target.Id);
+            deliveryTargetIds: [target.Id]);
 
         Assert.AreEqual(CreateBookRequestOutcome.Created, result.Outcome);
-        Assert.AreEqual(target.Id, result.Request!.DeliveryTargetId);
+        Assert.AreEqual(target.Id, result.Request!.DeliveryTargetIds!.Single());
         var participant = repository.Requests.Single().Participants.Single();
-        Assert.AreEqual(target.Id, participant.DeliveryTargetId);
+        Assert.AreEqual(target.Id, participant.DeliveryTargets.Single().DeliveryTargetId);
     }
 
     [TestMethod]
@@ -535,7 +535,7 @@ public sealed class BookRequestServiceTests
             confirmDuplicate: false,
             confirmOwned: false,
             CancellationToken.None,
-            deliveryTargetId: target.Id);
+            deliveryTargetIds: [target.Id]);
 
         Assert.AreEqual(CreateBookRequestOutcome.Invalid, result.Outcome);
         Assert.AreEqual(0, repository.Requests.Count);
@@ -557,7 +557,7 @@ public sealed class BookRequestServiceTests
             confirmDuplicate: false,
             confirmOwned: false,
             CancellationToken.None,
-            deliveryTargetId: theirs.Id);
+            deliveryTargetIds: [theirs.Id]);
 
         Assert.AreEqual(CreateBookRequestOutcome.Invalid, result.Outcome);
         Assert.AreEqual(0, repository.Requests.Count);
@@ -580,7 +580,7 @@ public sealed class BookRequestServiceTests
             confirmDuplicate: false,
             confirmOwned: false,
             CancellationToken.None,
-            deliveryTargetId: target.Id);
+            deliveryTargetIds: [target.Id]);
 
         Assert.AreEqual(CreateBookRequestOutcome.Invalid, result.Outcome);
         Assert.AreEqual(0, repository.Requests.Count);
@@ -603,13 +603,13 @@ public sealed class BookRequestServiceTests
             confirmDuplicate: false,
             confirmOwned: false,
             CancellationToken.None,
-            deliveryTargetId: target.Id);
+            deliveryTargetIds: [target.Id]);
 
         Assert.AreEqual(CreateBookRequestOutcome.Created, result.Outcome);
         Assert.AreEqual(1, repository.Requests.Count);
         var shared = repository.Requests.Single();
-        Assert.IsNull(shared.Participants.Single(participant => participant.UserId == Reader).DeliveryTargetId);
-        Assert.AreEqual(target.Id, shared.Participants.Single(participant => participant.UserId == OtherReader).DeliveryTargetId);
+        Assert.IsEmpty(shared.Participants.Single(participant => participant.UserId == Reader).DeliveryTargets);
+        Assert.AreEqual(target.Id, shared.Participants.Single(participant => participant.UserId == OtherReader).DeliveryTargets.Single().DeliveryTargetId);
     }
 
     [TestMethod]
@@ -868,10 +868,11 @@ public sealed class BookRequestServiceTests
             request.RequestedAtUtc,
             request.StatusChangedAtUtc,
             request.Version,
-            DeliveryTargetId: request.Participants
+            DeliveryTargetIds: request.Participants
                 .Where(participant => participant.UserId == userId)
-                .Select(participant => participant.DeliveryTargetId)
-                .FirstOrDefault());
+                .SelectMany(participant => participant.DeliveryTargets)
+                .Select(link => link.DeliveryTargetId)
+                .ToArray());
     }
 
     private sealed class FakeDeliveryTargetRepository : IDeliveryTargetRepository
@@ -884,6 +885,9 @@ public sealed class BookRequestServiceTests
             Task.FromResult(_targets.SingleOrDefault(target => target.Id == id));
 
         public Task<IReadOnlyList<DeliveryTarget>> ListForUserAsync(Guid userId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<DeliveryTarget>>(_targets.Where(target => target.UserId == userId && !target.IsDeleted).ToArray());
+
+        public Task<IReadOnlyList<DeliveryTarget>> ListForUserWithDeletedAsync(Guid userId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<DeliveryTarget>>(_targets.Where(target => target.UserId == userId).ToArray());
 
         public Task<IReadOnlyList<DeliveryTarget>> ListAllAsync(CancellationToken cancellationToken) =>

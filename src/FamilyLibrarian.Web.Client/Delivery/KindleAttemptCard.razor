@@ -24,7 +24,7 @@
     </MudStack>
     <MudText Typo="Typo.body2" Class="mt-1">
         Requested by @Attempt.RequesterDisplayName (@Attempt.RequesterEmail) —
-        attempt @Attempt.AttemptNumber, @Attempt.CreatedAtUtc.ToLocalTime().ToString("g")
+        @(Attempt.KindleName is { } kindleName ? $"to {kindleName}{(Attempt.KindleDeleted ? " (deleted)" : string.Empty)}, " : string.Empty)attempt @Attempt.AttemptNumber, @Attempt.CreatedAtUtc.ToLocalTime().ToString("g")
         — CWA book id @Attempt.ExternalBookId
     </MudText>
     @if (!string.IsNullOrWhiteSpace(Attempt.FailureReason))

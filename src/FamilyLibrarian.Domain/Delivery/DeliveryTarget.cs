@@ -5,8 +5,8 @@ namespace FamilyLibrarian.Domain.Delivery;
 /// example, their Kindle's Send-to-Kindle email address.
 /// </summary>
 /// <remarks>
-/// A target is independent of any one request. <c>RequestParticipant.DeliveryTargetId</c>
-/// references one to capture per-request delivery intent, snapshotted at
+/// A target is independent of any one request. <c>RequestParticipant.DeliveryTargets</c>
+/// references them to capture per-request delivery intent, snapshotted at
 /// request/join time -- see docs/01-product-architecture-spec.md §15 and the
 /// kindle delivery beta plan's "Shape reconciliation" addendum for why intent
 /// lives there rather than on this type.
@@ -62,15 +62,20 @@ public sealed class DeliveryTarget
 
     /// <summary>
     /// Whether a new ebook request should propose sending to this target by
-    /// default. Only ever consulted to seed a request-creation checkbox's
+    /// default. A user may mark several. Only ever consulted to seed a request-creation checkbox's
     /// initial state -- the checkbox itself always wins, and each request
-    /// snapshots its own choice at creation time (see <c>RequestParticipant.DeliveryTargetId</c>);
+    /// snapshots its own choice at creation time (see <c>RequestParticipant.DeliveryTargets</c>);
     /// changing this preference never alters an existing request.
     /// </summary>
     public bool SendByDefault { get; private set; }
 
-    /// <summary>Advisory only -- the caller (application service) is responsible for unsetting any other default for this user.</summary>
-    public bool IsDefault { get; private set; }
+    /// <summary>
+    /// Set once the user deletes this Kindle. The row stays so past deliveries
+    /// can still name it, but the address is erased and nothing is sent to it again.
+    /// </summary>
+    public DateTimeOffset? DeletedAtUtc { get; private set; }
+
+    public bool IsDeleted => DeletedAtUtc is not null;
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
 
@@ -80,6 +85,7 @@ public sealed class DeliveryTarget
 
     public void UpdateAddress(string address, DateTimeOffset atUtc)
     {
+        ThrowIfDeleted();
         SetAddress(address);
         UpdatedAtUtc = atUtc;
     }
@@ -92,20 +98,34 @@ public sealed class DeliveryTarget
 
     public void SetEnabled(bool enabled, DateTimeOffset atUtc)
     {
+        ThrowIfDeleted();
         IsEnabled = enabled;
         UpdatedAtUtc = atUtc;
     }
 
     public void SetSendByDefault(bool sendByDefault, DateTimeOffset atUtc)
     {
+        ThrowIfDeleted();
         SendByDefault = sendByDefault;
         UpdatedAtUtc = atUtc;
     }
 
-    public void SetDefault(bool isDefault, DateTimeOffset atUtc)
+    public void Delete(DateTimeOffset atUtc)
     {
-        IsDefault = isDefault;
+        ThrowIfDeleted();
+        Address = string.Empty;
+        IsEnabled = false;
+        SendByDefault = false;
+        DeletedAtUtc = atUtc;
         UpdatedAtUtc = atUtc;
+    }
+
+    private void ThrowIfDeleted()
+    {
+        if (IsDeleted)
+        {
+            throw new InvalidOperationException("A deleted delivery target cannot be changed.");
+        }
     }
 
     private void SetName(string name)

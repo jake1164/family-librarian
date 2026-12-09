@@ -9,12 +9,13 @@ public sealed class DeliveryTargetTests
     private static readonly Guid UserId = Guid.NewGuid();
 
     [TestMethod]
-    public void ANewTargetStartsEnabledAndNotDefault()
+    public void ANewTargetStartsEnabledAsADefault()
     {
         var target = new DeliveryTarget(UserId, DeliveryTargetProvider.CwaKindleEmail, "Kindle", "jason@kindle.com", Now);
 
         Assert.IsTrue(target.IsEnabled);
-        Assert.IsFalse(target.IsDefault);
+        Assert.IsTrue(target.SendByDefault);
+        Assert.IsFalse(target.IsDeleted);
         Assert.AreEqual("jason@kindle.com", target.Address);
         Assert.AreEqual(Now, target.CreatedAtUtc);
         Assert.AreEqual(Now, target.UpdatedAtUtc);
@@ -68,12 +69,26 @@ public sealed class DeliveryTargetTests
     }
 
     [TestMethod]
-    public void SetDefaultTogglesTheFlag()
+    public void DeletingErasesTheAddressButKeepsTheName()
+    {
+        var target = new DeliveryTarget(UserId, DeliveryTargetProvider.CwaKindleEmail, "Phone", "jason@kindle.com", Now);
+
+        target.Delete(Now.AddMinutes(1));
+
+        Assert.IsTrue(target.IsDeleted);
+        Assert.AreEqual(string.Empty, target.Address);
+        Assert.AreEqual("Phone", target.Name);
+        Assert.IsFalse(target.IsEnabled);
+        Assert.IsFalse(target.SendByDefault);
+    }
+
+    [TestMethod]
+    public void ADeletedTargetCannotBeBroughtBack()
     {
         var target = new DeliveryTarget(UserId, DeliveryTargetProvider.CwaKindleEmail, "Kindle", "jason@kindle.com", Now);
+        target.Delete(Now.AddMinutes(1));
 
-        target.SetDefault(true, Now.AddMinutes(1));
-
-        Assert.IsTrue(target.IsDefault);
+        Assert.ThrowsExactly<InvalidOperationException>(() => target.SetEnabled(true, Now.AddMinutes(2)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => target.UpdateAddress("new@kindle.com", Now.AddMinutes(2)));
     }
 }

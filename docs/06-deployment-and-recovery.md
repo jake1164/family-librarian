@@ -558,7 +558,9 @@ Only sends that reach the homeserver count, and a restart clears the count.
 
 Once linked, notifications arrive as chat messages. A "did your book arrive?"
 question after a Kindle send can be answered by replying `yes` or `no` in chat
-instead of the web page; answering twice is harmless. Quiet hours, which hold
+instead of the web page; answering twice is harmless. A bare reply answers the
+latest question only, so when a book went to several Kindles, confirm the others
+on the web page. Quiet hours, which hold
 these messages overnight, are described under
 [Reverse proxy and secrets](#reverse-proxy-and-secrets). Administrator human-check
 alerts also use this channel.
@@ -659,8 +661,10 @@ The setup guide and **Ebook delivery** walk members through this, using the send
 address and Amazon store from **Kindle setup help**. Find the device's
 Send-to-Kindle address in Amazon's Content and Devices / Personal Document
 Settings. Add the **CWA outgoing sender address** to Amazon's approved
-personal-document senders. Save the Kindle address in Family Librarian **Ebook
-delivery**, enable it, and choose the default request preference. Family Librarian
+personal-document senders. Add the Kindle address in Family Librarian **Ebook
+delivery**. Each Kindle device or Kindle app has its own address: add up to ten,
+give them names, and turn **Send my ebook requests here by default** on for every
+one that should normally receive a book. Family Librarian
 cannot check that Amazon accepted the sender; only an arriving book shows that.
 Amazon
 lists EPUB among supported document formats; an unsupported or protected book
@@ -668,11 +672,19 @@ may still fail. Follow [Amazon's sending instructions](https://digprjsurvey.amaz
 and [error guidance](https://digprjsurvey.amazon.co.uk/csad/help/node/T48rsVm3gY7KeGkKUk).
 
 Choose Kindle delivery when requesting an ebook, or use **Send to Kindle** on
-an existing library book. Open **My Kindle deliveries** to inspect all attempts,
+an existing library book. With several Kindles, tick the ones that should get it;
+each is sent to, tracked and confirmed separately. Open **My Kindle deliveries** to inspect all attempts,
 including sends without an acquisition request. Answer **Received** or **Not
 received** after a submitted send. Reporting missing does not itself resend.
 A notification opens that specific delivery; superseded attempts link to the
 latest one. Repeated retry commands on an old attempt cannot create another send.
+
+A Kindle can be switched off, which keeps it for later, or **deleted** under
+**Ebook delivery** (administrators: **Accounts**). Deleting erases the
+address and stops anything still waiting to go to it. It cannot be undone; add the
+address again to use it. Past deliveries stay in history under the Kindle's name,
+offer no retry or resend, and leave current publishing work unless a send is
+still in progress.
 
 ### Troubleshooting and support
 
@@ -770,6 +782,15 @@ legacy Pending rows are cancelled instead of dispatched. Submitting
 attempts older than five minutes become unknown and require review; restarting
 the host never automatically repeats those uncertain sends. A missing receipt
 confirmation notification alone is not evidence that delivery failed.
+
+### Upgrading to several Kindles per person
+
+The `MultipleKindles` migration keeps every saved Kindle, its default setting,
+delivery history and the Kindle each existing request had chosen. Take a backup
+before upgrading. To go back, restore that backup with the previous image: the
+old schema holds one Kindle per request, so reversing the migration in place
+drops extra choices and is refused once two Kindles have been sent the same
+request.
 
 ## Back up PostgreSQL
 

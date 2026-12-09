@@ -12,19 +12,27 @@ public sealed record DeliveryTargetResponse(
 /// <summary>Whether an administrator has set up the shared delivery service. Deliberately carries no configuration detail.</summary>
 public sealed record KindleDeliveryAvailabilityResponse(bool IsAvailable);
 
-public sealed record SetKindleAddressRequest(string Address, uint? ExpectedVersion, bool SendByDefault);
+/// <summary>A blank <paramref name="Name"/> picks the next free "Kindle" name.</summary>
+public sealed record AddKindleRequest(string? Name, string Address, bool SendByDefault);
+
+/// <summary>A blank <paramref name="Name"/> keeps the current one.</summary>
+public sealed record UpdateKindleRequest(string? Name, string Address, uint ExpectedVersion);
+
+public sealed record SetKindleSendByDefaultRequest(bool SendByDefault, uint ExpectedVersion);
 
 public sealed record SetKindleEnabledRequest(bool Enabled, uint ExpectedVersion);
 
-/// <summary>The admin accounts page's "set/change Kindle email" action. Deliberately no <c>SendByDefault</c> -- that request-time preference stays the account owner's own decision.</summary>
-public sealed record AdminSetKindleAddressRequest(string Address, uint? ExpectedVersion);
+/// <summary>The admin accounts page's "add Kindle" action. Deliberately no <c>SendByDefault</c> -- that request-time preference stays the account owner's own decision.</summary>
+public sealed record AdminAddKindleRequest(string? Name, string Address);
 
-/// <summary>The admin accounts page's Kindle column: whether it's configured, and whether it's enabled.</summary>
-public sealed record KindleDeliverySummaryResponse(string Address, bool IsEnabled, uint Version);
+/// <summary>One of an account's Kindles on the admin accounts page.</summary>
+public sealed record KindleDeliverySummaryResponse(Guid Id, string Name, string Address, bool IsEnabled, uint Version);
 
 public sealed record TestKindleDeliveryResponse(bool Succeeded, string Message);
 
-public sealed record SendExistingBookRequest(Guid WorkId, bool ConfirmLowConfidenceMatch = false);
+/// <summary>Without <paramref name="DeliveryTargetIds"/> the book goes to the default Kindles, or the only one.</summary>
+public sealed record SendExistingBookRequest(
+    Guid WorkId, bool ConfirmLowConfidenceMatch = false, IReadOnlyList<Guid>? DeliveryTargetIds = null);
 
 /// <summary>
 /// <paramref name="RequiresConfirmation"/> is set when the matched copy was
@@ -33,10 +41,12 @@ public sealed record SendExistingBookRequest(Guid WorkId, bool ConfirmLowConfide
 /// actually send it.
 /// </summary>
 public sealed record SendExistingBookResponse(
-    bool Succeeded, string? Message, Guid? AttemptId = null, bool RequiresConfirmation = false);
+    bool Succeeded, string? Message, Guid? AttemptId = null, bool RequiresConfirmation = false,
+    IReadOnlyList<Guid>? AttemptIds = null);
 
 public sealed record PersonalDeliveryAttemptResponse(
     Guid Id, Guid DeliveryId, Guid? RequestId, string? BookTitle,
     string Status, string ConfirmationStatus, int AttemptNumber, string? FailureReason,
     DateTimeOffset CreatedAtUtc, DateTimeOffset? CompletedAtUtc, DateTimeOffset? ConfirmedAtUtc,
-    Guid LatestAttemptId, bool CanRetry, DateTimeOffset? NextAutomaticRetryAtUtc, bool AutomaticRetriesExhausted);
+    Guid LatestAttemptId, bool CanRetry, DateTimeOffset? NextAutomaticRetryAtUtc, bool AutomaticRetriesExhausted,
+    string? KindleName = null);

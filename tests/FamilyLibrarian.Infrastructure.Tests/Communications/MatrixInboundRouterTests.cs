@@ -528,6 +528,9 @@ public sealed class MatrixInboundRouterTests
 
     private sealed class NullDeliveryTargetRepository : IDeliveryTargetRepository
     {
+        public Task<IReadOnlyList<DeliveryTarget>> ListForUserWithDeletedAsync(Guid userId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<DeliveryTarget>>([]);
+
         public Task<DeliveryTarget?> FindAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<DeliveryTarget?>(null);
 
         public Task<IReadOnlyList<DeliveryTarget>> ListForUserAsync(Guid userId, CancellationToken cancellationToken) =>

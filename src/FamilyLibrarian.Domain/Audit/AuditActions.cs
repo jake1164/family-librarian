@@ -165,6 +165,8 @@ public static class AuditActions
 
     public const string DeliveryTargetAdminAddressChanged = "delivery_target.admin_address_changed";
     public const string DeliveryTargetAdminEnabledChanged = "delivery_target.admin_enabled_changed";
+    public const string DeliveryTargetAdminDeleted = "delivery_target.admin_deleted";
+    public const string DeliveryTargetDeleted = "delivery_target.deleted";
 }
 
 public static class AuditSubjectTypes

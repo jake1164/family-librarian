@@ -9,6 +9,8 @@ using FamilyLibrarian.Infrastructure.Identity;
 using FamilyLibrarian.Infrastructure.Persistence;
 using FamilyLibrarian.Web.Tests.Harness;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace FamilyLibrarian.Web.Tests;
 
@@ -147,7 +149,7 @@ public sealed class KindleDeliveryPersistenceTests
         Assert.IsEmpty(await repository.ListUnreleasedAsync(CancellationToken.None));
 
         var secondTarget = await SeedTargetAsync(database);
-        request.Join(secondTarget.UserId, [RequestMediaType.Ebook], null, Now, secondTarget.Id);
+        request.Join(secondTarget.UserId, [RequestMediaType.Ebook], null, Now, [secondTarget.Id]);
         await database.SaveChangesAsync();
         Assert.HasCount(1, await repository.ListUnreleasedAsync(CancellationToken.None));
     }
@@ -193,6 +195,83 @@ public sealed class KindleDeliveryPersistenceTests
         // default a brand new account gets, with no manual repair needed.
         var user = await database.Users.SingleAsync(row => row.Id == target.UserId);
         Assert.AreEqual(AudiobookNarrationPreference.PreferHuman, user.AudiobookNarrationPreference);
+
+        // The one Kindle the request had chosen survives the move to several.
+        var request = await database.BookRequests.Include(row => row.Participants).SingleAsync(row => row.Id == requestId);
+        Assert.AreEqual(target.Id, request.Participants.Single().DeliveryTargets.Single().DeliveryTargetId);
+    }
+
+    [TestMethod]
+    public async Task EachChosenKindleGetsItsOwnInitialAttempt()
+    {
+        var connection = await NewDatabaseAsync();
+        await using var database = Open(connection);
+        var first = await SeedTargetAsync(database);
+        var second = new DeliveryTarget(first.UserId, DeliveryTargetProvider.CwaKindleEmail, "Phone", "phone@kindle.com", Now);
+        database.DeliveryTargets.Add(second);
+        var request = await SeedRequestAsync(database, first);
+        request.Join(first.UserId, [RequestMediaType.Ebook], null, Now, [first.Id, second.Id]);
+        var format = request.Formats.Single();
+        var asset = new MediaAsset(request.WorkId, null, RequestMediaType.Ebook, ".epub", "book.epub",
+            "book.epub", 100, new string('a', 64), "application/epub+zip", format.Id, null, Now);
+        var import = new LibraryImport(asset.Id, Now);
+        import.MarkAvailable("42", Now);
+        request.MarkFormatAvailable(format.Id, Now);
+        database.MediaAssets.Add(asset);
+        database.LibraryImports.Add(import);
+        await database.SaveChangesAsync();
+        var repository = new DeliveryAttemptRepository(database);
+
+        Assert.IsTrue(await repository.TryAddAsync(Attempt(first, request.Id), CancellationToken.None));
+        Assert.HasCount(1, await repository.ListUnreleasedAsync(CancellationToken.None), "The second Kindle is still owed.");
+        Assert.IsTrue(await repository.TryAddAsync(Attempt(second, request.Id), CancellationToken.None));
+        Assert.IsFalse(await repository.TryAddAsync(Attempt(second, request.Id), CancellationToken.None));
+        Assert.IsEmpty(await repository.ListUnreleasedAsync(CancellationToken.None));
+        Assert.IsNotNull(await repository.GetEligibleTargetAsync(Attempt(second, request.Id), CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task DeletingAKindleStopsItsRetriesAndTakesItsFailuresOffTheWorkingList()
+    {
+        var connection = await NewDatabaseAsync();
+        await using var database = Open(connection);
+        var target = await SeedTargetAsync(database);
+        var failed = Attempt(target);
+        failed.TransitionTo(DeliveryAttemptStatus.Submitting, Now);
+        failed.TransitionTo(DeliveryAttemptStatus.Failed, Now, "offline", retryable: true);
+        database.DeliveryAttempts.Add(failed);
+        await database.SaveChangesAsync();
+        var repository = new DeliveryAttemptRepository(database);
+        Assert.HasCount(1, await repository.ListUnresolvedAsync(CancellationToken.None));
+        Assert.HasCount(1, await repository.ListRetryableFailedAsync(Now.AddHours(1), 3, CancellationToken.None));
+
+        target.Delete(Now);
+        await database.SaveChangesAsync();
+
+        Assert.IsEmpty(await repository.ListUnresolvedAsync(CancellationToken.None));
+        Assert.IsEmpty(await repository.ListRetryableFailedAsync(Now.AddHours(1), 3, CancellationToken.None));
+        Assert.IsNull(await repository.GetEligibleTargetAsync(failed, CancellationToken.None));
+        Assert.AreEqual(1, await database.DeliveryAttempts.CountAsync(), "The history of what was sent stays.");
+    }
+
+    [TestMethod]
+    public async Task RollingBackTheSchemaKeepsAChosenKindle()
+    {
+        var connection = await NewDatabaseAsync();
+        await using var database = Open(connection);
+        var target = await SeedTargetAsync(database);
+        var request = await SeedRequestAsync(database, target);
+        var migrations = database.Database.GetMigrations().ToList();
+        var index = migrations.FindIndex(name => name.EndsWith("_MultipleKindles", StringComparison.Ordinal));
+
+        await database.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
+        var kept = await database.Database
+            .SqlQuery<Guid>($"""
+                SELECT delivery_target_id AS "Value" FROM requests.request_participants WHERE request_id = {request.Id}
+                """)
+            .SingleAsync();
+
+        Assert.AreEqual(target.Id, kept);
     }
 
     /// <summary>
@@ -287,16 +366,20 @@ public sealed class KindleDeliveryPersistenceTests
                     0, 'Active', false)
             """);
 
+        // Raw SQL again: the delivery target table still had is_default and no deleted_at_utc at this pin.
         var target = new DeliveryTarget(userId, DeliveryTargetProvider.CwaKindleEmail, "Kindle", "reader@kindle.com", Now);
-        database.DeliveryTargets.Add(target);
-        await database.SaveChangesAsync();
+        await database.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO delivery.delivery_targets
+                (id, user_id, provider, name, address, is_enabled, is_default, send_by_default, created_at_utc, updated_at_utc)
+            VALUES ({target.Id}, {userId}, 'CwaKindleEmail', {target.Name}, {target.Address}, true, false, true, {Now}, {Now})
+            """);
         return target;
     }
 
     private static async Task<BookRequest> SeedRequestAsync(AppDbContext database, DeliveryTarget target)
     {
         var work = new Work("Review book", null, null, null, PublicationStatus.Published, Now);
-        var request = new BookRequest(target.UserId, work.Id, [RequestMediaType.Ebook], null, Now, target.Id);
+        var request = new BookRequest(target.UserId, work.Id, [RequestMediaType.Ebook], null, Now, [target.Id]);
         database.Works.Add(work);
         database.BookRequests.Add(request);
         await database.SaveChangesAsync();

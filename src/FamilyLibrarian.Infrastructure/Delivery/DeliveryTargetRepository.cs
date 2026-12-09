@@ -12,13 +12,19 @@ public sealed class DeliveryTargetRepository(AppDbContext database) : IDeliveryT
 
     public async Task<IReadOnlyList<DeliveryTarget>> ListForUserAsync(Guid userId, CancellationToken cancellationToken) =>
         await database.DeliveryTargets
+            .Where(target => target.UserId == userId && target.DeletedAtUtc == null)
+            .OrderBy(target => target.CreatedAtUtc).ThenBy(target => target.Id)
+            .ToArrayAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<DeliveryTarget>> ListForUserWithDeletedAsync(Guid userId, CancellationToken cancellationToken) =>
+        await database.DeliveryTargets
             .Where(target => target.UserId == userId)
-            .OrderBy(target => target.CreatedAtUtc)
             .ToArrayAsync(cancellationToken);
 
     public async Task<IReadOnlyList<DeliveryTarget>> ListAllAsync(CancellationToken cancellationToken) =>
         await database.DeliveryTargets
-            .OrderBy(target => target.UserId)
+            .Where(target => target.DeletedAtUtc == null)
+            .OrderBy(target => target.UserId).ThenBy(target => target.CreatedAtUtc).ThenBy(target => target.Id)
             .ToArrayAsync(cancellationToken);
 
     public void Add(DeliveryTarget target) => database.DeliveryTargets.Add(target);

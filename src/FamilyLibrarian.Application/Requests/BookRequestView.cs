@@ -28,8 +28,8 @@ public sealed record BookRequestView(
     bool RequiresManualFulfillment = false,
     string? VersionKind = null,
     string? VersionDetails = null,
-    Guid? DeliveryTargetId = null,
-    RequestKindleDeliveryView? KindleDelivery = null,
+    IReadOnlyList<Guid>? DeliveryTargetIds = null,
+    IReadOnlyList<RequestKindleDeliveryView>? KindleDeliveries = null,
     RequestNeedsReviewView? NeedsReview = null)
 {
     public bool IsActive => RequestStatusTransitions.IsActive(Status);
@@ -64,7 +64,7 @@ public sealed record RequestFormatView(
     FormatAttentionView? Attention = null);
 
 /// <summary>
-/// The viewer's own most recent Kindle delivery attempt for this request --
+/// The viewer's own most recent delivery attempt to one Kindle for this request --
 /// independent of <see cref="RequestFormatProgressView"/>, which describes
 /// library/publishing progress, not user-device delivery. See beta plan §33.
 /// </summary>
@@ -73,7 +73,9 @@ public sealed record RequestKindleDeliveryView(
     DeliveryAttemptStatus Status,
     string? FailureReason,
     int AttemptNumber,
-    DeliveryConfirmationStatus ConfirmationStatus = DeliveryConfirmationStatus.Unconfirmed);
+    DeliveryConfirmationStatus ConfirmationStatus = DeliveryConfirmationStatus.Unconfirmed,
+    string? KindleName = null,
+    bool KindleDeleted = false);
 
 /// <summary>
 /// The administrator-only request read model. Requester identity and the status

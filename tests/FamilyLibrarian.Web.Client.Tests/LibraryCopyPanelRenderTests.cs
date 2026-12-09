@@ -1,4 +1,6 @@
+using Bunit;
 using FamilyLibrarian.Contracts.Catalog;
+using FamilyLibrarian.Contracts.Delivery;
 using FamilyLibrarian.Web.Client.Catalog;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -40,6 +42,34 @@ public sealed class LibraryCopyPanelRenderTests
         Assert.IsFalse(html.Contains("Request the", StringComparison.Ordinal));
     }
 
+    [TestMethod]
+    public async Task WithSeveralKindlesSendingWaitsUntilOneIsTicked()
+    {
+        await using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddMudServices();
+        var phone = Kindle("Phone");
+        var selected = new HashSet<Guid>();
+        var panel = context.Render<LibraryCopyPanel>(parameters => parameters
+            .Add(component => component.Copies, OwnedEbook)
+            .Add(component => component.Kindles, new[] { Kindle("Bedside"), phone })
+            .Add(component => component.SelectedKindles, selected));
+
+        Assert.IsTrue(SendButton().HasAttribute("disabled"));
+        StringAssert.Contains(panel.Markup, "Bedside");
+
+        panel.FindAll("input[type=checkbox]")[1].Change(true);
+
+        Assert.IsFalse(SendButton().HasAttribute("disabled"));
+        Assert.AreEqual(phone.Id, selected.Single());
+
+        AngleSharp.Dom.IElement SendButton() =>
+            panel.FindAll("button").Single(button => button.TextContent.Trim() == "Send to Kindle");
+    }
+
+    private static DeliveryTargetResponse Kindle(string name) =>
+        new(Guid.NewGuid(), "cwa_kindle_email", name, $"{name.ToLowerInvariant()}@kindle.example", true, true, 1);
+
     private static async Task<string> RenderAsync(bool canSendToKindle, bool showRequestActions)
     {
         await using var services = new ServiceCollection().AddLogging().AddMudServices()
@@ -51,7 +81,7 @@ public sealed class LibraryCopyPanelRenderTests
                 new Dictionary<string, object?>
                 {
                     ["Copies"] = OwnedEbook,
-                    ["CanSendToKindle"] = canSendToKindle,
+                    ["Kindles"] = canSendToKindle ? new[] { Kindle("Kindle") } : [],
                     ["ShowRequestActions"] = showRequestActions,
                     ["MissingFormat"] = "Audiobook"
                 }))).ToHtmlString());

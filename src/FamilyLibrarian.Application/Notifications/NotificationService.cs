@@ -1,4 +1,5 @@
 using FamilyLibrarian.Application.Abstractions;
+using FamilyLibrarian.Application.Delivery;
 using FamilyLibrarian.Domain.Notifications;
 using FamilyLibrarian.Domain.Requests;
 
@@ -132,19 +133,25 @@ public sealed class NotificationService(
     /// naturally fires again for it rather than needing a separate re-ask path.
     /// </summary>
     public Task RecordKindleDeliverySubmittedAsync(
-        Guid userId, Guid attemptId, string? bookTitle, CancellationToken cancellationToken) =>
+        Guid userId, Guid attemptId, string? bookTitle, CancellationToken cancellationToken, string? kindleName = null) =>
         UpsertAsync(
             NotificationAudience.SingleUser,
             userId,
             NotificationCategories.KindleDeliveryConfirmationRequested,
             NotificationSeverity.Info,
             title: bookTitle is { } title
-                ? $"Did \"{title}\" arrive on your Kindle?"
-                : "Did your book arrive on your Kindle?",
-            detail: "It was sent to your Kindle. Let us know if it doesn't show up so it can be retried.",
+                ? $"Did \"{title}\" arrive on {DescribeKindle(kindleName)}?"
+                : $"Did your book arrive on {DescribeKindle(kindleName)}?",
+            detail: $"It was sent to {DescribeKindle(kindleName)}. Let us know if it doesn't show up so it can be retried.",
             subjectType: NotificationSubjectTypes.DeliveryAttempt,
             subjectId: attemptId.ToString(),
             cancellationToken);
+
+    /// <summary>How a message names a Kindle: by its own name once the user has given it one.</summary>
+    public static string DescribeKindle(string? name) =>
+        string.IsNullOrWhiteSpace(name) || name == DeliveryTargetService.DefaultName
+            ? "your Kindle"
+            : $"your Kindle \"{name}\"";
 
     /// <summary>
     /// Clears the recipient's in-app prompt once they answer whether this

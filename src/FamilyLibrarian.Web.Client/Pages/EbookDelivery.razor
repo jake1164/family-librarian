@@ -5,15 +5,16 @@
 @inject DeliveryTargetApiClient DeliveryTargets
 @inject SetupApiClient SetupApi
 @inject ISnackbar Snackbar
+@inject IDialogService Dialogs
 
 <PageTitle>Ebook delivery · Family Librarian</PageTitle>
-<SettingsDraftGuard IsDirty="@(draft.HasChanges("delivery", DeliveryFields))" />
+<SettingsDraftGuard IsDirty="@HasUnsavedEdits" />
 
 <MudText Typo="Typo.h4" GutterBottom="true">Ebook delivery</MudText>
 <MudText Typo="Typo.body1" Class="mb-6">
     Add a Kindle email address so an ebook can be sent straight to your device once it's
-    ready, in addition to reading it in the library. Only you and household administrators
-    can see this address.
+    ready, in addition to reading it in the library. Add one for each Kindle device or app
+    you read on. Only you and household administrators can see these addresses.
 </MudText>
 
 @if (isLoading)
@@ -26,9 +27,9 @@ else
     {
         <MudAlert Severity="Severity.Info" Class="mb-4">
             Kindle delivery isn't available yet. An administrator needs to set up the delivery service.
-            @if (hasTarget)
+            @if (kindles.Count > 0)
             {
-                <text>Your saved Kindle address is kept, but books can't be sent to it until then.</text>
+                <text>Your saved Kindles are kept, but books can't be sent to them until then.</text>
             }
             <AuthorizeView Roles="Admin">
                 <MudLink Href="settings/publishing">Set it up in Publishing settings</MudLink>
@@ -39,58 +40,102 @@ else
     @if (guidance is not null)
     {
         <MudExpansionPanels Class="mb-4">
-            <MudExpansionPanel Text="How to set up your Kindle" @key="hadTargetAtLoad" Expanded="!hadTargetAtLoad">
+            <MudExpansionPanel Text="How to set up your Kindle" @key="hadKindleAtLoad" Expanded="!hadKindleAtLoad">
                 <KindleSetupGuide Guidance="guidance" />
             </MudExpansionPanel>
         </MudExpansionPanels>
     }
 
-    <MudPaper Class="pa-4" Outlined="true">
-        @if (hasTarget)
-        {
-            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-3">
-                <MudText Typo="Typo.h6">Kindle</MudText>
+    @if (!string.IsNullOrWhiteSpace(errorMessage))
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-4">@errorMessage</MudAlert>
+    }
+
+    @foreach (var kindle in kindles)
+    {
+        <MudPaper @key="kindle.Id" Class="pa-4 mb-4 kindle-card" Outlined="true" data-kindle-id="@kindle.Id">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap" Class="mb-3">
+                <MudText Typo="Typo.h6" Style="overflow-wrap: anywhere;">@kindle.Saved.Name</MudText>
                 <MudSpacer />
-                <SettingSwitch Value="isEnabled" Changing="SetEnabledAsync" Disabled="@busy" AlignEnd="true"
-                               Label="@(isEnabled ? "Enabled" : "Disabled")" aria-label="Kindle delivery" />
+                <SettingSwitch Value="@kindle.Saved.IsEnabled" Changing="@(change => SetEnabledAsync(kindle, change))"
+                               Disabled="@busy" AlignEnd="true"
+                               Label="@(kindle.Saved.IsEnabled ? "Enabled" : "Disabled")"
+                               aria-label="@($"Delivery to {kindle.Saved.Name}")" />
             </MudStack>
             <MudDivider Class="mb-3" />
-        }
 
-        <MudStack Spacing="3">
-            <MudTextField Immediate="true" T="string"
-                          @bind-Value="address"
-                          Label="Kindle email address"
-                          Disabled="@(busy || !CanEdit)"
-                          HelperText="@("Your Kindle's own address, usually ending in @kindle.com.")" />
-            @if (KindleAddress.Warning(address) is { } addressWarning)
-            {
-                <MudAlert Severity="Severity.Warning" Dense="true">@addressWarning</MudAlert>
-            }
+            <MudStack Spacing="3">
+                <MudTextField Immediate="true" T="string" @bind-Value="kindle.Name" Label="Name"
+                              MaxLength="128" Disabled="@busy" />
+                <MudTextField Immediate="true" T="string" @bind-Value="kindle.Address" Label="Kindle email address"
+                              Disabled="@busy" />
+                @if (KindleAddress.Warning(kindle.Address) is { } warning)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">@warning</MudAlert>
+                }
+                <SettingSwitch Value="@kindle.Saved.SendByDefault" Changing="@(change => SetSendByDefaultAsync(kindle, change))"
+                               Disabled="@busy" Label="Send my ebook requests here by default" />
+                @if (kindle.Error is not null)
+                {
+                    <MudAlert Severity="Severity.Error">@kindle.Error</MudAlert>
+                }
+                <MudStack Row="true" Spacing="2">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(busy || !kindle.IsDirty)"
+                               OnClick="@(() => SaveAsync(kindle))">
+                        Save
+                    </MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="@busy"
+                               OnClick="@(() => DeleteAsync(kindle))">
+                        Delete
+                    </MudButton>
+                </MudStack>
+            </MudStack>
+        </MudPaper>
+    }
 
-            <div>
-                <MudCheckBox T="bool"
-                             @bind-Value="sendByDefault"
-                             Label="Send to my Kindle by default when I request an ebook"
-                             Disabled="@(busy || !CanEdit)" />
-                <MudText Typo="Typo.caption">You can always uncheck it for a specific request.</MudText>
-            </div>
-
-            @if (!string.IsNullOrWhiteSpace(errorMessage))
-            {
-                <MudAlert Severity="Severity.Error">@errorMessage</MudAlert>
-            }
-
-            <div>
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(busy || !CanEdit)" OnClick="SaveAddressAsync">
-                    @(hasTarget ? "Save" : "Add Kindle")
-                </MudButton>
-            </div>
-        </MudStack>
-    </MudPaper>
+    @if (kindles.Count == 0 || adding)
+    {
+        <MudPaper Class="pa-4" Outlined="true">
+            <MudText Typo="Typo.h6" GutterBottom="true">Add a Kindle</MudText>
+            <MudStack Spacing="3">
+                <MudTextField Immediate="true" T="string" @bind-Value="newName" Label="Name (optional)"
+                              MaxLength="128" Disabled="@(busy || !CanAdd)"
+                              HelperText="For example Paperwhite, or Phone." />
+                <MudTextField Immediate="true" T="string" @bind-Value="newAddress" Label="Kindle email address"
+                              Disabled="@(busy || !CanAdd)"
+                              HelperText="@("Your Kindle's own address, usually ending in @kindle.com.")" />
+                @if (KindleAddress.Warning(newAddress) is { } addressWarning)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">@addressWarning</MudAlert>
+                }
+                <div>
+                    <MudCheckBox T="bool" @bind-Value="newSendByDefault"
+                                 Label="Send my ebook requests here by default" Disabled="@(busy || !CanAdd)" />
+                    <MudText Typo="Typo.caption">You can always choose differently for a specific request.</MudText>
+                </div>
+                @if (addError is not null)
+                {
+                    <MudAlert Severity="Severity.Error">@addError</MudAlert>
+                }
+                <MudStack Row="true" Spacing="2">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(busy || !CanAdd)" OnClick="AddAsync">
+                        Add Kindle
+                    </MudButton>
+                    @if (kindles.Count > 0)
+                    {
+                        <MudButton Variant="Variant.Text" Disabled="@busy" OnClick="CloseAddForm">Cancel</MudButton>
+                    }
+                </MudStack>
+            </MudStack>
+        </MudPaper>
+    }
+    else if (CanAdd && kindles.Count < MaxKindles)
+    {
+        <MudButton Variant="Variant.Outlined" Disabled="@busy" OnClick="OpenAddForm">Add another Kindle</MudButton>
+    }
 
     <MudPaper Class="pa-4 mt-4" Outlined="true">
-        @if (hasTarget || isAvailable == true)
+        @if (kindles.Count > 0 || isAvailable == true)
         {
             <MudLink Href="deliveries">View my Kindle deliveries and confirm receipt</MudLink>
         }
@@ -113,33 +158,40 @@ else
 }
 
 @code {
-    private readonly SettingsSnapshot draft = new();
-    private object DeliveryFields => new { address, sendByDefault };
+    // Matches the host's limit, which is what enforces it.
+    private const int MaxKindles = 10;
+
+    private readonly List<KindleEditor> kindles = [];
     private bool isLoading = true;
     private bool busy;
     private bool testBusy;
     private (bool Succeeded, string Message)? testResult;
-    private bool hasTarget;
-    private bool hadTargetAtLoad;
+    private bool hadKindleAtLoad;
     // Null while delivery isn't set up, or if it could not be read: the page works without the instructions.
     private FamilyLibrarian.Contracts.Setup.KindleGuidanceResponse? guidance;
     // Null means the lookup failed: controls that need the service stay disabled
     // without claiming it isn't set up.
     private bool? isAvailable;
-    private bool CanEdit => hasTarget || isAvailable == true;
-    private bool isEnabled;
-    private bool sendByDefault = true;
-    private string address = string.Empty;
-    private uint? version;
+    private bool CanAdd => isAvailable == true;
+    private bool adding;
+    private string newName = string.Empty;
+    private string newAddress = string.Empty;
+    private bool newSendByDefault = true;
+    private string? addError;
     private string? errorMessage;
+
+    private bool HasUnsavedEdits =>
+        kindles.Any(kindle => kindle.IsDirty) ||
+        !string.IsNullOrWhiteSpace(newName) || !string.IsNullOrWhiteSpace(newAddress);
 
     protected override async Task OnInitializedAsync()
     {
         try
         {
-            var target = await DeliveryTargets.GetMyKindleTargetAsync();
-            ApplyTarget(target);
-            hadTargetAtLoad = hasTarget;
+            kindles.AddRange((await DeliveryTargets.ListMyKindlesAsync()).Select(target => new KindleEditor(target)));
+            hadKindleAtLoad = kindles.Count > 0;
+            // Only the first Kindle starts out as a default: a second one is not assumed to want every book too.
+            newSendByDefault = kindles.Count == 0;
             isAvailable = await DeliveryTargets.IsKindleDeliveryAvailableAsync();
             guidance = (await SetupApi.GetAsync())?.Kindle;
         }
@@ -153,27 +205,42 @@ else
         }
     }
 
-    private async Task SaveAddressAsync()
+    private void OpenAddForm()
+    {
+        adding = true;
+        newSendByDefault = false;
+    }
+
+    private void CloseAddForm()
+    {
+        adding = false;
+        newName = string.Empty;
+        newAddress = string.Empty;
+        addError = null;
+    }
+
+    private async Task AddAsync()
     {
         busy = true;
-        errorMessage = null;
+        addError = null;
 
         try
         {
-            var outcome = await DeliveryTargets.SetKindleAddressAsync(address, version, sendByDefault);
+            var outcome = await DeliveryTargets.AddKindleAsync(newName, newAddress, newSendByDefault);
             if (outcome.Succeeded && outcome.Target is { } target)
             {
-                ApplyTarget(target);
-                Snackbar.Saved("Kindle delivery settings saved.");
+                kindles.Add(new KindleEditor(target));
+                CloseAddForm();
+                Snackbar.Saved($"{target.Name} added.");
             }
             else
             {
-                errorMessage = outcome.Error;
+                addError = outcome.Error;
             }
         }
         catch (HttpRequestException)
         {
-            errorMessage = "That could not be saved. Please try again.";
+            addError = "That could not be saved. Please try again.";
         }
         finally
         {
@@ -181,29 +248,101 @@ else
         }
     }
 
-    private async Task SetEnabledAsync(SettingSwitchChange change)
+    private async Task SaveAsync(KindleEditor kindle)
     {
-        if (version is not { } expectedVersion)
-        {
-            change.Refuse("Reload this page and try again.");
-            return;
-        }
-
         busy = true;
-        errorMessage = null;
+        kindle.Error = null;
 
         try
         {
-            var outcome = await DeliveryTargets.SetKindleEnabledAsync(change.Value, expectedVersion);
+            var outcome = await DeliveryTargets.UpdateKindleAsync(
+                kindle.Id, kindle.Name, kindle.Address, kindle.Saved.Version);
             if (outcome.Succeeded && outcome.Target is { } target)
             {
-                ApplyTarget(target, applyFields: false);
-                Snackbar.Saved(change.Value ? "Kindle delivery enabled." : "Kindle delivery disabled.");
+                kindle.Accept(target);
+                Snackbar.Saved($"{target.Name} saved.");
+            }
+            else
+            {
+                kindle.Error = outcome.Error;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            kindle.Error = "That could not be saved. Please try again.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task SetEnabledAsync(KindleEditor kindle, SettingSwitchChange change) => SwitchAsync(
+        kindle, change,
+        () => DeliveryTargets.SetKindleEnabledAsync(kindle.Id, change.Value, kindle.Saved.Version),
+        change.Value ? $"Delivery to {kindle.Saved.Name} enabled." : $"Delivery to {kindle.Saved.Name} disabled.");
+
+    private Task SetSendByDefaultAsync(KindleEditor kindle, SettingSwitchChange change) => SwitchAsync(
+        kindle, change,
+        () => DeliveryTargets.SetKindleSendByDefaultAsync(kindle.Id, change.Value, kindle.Saved.Version),
+        change.Value ? $"{kindle.Saved.Name} is now a default." : $"{kindle.Saved.Name} is no longer a default.");
+
+    private async Task SwitchAsync(
+        KindleEditor kindle, SettingSwitchChange change, Func<Task<SetKindleTargetOutcome>> save, string saved)
+    {
+        busy = true;
+        kindle.Error = null;
+
+        try
+        {
+            var outcome = await save();
+            if (outcome.Succeeded && outcome.Target is { } target)
+            {
+                // A switch saves only itself: text still being typed stays as typed.
+                kindle.Saved = target;
+                Snackbar.Saved(saved);
             }
             else
             {
                 change.Refuse(outcome.Error);
             }
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task DeleteAsync(KindleEditor kindle)
+    {
+        if (!await Dialogs.ConfirmRemovalAsync(
+                $"Delete {kindle.Saved.Name}?",
+                "Its address is erased and nothing more is sent to it, including requests still waiting. " +
+                "Your delivery history is kept.",
+                "Delete"))
+        {
+            return;
+        }
+
+        busy = true;
+        kindle.Error = null;
+
+        try
+        {
+            var outcome = await DeliveryTargets.DeleteKindleAsync(kindle.Id, kindle.Saved.Version);
+            if (outcome.Succeeded)
+            {
+                kindles.Remove(kindle);
+                Snackbar.Saved($"{kindle.Saved.Name} deleted.");
+            }
+            else
+            {
+                kindle.Error = outcome.Error;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            kindle.Error = "That could not be deleted. Please try again.";
         }
         finally
         {
@@ -237,16 +376,22 @@ else
         }
     }
 
-    private void ApplyTarget(FamilyLibrarian.Contracts.Delivery.DeliveryTargetResponse? target, bool applyFields = true)
+    private sealed class KindleEditor
     {
-        hasTarget = target is not null;
-        isEnabled = target?.IsEnabled ?? false;
-        if (applyFields)
+        public KindleEditor(FamilyLibrarian.Contracts.Delivery.DeliveryTargetResponse target) => Accept(target);
+
+        public FamilyLibrarian.Contracts.Delivery.DeliveryTargetResponse Saved { get; set; } = null!;
+        public Guid Id => Saved.Id;
+        public string Name { get; set; } = string.Empty;
+        public string Address { get; set; } = string.Empty;
+        public string? Error { get; set; }
+        public bool IsDirty => (Name ?? string.Empty) != Saved.Name || (Address ?? string.Empty) != Saved.Address;
+
+        public void Accept(FamilyLibrarian.Contracts.Delivery.DeliveryTargetResponse target)
         {
-            sendByDefault = target?.SendByDefault ?? sendByDefault;
-            address = target?.Address ?? address;
-            draft.Accept("delivery", DeliveryFields);
+            Saved = target;
+            Name = target.Name;
+            Address = target.Address;
         }
-        version = target?.Version;
     }
 }
