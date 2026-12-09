@@ -40,7 +40,7 @@
             var configurationIssue = ProviderIssueFor(source.ProviderId, "Configuration");
             var operationalIssue = ProviderIssueFor(source.ProviderId, "Operational");
             <MudPaper Outlined="true" Class="pa-3 mb-2">
-                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
                     <MudText Typo="Typo.subtitle1">@source.DisplayName</MudText>
                     <HealthChip Enabled="source.IsEnabled" Checking="HealthFor(source.ProviderId).Checking" Succeeded="HealthFor(source.ProviderId).Succeeded" />
                     <MudSpacer />
@@ -243,7 +243,7 @@
         <ProviderBrowserLinkSettingsPanel Providers="@providers" />
     }
 
-    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-4" Wrap="Wrap.Wrap">
         <MudTextField Immediate="true" T="string" Label="Provider id" @bind-Value="newProviderId" Disabled="@providersBusy" />
         <MudTextField Immediate="true" T="string" Label="Display name" @bind-Value="newProviderDisplayName" Disabled="@providersBusy" />
         <MudTextField Immediate="true" T="string" Label="Base URL" @bind-Value="newProviderBaseUrl" Disabled="@providersBusy" Class="flex-grow-1" />
@@ -267,7 +267,7 @@
             var configurationIssue = ProviderIssueFor(provider.ProviderId, "Configuration");
             var operationalIssue = ProviderIssueFor(provider.ProviderId, "Operational");
             <MudPaper Outlined="true" Class="pa-3 mb-3">
-                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
                     <MudText Typo="Typo.h6">@provider.DisplayName</MudText>
                     <HealthChip Enabled="provider.IsEnabled" Checking="HealthFor(provider.ProviderId).Checking" Succeeded="@HealthFor(provider.ProviderId).Recorded(provider.LastTestSucceeded)" />
                     <MudSpacer />

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using FamilyLibrarian.Application.Acquisition;
+using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Domain.Notifications;
 using FamilyLibrarian.Domain.Delivery;
 using FamilyLibrarian.Domain.Providers;
@@ -11,6 +12,7 @@ using FamilyLibrarian.Web.Realtime;
 using FamilyLibrarian.Web.Tests.Harness;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Playwright;
 
 namespace FamilyLibrarian.Web.Tests;
@@ -453,7 +455,11 @@ public sealed class LiveUpdatesBrowserTests
 
         await using var fixture = await WebTestFixture.CreateAsync();
         var available = WebTestFixture.Require(fixture);
-        await using var original = new FamilyLibrarianAppFactory(available.ConnectionString);
+        await using var original = new FamilyLibrarianAppFactory(available.ConnectionString, services =>
+        {
+            services.RemoveAll<IExternalProviderClient>();
+            services.AddSingleton<IExternalProviderClient>(new WaitingRecheckClient { ManifestInstanceId = "instance-1" });
+        });
         await using var factory = original.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
         factory.UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
         using var client = factory.CreateClient();
@@ -493,7 +499,12 @@ public sealed class LiveUpdatesBrowserTests
         var pageErrors = new ConcurrentQueue<string>();
         page.PageError += (_, error) => pageErrors.Enqueue(error);
         await LoginAsync(page, client.BaseAddress!, FamilyLibrarianAppFactory.AdminEmail, FamilyLibrarianAppFactory.AdminPassword);
-        await page.GotoAsync(new Uri(client.BaseAddress!, "/settings/sources").ToString());
+        // Opening Sources probes saved settings. Finish that healthy probe before
+        // simulating the later scheduled result, so it cannot overwrite the update.
+        var initialHealthCheck = await page.RunAndWaitForResponseAsync(
+            () => page.GotoAsync(new Uri(client.BaseAddress!, "/settings/sources").ToString()),
+            response => response.Url.EndsWith($"/{providerId}/health-check", StringComparison.Ordinal));
+        Assert.IsTrue(initialHealthCheck.Ok);
         await WaitForConnectionsAsync(factory.Services.GetRequiredService<LiveConnections>(), 1);
 
         await Assertions.Expect(page.GetByText("Health: Healthy", new() { Exact = true })).ToBeVisibleAsync();
@@ -519,6 +530,9 @@ public sealed class LiveUpdatesBrowserTests
         await Assertions.Expect(page.GetByText("Health: Degraded", new() { Exact = true })).ToBeVisibleAsync();
         await Assertions.Expect(page.GetByText("Search: Unavailable", new() { Exact = true })).ToBeVisibleAsync();
         await Assertions.Expect(page.GetByText("Acquire: Available", new() { Exact = true })).ToBeVisibleAsync();
+        await page.SetViewportSizeAsync(390, 844);
+        Assert.IsTrue(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth + 1"),
+            "Sources with a registered external provider must fit a phone viewport.");
         Assert.IsTrue(pageErrors.IsEmpty, string.Join(Environment.NewLine, pageErrors));
     }
 }
