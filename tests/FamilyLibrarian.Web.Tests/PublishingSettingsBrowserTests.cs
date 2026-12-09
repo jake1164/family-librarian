@@ -82,8 +82,8 @@ public sealed class PublishingSettingsBrowserTests
         await Assertions.Expect(page.GetByLabel("CWA", new() { Exact = true })).Not.ToBeCheckedAsync();
         await Assertions.Expect(page.GetByLabel("Local ingest directory", new() { Exact = true })).ToHaveValueAsync("unsaved-ingest-path");
         await page.GetByRole(AriaRole.Button, new() { Name = "Test saved OPDS", Exact = true }).ClickAsync();
-        await Assertions.Expect(page.Locator("#cwa-opds .mud-chip-content")).ToHaveTextAsync("Catalog reachable");
-        await Assertions.Expect(page.Locator("#cwa-kindle .mud-chip-content")).ToHaveTextAsync("Service sign-in passed");
+        await Assertions.Expect(page.Locator("#cwa-opds .mud-chip-content")).ToHaveTextAsync("Healthy");
+        await Assertions.Expect(page.Locator("#cwa-kindle .mud-chip-content")).ToHaveTextAsync("Healthy");
         await page.GetByLabel("Kindle sender address", new() { Exact = true }).FillAsync("sender-draft@example.test");
         await page.GetByRole(AriaRole.Button, new() { Name = "Set up Kindle delivery", Exact = true }).ClickAsync();
         await page.GetByRole(AriaRole.Button, new() { Name = "Set up Kindle delivery", Exact = true }).ClickAsync();

@@ -33,10 +33,16 @@ else
     <MudPaper Class="pa-4 mb-6" Elevation="1">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
             <MudText Typo="Typo.h6">OpenID Connect</MudText>
+            <HealthChip Enabled="settings.IsEnabled" Configured="IsConfigured" Checking="health.Checking" Succeeded="health.Succeeded" />
             <MudSpacer />
             <SettingSwitch Value="settings.IsEnabled" Changing="SetEnabledAsync" Disabled="@busy" AlignEnd="true"
                            Label="@(settings.IsEnabled ? "Enabled" : "Disabled")" aria-label="OpenID Connect" />
         </MudStack>
+
+        @if (settings.IsEnabled)
+        {
+            <HealthDetail CheckedAtUtc="health.CheckedAtUtc" Message="@health.Message" DraftChanged="IsDirty" />
+        }
 
         <MudDivider Class="my-3" />
 
@@ -152,7 +158,27 @@ else
 
     private bool IsDirty => draft.HasChanges("settings", SettingsFields) || !string.IsNullOrEmpty(clientSecretDraft);
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    private readonly HealthCheckState health = new();
+
+    private bool IsConfigured => !string.IsNullOrWhiteSpace(settings?.Authority) && !string.IsNullOrWhiteSpace(settings.ClientId);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _ = CheckHealthAsync();
+    }
+
+    private Task CheckHealthAsync()
+    {
+        if (settings is not { IsEnabled: true } || !IsConfigured)
+        {
+            health.Reset();
+            return Task.CompletedTask;
+        }
+
+        return health.RunAsync(
+            async () => await OidcApi.CheckAsync() is { } result ? (result.Succeeded, result.Message) : null, StateHasChanged);
+    }
 
     private async Task LoadAsync()
     {
@@ -212,6 +238,7 @@ else
             }
 
             settings = result.Settings;
+            _ = CheckHealthAsync();
             Snackbar.Saved(successMessage);
         }
         finally
@@ -238,6 +265,7 @@ else
             clientSecretDraft = null;
             settings = result.Settings;
             ApplyFields(settings);
+            _ = CheckHealthAsync();
             Snackbar.Saved("Authentication settings saved.");
         }
         finally

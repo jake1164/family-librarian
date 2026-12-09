@@ -1,5 +1,6 @@
 using FamilyLibrarian.Application.Accounts;
 using FamilyLibrarian.Contracts.Authentication;
+using FamilyLibrarian.Contracts.Health;
 
 namespace FamilyLibrarian.Web.Endpoints;
 
@@ -21,6 +22,7 @@ internal static class OidcSettingsEndpoints
         adminOidc.MapPut("/client-secret", SetOidcClientSecretAsync);
         adminOidc.MapDelete("/client-secret", ClearOidcClientSecretAsync);
         adminOidc.MapPost("/test", TestOidcConnectionAsync);
+        adminOidc.MapPost("/check", CheckAsync);
         adminOidc.MapPut("/local-login-disabled", SetOidcLocalLoginDisabledAsync);
     }
 
@@ -49,6 +51,12 @@ internal static class OidcSettingsEndpoints
     private static async Task<IResult> SetOidcLocalLoginDisabledAsync(
         SetOidcLocalLoginDisabledRequest request, OidcSettingsService service, CancellationToken cancellationToken) =>
         ToOidcResult(await service.SetLocalLoginDisabledAsync(request.Disabled, cancellationToken));
+
+    private static async Task<IResult> CheckAsync(OidcSettingsService service, CancellationToken cancellationToken)
+    {
+        var outcome = await service.CheckSavedAsync(cancellationToken);
+        return Results.Ok(new HealthCheckResponse(outcome.Succeeded, outcome.Message));
+    }
 
     private static async Task<IResult> TestOidcConnectionAsync(
         TestOidcConnectionRequest? request, OidcSettingsService service, CancellationToken cancellationToken)

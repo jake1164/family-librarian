@@ -34,10 +34,7 @@ else
     <MudPaper Class="pa-4" Elevation="1">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
             <MudText Typo="Typo.h6">SMTP (outbound email)</MudText>
-            @if (NeedsSetup)
-            {
-                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">Needs setup</MudChip>
-            }
+            <HealthChip Enabled="smtp.IsEnabled" Configured="!NeedsSetup" Checking="smtpHealth.Checking" Succeeded="smtpHealth.Succeeded" />
             <MudSpacer />
             <SettingSwitch Value="smtp.IsEnabled" Changing="SetSmtpEnabledAsync" Disabled="@busy" AlignEnd="true"
                            WorkingText="@(smtp.LastTestSucceeded == true ? "Saving…" : "Sending a test email to your address…")"
@@ -50,6 +47,12 @@ else
             settings. If they have not passed a test yet, it first sends a test email to your
             account's address, and stays off if that fails.
         </MudText>
+        @if (smtp.IsEnabled)
+        {
+            <div class="mb-3">
+                <HealthDetail CheckedAtUtc="smtpHealth.CheckedAtUtc" Message="@smtpHealth.Message" DraftChanged="SmtpDirty" />
+            </div>
+        }
 
         <MudStack Spacing="3">
             <MudTextField Immediate="true" T="string" Label="SMTP host" @bind-Value="host" Disabled="@busy"
@@ -129,10 +132,7 @@ else
     <MudPaper Class="pa-4 mt-4" Elevation="1">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
             <MudText Typo="Typo.h6">Matrix bot connection</MudText>
-            @if (MatrixNeedsSetup)
-            {
-                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">Needs setup</MudChip>
-            }
+            <HealthChip Enabled="matrix.IsEnabled" Configured="!MatrixNeedsSetup" Checking="matrixHealth.Checking" Succeeded="matrixHealth.Succeeded" />
             <MudSpacer />
             <SettingSwitch Value="matrix.IsEnabled" Changing="SetMatrixEnabledAsync" Disabled="@matrixBusy" AlignEnd="true"
                            WorkingText="@(matrix.LastTestSucceeded == true ? "Saving…" : "Testing the connection…")"
@@ -146,6 +146,12 @@ else
             The connection carries messages both ways: notifications, replies and chat.
             Turning it on uses the saved settings, testing them first if needed.
         </MudText>
+        @if (matrix.IsEnabled)
+        {
+            <div class="mb-3">
+                <HealthDetail CheckedAtUtc="matrixHealth.CheckedAtUtc" Message="@matrixHealth.Message" DraftChanged="MatrixDirty" />
+            </div>
+        }
 
         <MudAlert Severity="@(chat is { MatrixEnabled: false } ? Severity.Info : Severity.Normal)" Dense="true" Class="mb-3">
             @if (chat is null)
@@ -270,6 +276,37 @@ else
         {
             // The page works without it; the link to the chat switch is still shown.
         }
+
+        _ = CheckSmtpHealthAsync();
+        _ = CheckMatrixHealthAsync();
+    }
+
+    private readonly HealthCheckState smtpHealth = new();
+    private readonly HealthCheckState matrixHealth = new();
+
+    // Signs in only; the test email below is the check that sends one.
+    private Task CheckSmtpHealthAsync()
+    {
+        if (smtp is not { IsEnabled: true } || NeedsSetup)
+        {
+            smtpHealth.Reset();
+            return Task.CompletedTask;
+        }
+
+        return smtpHealth.RunAsync(
+            async () => await SmtpApi.CheckAsync() is { } result ? (result.Succeeded, result.Message) : null, StateHasChanged);
+    }
+
+    private Task CheckMatrixHealthAsync()
+    {
+        if (matrix is not { IsEnabled: true } || MatrixNeedsSetup)
+        {
+            matrixHealth.Reset();
+            return Task.CompletedTask;
+        }
+
+        return matrixHealth.RunAsync(
+            async () => await MatrixApi.CheckAsync() is { } result ? (result.Succeeded, result.Message) : null, StateHasChanged);
     }
 
     private async Task SaveSettingsAsync()
@@ -284,6 +321,7 @@ else
                 passwordDraft = null;
             }
             ApplyResult(result, "SMTP settings saved.", applyFields: true);
+            _ = CheckSmtpHealthAsync();
         }
         finally
         {
@@ -314,6 +352,7 @@ else
 
             smtp = result.Settings;
             testResult = null;
+            _ = CheckSmtpHealthAsync();
             Snackbar.Saved(!change.Value ? "Email disabled."
                 : sendsTest ? "Email enabled. A test email was sent to your account's address."
                 : "Email enabled.");
@@ -336,6 +375,7 @@ else
         try
         {
             ApplyResult(await SmtpApi.ClearPasswordAsync(), "SMTP password removed.");
+            _ = CheckSmtpHealthAsync();
         }
         finally
         {
@@ -404,6 +444,7 @@ else
                 accessTokenDraft = null;
             }
             ApplyMatrixResult(result, "Matrix settings saved.", applyFields: true);
+            _ = CheckMatrixHealthAsync();
         }
         finally
         {
@@ -433,6 +474,7 @@ else
 
             matrix = result.Settings;
             matrixTestResult = null;
+            _ = CheckMatrixHealthAsync();
             Snackbar.Saved(change.Value ? "Matrix enabled." : "Matrix disabled.");
         }
         finally
@@ -453,6 +495,7 @@ else
         try
         {
             ApplyMatrixResult(await MatrixApi.ClearAccessTokenAsync(), "Matrix access token removed.");
+            _ = CheckMatrixHealthAsync();
         }
         finally
         {

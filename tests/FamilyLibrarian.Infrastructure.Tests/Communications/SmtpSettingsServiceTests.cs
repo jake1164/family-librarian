@@ -170,6 +170,20 @@ public sealed class SmtpSettingsServiceTests
         Assert.IsNull(context.Sender.LastRecipientAddress);
     }
 
+    [TestMethod]
+    public async Task TheHealthCheckSignsInWithoutSendingOrRecording()
+    {
+        var context = new TestContext();
+        await context.ConfigureAsync();
+
+        var outcome = await context.Service.CheckSavedAsync(CancellationToken.None);
+
+        Assert.IsTrue(outcome.Succeeded);
+        Assert.AreEqual(1, context.Sender.SignInChecks);
+        Assert.AreEqual(0, context.Sender.Sends);
+        Assert.IsNull(context.Store.Current!.LastTestSucceeded);
+    }
+
     private sealed class TestContext
     {
         public FakeSmtpSettingsStore Store { get; } = new();
@@ -217,6 +231,14 @@ public sealed class SmtpSettingsServiceTests
         public int Sends { get; private set; }
 
         public ConnectionTestOutcome NextOutcome { get; set; } = new(true, "Accepted.");
+
+        public int SignInChecks { get; private set; }
+
+        public Task<ConnectionTestOutcome> CheckSignInAsync(SmtpSettings settings, CancellationToken cancellationToken)
+        {
+            SignInChecks++;
+            return Task.FromResult(NextOutcome);
+        }
 
         public Task<ConnectionTestOutcome> SendTestAsync(
             SmtpSettings settings, string recipientAddress, CancellationToken cancellationToken)

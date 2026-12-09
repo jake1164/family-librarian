@@ -30,9 +30,16 @@ else if (cwa is null)
 else
 {
     <MudPaper Class="pa-4 mb-4" Elevation="1" id="cwa-connection">
-        <MudText Typo="Typo.h6">CWA connection</MudText>
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+            <MudText Typo="Typo.h6">CWA connection</MudText>
+            <HealthChip Configured="HasCwaServer" Checking="cwaHealth.Checking" Succeeded="@cwaHealth.Recorded(cwa.OpdsHealth?.Succeeded)" />
+        </MudStack>
         <MudText Typo="Typo.body2" Class="my-2">One server address shared by ebook publishing, the OPDS catalog and Kindle delivery. Each capability below has its own setup and checks.</MudText>
         <MudText Typo="Typo.body2">@(string.IsNullOrWhiteSpace(cwa.OpdsBaseUrl) ? "No CWA server address saved." : $"Saved server: {cwa.OpdsBaseUrl}")</MudText>
+        @if (HasCwaServer)
+        {
+            <MudText Typo="Typo.caption" Class="d-block">The address is checked by reading the OPDS catalog below.</MudText>
+        }
         <MudButton OnClick="@(() => ToggleSetup("connection"))" Color="Color.Primary" aria-expanded="@expandedSetup.Contains("connection")">Configure CWA connection</MudButton>
         @if (expandedSetup.Contains("connection"))
         {
@@ -51,11 +58,12 @@ else
     <MudPaper Class="pa-4 mb-4" Elevation="1" id="cwa-publishing">
         <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
             <MudText Typo="Typo.h6">Publish ebooks to CWA</MudText>
+            <HealthChip Enabled="cwa.IsEnabled" Configured="cwa.IsIngestConfigured" Checking="cwaHealth.Checking" Succeeded="@cwaHealth.Recorded(cwa.IngestHealth?.Succeeded)" />
             <MudSpacer />
             <SettingSwitch Value="cwa.IsEnabled" Changing="SetCwaEnabledAsync" Disabled="@cwaBusy" AlignEnd="true" Label="@(cwa.IsEnabled ? "Enabled" : "Disabled")" WorkingText="Testing saved publishing settings…" aria-label="CWA" />
         </MudStack>
         <MudText Typo="Typo.body2" Class="my-2">Place approved ebooks in CWA's watched ingest directory using a mounted path or SFTP. Enabling publishing also requires the OPDS catalog below. This switch does not control Kindle delivery.</MudText>
-        <PublishingHealth Enabled="cwa.IsEnabled" Configured="cwa.IsIngestConfigured" Health="cwa.IngestHealth" Checking="cwaHealthChecking" DraftChanged="IngestDirty" PassedLabel="Ingest reachable" />
+        <HealthDetail CheckedAtUtc="cwa.IngestHealth?.TestedAtUtc" Message="@cwa.IngestHealth?.Message" DraftChanged="IngestDirty" />
         <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Publishing readiness</MudText>
         <MudText Typo="Typo.caption" Class="d-block mb-2">
             Checks of the saved settings, kept apart because none of the first four proves publishing works. The automatic checks
@@ -170,9 +178,12 @@ else
     </MudPaper>
 
     <MudPaper Class="pa-4 mb-4" Elevation="1" id="cwa-opds">
-        <MudText Typo="Typo.h6">CWA catalog / OPDS</MudText>
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+            <MudText Typo="Typo.h6">CWA catalog / OPDS</MudText>
+            <HealthChip Configured="HasCwaServer" Checking="cwaHealth.Checking" Succeeded="@cwaHealth.Recorded(cwa.OpdsHealth?.Succeeded)" />
+        </MudStack>
         <MudText Typo="Typo.body2" Class="my-2">Checks which books CWA already owns and verifies new imports. Required for CWA publishing. Uses the shared CWA address above and its own catalog credentials.</MudText>
-        <PublishingHealth Configured="@(!string.IsNullOrWhiteSpace(cwa.OpdsBaseUrl))" Health="cwa.OpdsHealth" Checking="cwaHealthChecking" DraftChanged="@(ConnectionDirty || OpdsDirty)" PassedLabel="Catalog reachable" />
+        <HealthDetail CheckedAtUtc="cwa.OpdsHealth?.TestedAtUtc" Message="@cwa.OpdsHealth?.Message" DraftChanged="@(ConnectionDirty || OpdsDirty)" />
         <MudButton Color="Color.Primary" OnClick="@(() => ToggleSetup("opds"))" aria-expanded="@expandedSetup.Contains("opds")">Configure OPDS catalog</MudButton>
         @if (expandedSetup.Contains("opds"))
         {
@@ -192,11 +203,12 @@ else
     <MudPaper Class="pa-4 mb-6" Elevation="1" id="cwa-kindle">
         <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
             <MudText Typo="Typo.h6">Send to Kindle through CWA</MudText>
+            <HealthChip Enabled="cwa.IsEreaderDeliveryEnabled" Configured="cwa.IsEreaderDeliveryConfigured" Checking="cwaHealth.Checking" Succeeded="@cwaHealth.Recorded(cwa.EreaderHealth?.Succeeded)" />
             <MudSpacer />
             <SettingSwitch Value="cwa.IsEreaderDeliveryEnabled" Changing="SetKindleEnabledAsync" Disabled="@cwaBusy" AlignEnd="true" Label="@(cwa.IsEreaderDeliveryEnabled ? "Enabled" : "Disabled")" WorkingText="Testing service sign-in…" aria-label="Send to Kindle" />
         </MudStack>
         <MudText Typo="Typo.body2" Class="my-2">Send a specific library book to a member who chooses Kindle delivery. Optional and independent of importing new ebooks. Turning this off prevents new sends and keeps delivery history.</MudText>
-        <PublishingHealth Enabled="cwa.IsEreaderDeliveryEnabled" Configured="cwa.IsEreaderDeliveryConfigured" Health="cwa.EreaderHealth" DraftChanged="@(ConnectionDirty || KindleDirty)" PassedLabel="Service sign-in passed" />
+        <HealthDetail CheckedAtUtc="cwa.EreaderHealth?.TestedAtUtc" Message="@cwa.EreaderHealth?.Message" DraftChanged="@(ConnectionDirty || KindleDirty)" />
         <MudButton Color="Color.Primary" OnClick="@(() => ToggleSetup("kindle"))" aria-expanded="@expandedSetup.Contains("kindle")">Set up Kindle delivery</MudButton>
         @if (kindleSetupOpened)
         {
@@ -247,22 +259,14 @@ else
     <MudPaper Class="pa-4 mb-6" Elevation="1">
         <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
             <MudText Typo="Typo.h6">Audiobookshelf</MudText>
-            @if (audiobookshelfNeedsSetup)
-            {
-                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">
-                    Needs setup
-                </MudChip>
-            }
-            else if (audiobookshelf.IsEnabled)
-            {
-                <MudChip T="string" Size="Size.Small" Color="@AudiobookshelfHealthColor">@AudiobookshelfHealthLabel</MudChip>
-            }
+            <HealthChip Enabled="audiobookshelf.IsEnabled" Configured="!audiobookshelfNeedsSetup" Checking="audiobookshelfHealth.Checking" Succeeded="@audiobookshelfHealth.Recorded(audiobookshelf.LastTestSucceeded)" />
             <MudSpacer />
             <SettingSwitch Value="audiobookshelf.IsEnabled" Changing="SetAudiobookshelfEnabledAsync" Disabled="@audiobookshelfBusy" AlignEnd="true"
                            WorkingText="@(audiobookshelf.LastTestSucceeded == true ? "Saving…" : "Testing the connection…")"
                            Label="@(audiobookshelf.IsEnabled ? "Enabled" : "Disabled")" aria-label="Audiobookshelf" />
         </MudStack>
 
+        <HealthDetail CheckedAtUtc="audiobookshelf.LastTestedAtUtc" Message="@audiobookshelf.LastTestMessage" />
         @if (!audiobookshelfExpanded)
         {
             <MudText Typo="Typo.body2" Class="mt-3 mb-3">
@@ -400,20 +404,11 @@ else
     private List<AudiobookshelfLibraryOption>? audiobookshelfLibraryOptions;
     private string? audiobookshelfDiscoveryError;
 
-    private bool cwaHealthChecking;
-    private bool audiobookshelfHealthChecking;
+    // One state per destination: CWA's checks share a settings row, so they run one after another.
+    private readonly HealthCheckState cwaHealth = new();
+    private readonly HealthCheckState audiobookshelfHealth = new();
 
-    private string AudiobookshelfHealthLabel => audiobookshelfHealthChecking
-        ? "Checking…"
-        : audiobookshelf?.LastTestedAtUtc is null
-            ? "Not tested yet"
-            : audiobookshelf.LastTestSucceeded == true ? "Healthy" : "Degraded";
-
-    private Color AudiobookshelfHealthColor => audiobookshelfHealthChecking
-        ? Color.Info
-        : audiobookshelf?.LastTestedAtUtc is null
-            ? Color.Default
-            : audiobookshelf.LastTestSucceeded == true ? Color.Success : Color.Error;
+    private bool HasCwaServer => !string.IsNullOrWhiteSpace(cwa?.OpdsBaseUrl);
 
     protected override async Task OnInitializedAsync()
     {
@@ -425,102 +420,46 @@ else
         await Task.WhenAll(LoadCwaAsync(initializeFields: true), LoadAudiobookshelfAsync(initializeFields: true));
         await RefreshLiveAsync();
 
-        // Runs after the initial load completes so the page renders immediately
-        // with whatever was last recorded, then upgrades to a fresh result --
-        // the background service only reaches an enabled-but-idle destination
-        // every 15 minutes, which is too stale for an admin looking at this
-        // page right now to trust at a glance.
-        _ = RefreshHealthOnConnectAsync();
+        // Runs after the initial load completes so the page renders immediately,
+        // then answers with a fresh result -- the background service only reaches
+        // an enabled-but-idle destination every 15 minutes, which is too stale for
+        // an admin looking at this page right now to trust at a glance.
+        _ = CheckCwaHealthAsync();
+        _ = CheckAudiobookshelfHealthAsync();
     }
 
-    private async Task RefreshHealthOnConnectAsync()
+    // The catalog is read whether or not publishing is on: it is also how the library is searched for owned books.
+    private Task CheckCwaHealthAsync()
     {
-        var checks = new List<Task>();
-        if (cwa is { IsEnabled: true } or { IsEreaderDeliveryEnabled: true })
+        if (cwa is not { } saved || !(saved.IsEnabled || saved.IsEreaderDeliveryEnabled || HasCwaServer))
         {
-            checks.Add(RefreshCwaHealthAsync());
+            return Task.CompletedTask;
         }
 
-        if (audiobookshelf is { IsEnabled: true })
+        return cwaHealth.RunAsync(async () =>
         {
-            checks.Add(RefreshAudiobookshelfHealthAsync());
-        }
-
-        if (checks.Count > 0)
-        {
-            await Task.WhenAll(checks);
-        }
+            var answered = true;
+            if (saved.IsEnabled) answered &= await CwaApi.TestConnectionAsync() is not null;
+            else if (HasCwaServer) answered &= await CwaApi.CheckOpdsAsync() is not null;
+            if (saved.IsEreaderDeliveryEnabled) answered &= await CwaApi.CheckKindleAsync() is not null;
+            cwa = await CwaApi.GetAsync();
+            return answered ? (true, null) : null;
+        }, StateHasChanged);
     }
 
-    private async Task RefreshCwaHealthAsync()
+    private Task CheckAudiobookshelfHealthAsync()
     {
-        if (isDisposed)
+        if (audiobookshelf is not { IsEnabled: true })
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        cwaHealthChecking = true;
-        StateHasChanged();
-        try
+        return audiobookshelfHealth.RunAsync(async () =>
         {
-            if (cwa?.IsEnabled == true) await CwaApi.TestConnectionAsync();
-            if (cwa?.IsEreaderDeliveryEnabled == true) await CwaApi.CheckKindleAsync();
-            if (!isDisposed)
-            {
-                cwa = await CwaApi.GetAsync();
-            }
-        }
-        catch (HttpRequestException)
-        {
-            // Best-effort: leave the last-known status chip displayed.
-        }
-        finally
-        {
-            if (!isDisposed)
-            {
-                cwaHealthChecking = false;
-                StateHasChanged();
-            }
-        }
-    }
-
-    private async Task RefreshAudiobookshelfHealthAsync()
-    {
-        if (isDisposed)
-        {
-            return;
-        }
-
-        audiobookshelfHealthChecking = true;
-        StateHasChanged();
-        try
-        {
-            await AudiobookshelfApi.TestConnectionAsync();
-            if (!isDisposed)
-            {
-                audiobookshelf = await AudiobookshelfApi.GetAsync();
-            }
-        }
-        catch (HttpRequestException)
-        {
-            // Best-effort: leave the last-known status chip displayed.
-        }
-        finally
-        {
-            if (!isDisposed)
-            {
-                audiobookshelfHealthChecking = false;
-                StateHasChanged();
-            }
-        }
-    }
-
-    private bool isDisposed;
-
-    public override void Dispose()
-    {
-        isDisposed = true;
-        base.Dispose();
+            var answered = await AudiobookshelfApi.TestConnectionAsync() is not null;
+            audiobookshelf = await AudiobookshelfApi.GetAsync();
+            return answered ? (true, null) : null;
+        }, StateHasChanged);
     }
 
     private async Task LoadCwaAsync(bool initializeFields = false) { try { cwa = await CwaApi.GetAsync(); if (initializeFields) ApplyCwaFields(cwa); cwaLoadFailed = false; } catch (HttpRequestException) { cwaLoadFailed = true; } }

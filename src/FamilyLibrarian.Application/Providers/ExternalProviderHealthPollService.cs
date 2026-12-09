@@ -34,69 +34,87 @@ public sealed class ExternalProviderHealthPollService(
     public async Task<int> CheckAllEnabledAsync(CancellationToken cancellationToken)
     {
         var enabled = await store.ListEnabledAsync(cancellationToken);
-        var checkedCount = 0;
-        var changed = false;
-
         foreach (var provider in enabled)
         {
-            var wasOperational = provider.LastTestSucceeded != false;
-            checkedCount++;
-
-            try
-            {
-                var health = await candidateChecker.CheckHealthAsync(provider, cancellationToken);
-                provider.RecordHealthCheck(
-                    health.IsFullyOperational,
-                    health.Search == ProviderOperationalStatus.Available && health.Acquire == ProviderOperationalStatus.Available
-                        ? "Reachable on periodic background check."
-                        : $"Reachable on periodic background check, but search is {health.Search.ToString().ToLowerInvariant()} and acquire is {health.Acquire.ToString().ToLowerInvariant()}."
-                            + ProviderHealthIssueText.AsSuffix(health.ReportedIssues),
-                    health.Status.ToString(), health.Search.ToString(), health.Acquire.ToString(), clock.UtcNow,
-                    health.ReportedIssues);
-                changed = true;
-                await RefreshVersionAsync(provider, cancellationToken);
-                await NotifyIfDegradedAsync(provider, wasOperational, cancellationToken);
-            }
-            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
-            {
-                provider.RecordHealthCheck(
-                    false,
-                    $"The provider is unreachable: {exception.Message}",
-                    healthStatus: nameof(ProviderHealthStatus.Unhealthy),
-                    searchOperationStatus: nameof(ProviderOperationalStatus.Unavailable),
-                    acquireOperationStatus: nameof(ProviderOperationalStatus.Unavailable),
-                    clock.UtcNow);
-                changed = true;
-                await NotifyIfDegradedAsync(provider, wasOperational, cancellationToken);
-            }
-            catch (CryptographicException)
-            {
-                // Almost always a stored API key that can no longer be
-                // decrypted (e.g. the data protection key ring rotated, or
-                // the row is corrupted) -- a real, persistent, operator-
-                // actionable failure. Recorded the same as any other
-                // failure, not silently skipped: left untouched, this
-                // provider would fail the same way every 15 minutes forever
-                // with no chip change and no notification ever reaching the
-                // admin -- the exact blind spot this service exists to close.
-                provider.RecordHealthCheck(
-                    false,
-                    "This provider's stored API key could not be read -- it may need to be re-entered.",
-                    healthStatus: nameof(ProviderHealthStatus.Unhealthy),
-                    searchOperationStatus: nameof(ProviderOperationalStatus.Unavailable),
-                    acquireOperationStatus: nameof(ProviderOperationalStatus.Unavailable),
-                    clock.UtcNow);
-                changed = true;
-                await NotifyIfDegradedAsync(provider, wasOperational, cancellationToken);
-            }
+            await ProbeAsync(provider, cancellationToken);
         }
 
-        if (changed)
+        if (enabled.Count > 0)
         {
             await store.SaveChangesAsync(cancellationToken);
         }
 
-        return checkedCount;
+        return enabled.Count;
+    }
+
+    /// <summary>
+    /// The same probe for one provider, run when an administrator opens the Sources page. A disabled provider is not
+    /// contacted. False when there is no such provider.
+    /// </summary>
+    public async Task<bool> CheckOneAsync(Guid id, CancellationToken cancellationToken)
+    {
+        if (await store.FindAsync(id, cancellationToken) is not { } provider)
+        {
+            return false;
+        }
+
+        if (provider.IsEnabled)
+        {
+            await ProbeAsync(provider, cancellationToken);
+            await store.SaveChangesAsync(cancellationToken);
+        }
+
+        return true;
+    }
+
+    private async Task ProbeAsync(ExternalProvider provider, CancellationToken cancellationToken)
+    {
+        var wasOperational = provider.LastTestSucceeded != false;
+        try
+        {
+            var health = await candidateChecker.CheckHealthAsync(provider, cancellationToken);
+            provider.RecordHealthCheck(
+                health.IsFullyOperational,
+                health.Search == ProviderOperationalStatus.Available && health.Acquire == ProviderOperationalStatus.Available
+                    ? "Reachable on the latest health check."
+                    : $"Reachable on the latest health check, but search is {health.Search.ToString().ToLowerInvariant()} and acquire is {health.Acquire.ToString().ToLowerInvariant()}."
+                        + ProviderHealthIssueText.AsSuffix(health.ReportedIssues),
+                health.Status.ToString(), health.Search.ToString(), health.Acquire.ToString(), clock.UtcNow,
+                health.ReportedIssues);
+            await RefreshVersionAsync(provider, cancellationToken);
+        }
+        // An abandoned request is not evidence that the provider is down.
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
+            && !cancellationToken.IsCancellationRequested)
+        {
+            provider.RecordHealthCheck(
+                false,
+                $"The provider is unreachable: {exception.Message}",
+                healthStatus: nameof(ProviderHealthStatus.Unhealthy),
+                searchOperationStatus: nameof(ProviderOperationalStatus.Unavailable),
+                acquireOperationStatus: nameof(ProviderOperationalStatus.Unavailable),
+                clock.UtcNow);
+        }
+        catch (CryptographicException)
+        {
+            // Almost always a stored API key that can no longer be
+            // decrypted (e.g. the data protection key ring rotated, or
+            // the row is corrupted) -- a real, persistent, operator-
+            // actionable failure. Recorded the same as any other
+            // failure, not silently skipped: left untouched, this
+            // provider would fail the same way every 15 minutes forever
+            // with no chip change and no notification ever reaching the
+            // admin -- the exact blind spot this service exists to close.
+            provider.RecordHealthCheck(
+                false,
+                "This provider's stored API key could not be read -- it may need to be re-entered.",
+                healthStatus: nameof(ProviderHealthStatus.Unhealthy),
+                searchOperationStatus: nameof(ProviderOperationalStatus.Unavailable),
+                acquireOperationStatus: nameof(ProviderOperationalStatus.Unavailable),
+                clock.UtcNow);
+        }
+
+        await NotifyIfDegradedAsync(provider, wasOperational, cancellationToken);
     }
 
     /// <summary>

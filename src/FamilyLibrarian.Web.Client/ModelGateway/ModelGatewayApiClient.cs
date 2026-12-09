@@ -32,7 +32,12 @@ public sealed class ModelGatewayApiClient(HttpClient httpClient, AntiforgeryToke
 
     public async Task<ProbeModelConnectionResponse> ProbeConnectionAsync(string? endpoint, string? apiKey, CancellationToken cancellationToken = default)
     {
-        using var response = await httpClient.PostAsJsonAsync($"{BasePath}/models/probe", new ProbeModelConnectionRequest(endpoint, apiKey), cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{BasePath}/models/probe")
+        {
+            Content = JsonContent.Create(new ProbeModelConnectionRequest(endpoint, apiKey))
+        };
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<ProbeModelConnectionResponse>(cancellationToken)
             ?? new ProbeModelConnectionResponse(false, [], "The host returned no answer.", null, "none");

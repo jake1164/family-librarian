@@ -31,6 +31,7 @@ internal static class ExternalProviderEndpoints
         adminExternalProviders.MapPut("/{id:guid}/api-key", SetExternalProviderApiKeyAsync);
         adminExternalProviders.MapDelete("/{id:guid}/api-key", ClearExternalProviderApiKeyAsync);
         adminExternalProviders.MapPost("/{id:guid}/test", TestExternalProviderAsync);
+        adminExternalProviders.MapPost("/{id:guid}/health-check", CheckExternalProviderHealthAsync);
         adminExternalProviders.MapDelete("/{id:guid}", RemoveExternalProviderAsync);
     }
 
@@ -145,6 +146,11 @@ internal static class ExternalProviderEndpoints
     private static async Task<IResult> TestExternalProviderAsync(
         Guid id, ExternalProviderAdminService service, CancellationToken cancellationToken) =>
         ToExternalProviderResult(await service.TestConnectionAsync(id, cancellationToken));
+
+    // The health probe only: unlike Test connection it leaves the manifest's facts as that test observed them.
+    private static async Task<IResult> CheckExternalProviderHealthAsync(
+        Guid id, ExternalProviderHealthPollService poller, CancellationToken cancellationToken) =>
+        await poller.CheckOneAsync(id, cancellationToken) ? Results.NoContent() : Results.NotFound();
 
     private static async Task<IResult> RemoveExternalProviderAsync(
         Guid id, ExternalProviderAdminService service, CancellationToken cancellationToken)

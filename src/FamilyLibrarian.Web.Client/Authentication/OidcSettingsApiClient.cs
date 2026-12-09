@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Authentication;
+using FamilyLibrarian.Contracts.Health;
 
 namespace FamilyLibrarian.Web.Client.Authentication;
 
@@ -37,6 +38,17 @@ public sealed class OidcSettingsApiClient(HttpClient httpClient, AntiforgeryToke
         using var response = await httpClient.SendAsync(request, cancellationToken);
         return response.IsSuccessStatusCode
             ? await response.Content.ReadFromJsonAsync<OidcConnectionTestResponse>(cancellationToken)
+            : null;
+    }
+
+    /// <summary>Checks what is saved without changing anything. Null when the host could not run the check.</summary>
+    public async Task<HealthCheckResponse?> CheckAsync(CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{BasePath}/check");
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode
+            ? await response.Content.ReadFromJsonAsync<HealthCheckResponse>(cancellationToken)
             : null;
     }
 

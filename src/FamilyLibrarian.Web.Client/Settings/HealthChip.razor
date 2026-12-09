@@ -1,0 +1,14 @@
+@* The one health chip on every settings card. Labels and colours live in MediaTypeVisuals (docs/07-ui-conventions.md). *@
+<MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="flex-shrink-0" data-health-chip="true"
+         Color="@MediaTypeVisuals.HealthColor(Enabled, Configured, Succeeded, Checking)">
+    @MediaTypeVisuals.HealthLabel(Enabled, Configured, Succeeded, Checking)
+</MudChip>
+
+@code {
+    [Parameter] public bool Enabled { get; set; } = true;
+    [Parameter] public bool Configured { get; set; } = true;
+    [Parameter] public bool Checking { get; set; }
+
+    /// <summary>The latest answer, or null when these settings have not been checked.</summary>
+    [Parameter] public bool? Succeeded { get; set; }
+}

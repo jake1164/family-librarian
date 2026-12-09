@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using FamilyLibrarian.Contracts.Health;
 using FamilyLibrarian.Contracts.Providers;
 using FamilyLibrarian.Infrastructure.Integrations;
 using FamilyLibrarian.Web.Tests.Harness;
@@ -154,6 +155,41 @@ public sealed class MetadataIntegrationsEndpointTests
             librivox.SetupLinks.Select(link => link.Url).ToArray(),
             "https://librivox.org/api/info");
     }
+
+    [TestMethod]
+    [DataRow("librivox", true)]
+    [DataRow("gutendex", false)]
+    public async Task ABuiltInSourceHasItsOwnHealthCheckWhichSavesNothing(string providerId, bool healthy)
+    {
+        using var client = await CreateAdminClientWithTokenAsync(WebTestFixture.Require(_fixture));
+        var before = await ReadAsync(client, providerId);
+
+        var response = await client.PostAsync($"/api/v1/admin/integrations/metadata/{providerId}/check", content: null);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var result = (await response.Content.ReadFromJsonAsync<HealthCheckResponse>())!;
+        // The test host has no Gutenberg catalogue downloaded.
+        Assert.AreEqual(healthy, result.Succeeded, result.Message);
+        var after = await ReadAsync(client, providerId);
+        Assert.AreEqual(before.IsEnabled, after.IsEnabled);
+        Assert.AreEqual(before.LastTestedAtUtc, after.LastTestedAtUtc);
+    }
+
+    [TestMethod]
+    public async Task TestingASourceThatIsOnByDefaultLeavesItOn()
+    {
+        using var client = await CreateAdminClientWithTokenAsync(WebTestFixture.Require(_fixture));
+        Assert.IsTrue((await ReadAsync(client, "gutendex")).IsEnabled);
+
+        var response = await client.PostAsync("/api/v1/admin/integrations/metadata/gutendex/test", content: null);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.IsTrue((await ReadAsync(client, "gutendex")).IsEnabled);
+    }
+
+    private static async Task<ProviderStatusResponse> ReadAsync(HttpClient client, string providerId) =>
+        (await client.GetFromJsonAsync<ProviderListResponse>("/api/v1/admin/integrations/metadata/"))!
+            .Providers.Single(provider => provider.ProviderId == providerId);
 
     [TestMethod]
     public async Task LibriVoxCanBeDisabledIndependentlyAsABuiltInSource()

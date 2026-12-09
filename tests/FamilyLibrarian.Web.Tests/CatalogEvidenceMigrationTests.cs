@@ -73,6 +73,7 @@ public sealed class CatalogEvidenceMigrationTests
         ["requests.request_formats"] = ["acquisition_failed_at_utc", "awaiting_source_since_utc"],
         ["acquisition.provider_attempts"] = ["found_no_eligible_source"],
         ["acquisition.library_upgrades"] = ["start_deferred_at_utc"],
+        ["requests.request_status_history"] = ["is_note"],
         ["providers.external_providers"] = ["fallback_search_enabled", "inconclusive_source_grace_minutes"]
     };
 

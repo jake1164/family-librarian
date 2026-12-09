@@ -221,6 +221,17 @@ public sealed class ProviderAdminServiceTests
         Assert.IsNull(replaced.Status.LastTestSucceeded);
     }
 
+    [TestMethod]
+    public async Task RecordingATestDoesNotSwitchOffAProviderThatIsOnByDefault()
+    {
+        var context = new TestContext();
+
+        var result = await context.Service.RecordTestResultAsync("demo", true, "Connected.", CancellationToken.None);
+
+        Assert.IsTrue(result.Status!.IsEnabled);
+        Assert.AreEqual(true, result.Status.LastTestSucceeded);
+    }
+
     private sealed class TestContext
     {
         public TestContext(bool googleBooksExternallyManaged = false)

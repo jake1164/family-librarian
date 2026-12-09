@@ -125,7 +125,7 @@ public sealed class ProviderAdminService(
             return ProviderCommandResult.Invalid("That API key is longer than this field allows.");
         }
 
-        var setting = await store.GetOrCreateAsync(descriptor.Id, cancellationToken);
+        var setting = await GetOrCreateSettingAsync(descriptor, cancellationToken);
         var wasEnabledBeforeSave = setting.IsEnabled;
         setting.SetCredential(
             protector.Protect(descriptor.Id, trimmed),
@@ -189,7 +189,7 @@ public sealed class ProviderAdminService(
                 $"{descriptor.DisplayName} is configured by this deployment. Change it where the deployment secret is managed.");
         }
 
-        var setting = await store.GetOrCreateAsync(descriptor.Id, cancellationToken);
+        var setting = await GetOrCreateSettingAsync(descriptor, cancellationToken);
         setting.ClearCredential(currentUser.UserId, clock.UtcNow);
 
         // Clearing the key strands a credentialed provider, so switch it off in
@@ -227,7 +227,7 @@ public sealed class ProviderAdminService(
             return ProviderCommandResult.NotFound();
         }
 
-        var setting = await store.GetOrCreateAsync(descriptor.Id, cancellationToken);
+        var setting = await GetOrCreateSettingAsync(descriptor, cancellationToken);
         setting.RecordTestResult(succeeded, message, currentUser.UserId, clock.UtcNow);
         await store.SaveChangesAsync(cancellationToken);
 
@@ -239,6 +239,22 @@ public sealed class ProviderAdminService(
             cancellationToken);
 
         return ProviderCommandResult.Success(ToStatus(descriptor, setting));
+    }
+
+    // A stored setting wins over the deployment default, so a new one starts where the provider already stands.
+    // Otherwise recording a test result would switch an on-by-default provider off.
+    private async Task<ProviderSetting> GetOrCreateSettingAsync(
+        ProviderDescriptor descriptor,
+        CancellationToken cancellationToken)
+    {
+        var isNew = await store.FindAsync(descriptor.Id, cancellationToken) is null;
+        var setting = await store.GetOrCreateAsync(descriptor.Id, cancellationToken);
+        if (isNew)
+        {
+            setting.SetEnabled(descriptor.DefaultEnabled, currentUser.UserId, clock.UtcNow);
+        }
+
+        return setting;
     }
 
     private static ProviderStatus ToStatus(

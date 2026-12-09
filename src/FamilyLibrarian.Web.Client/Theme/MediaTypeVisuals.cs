@@ -15,16 +15,20 @@ namespace FamilyLibrarian.Web.Client.Theme;
 /// </summary>
 public static class MediaTypeVisuals
 {
-    public static string PublishingHealthLabel(bool enabled, bool configured, bool? succeeded, bool checking = false) =>
-        !enabled ? "Off" : !configured ? "Needs setup" : checking ? "Checking…" : succeeded switch
+    /// <summary>
+    /// A settings card's health chip. Missing setup is said even while the feature is off, because that is what stops it
+    /// being turned on.
+    /// </summary>
+    public static string HealthLabel(bool enabled, bool configured, bool? succeeded, bool checking = false) =>
+        !configured ? "Needs setup" : !enabled ? "Off" : checking ? "Checking…" : succeeded switch
         {
-            true => "Check passed",
-            false => "Check failed",
+            true => "Healthy",
+            false => "Issue",
             _ => "Not checked"
         };
 
-    public static Color PublishingHealthColor(bool enabled, bool configured, bool? succeeded, bool checking = false) =>
-        !enabled ? Color.Default : !configured ? Color.Warning : checking ? Color.Info : succeeded switch
+    public static Color HealthColor(bool enabled, bool configured, bool? succeeded, bool checking = false) =>
+        !configured ? Color.Warning : !enabled ? Color.Default : checking ? Color.Info : succeeded switch
         {
             true => Color.Success,
             false => Color.Error,
