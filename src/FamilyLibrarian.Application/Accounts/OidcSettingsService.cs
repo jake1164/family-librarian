@@ -149,6 +149,16 @@ public sealed class OidcSettingsService(
         return OidcCommandResult.Tested(ToStatus(settings), outcome);
     }
 
+    /// <summary>
+    /// The settings page's health check of the saved issuer. Records nothing: a recorded pass is what allows local sign-in
+    /// to be turned off, so a check still running while a new address is saved must never count for it.
+    /// </summary>
+    public async Task<OidcDiscoveryTestOutcome> CheckSavedAsync(CancellationToken cancellationToken)
+    {
+        var settings = await store.FindAsync(cancellationToken);
+        return await discoveryTester.TestAsync(settings?.Authority, cancellationToken);
+    }
+
     private async Task RecordTestAsync(OidcSettings settings, OidcDiscoveryTestOutcome outcome, CancellationToken cancellationToken)
     {
         settings.RecordTestResult(outcome.Succeeded, outcome.Message, currentUser.UserId, clock.UtcNow);

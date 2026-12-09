@@ -65,6 +65,28 @@ public sealed class ExternalProviderEndpointTests
     }
 
     [TestMethod]
+    public async Task AHealthCheckRecordsTheAnswerForAnEnabledSource()
+    {
+        using var client = await CreateAdminClientWithTokenAsync(WebTestFixture.Require(_fixture));
+        var create = await client.PostAsJsonAsync(
+            "/api/v1/admin/external-providers/",
+            new CreateExternalProviderRequest("checked-provider", "Checked", "http://provider.test"));
+        var created = (await create.Content.ReadFromJsonAsync<ExternalProviderResponse>())!;
+        var enable = await client.PutAsJsonAsync(
+            $"/api/v1/admin/external-providers/{created.Id}/enabled", new SetExternalProviderEnabledRequest(true));
+        Assert.AreEqual(HttpStatusCode.OK, enable.StatusCode);
+
+        var check = await client.PostAsync($"/api/v1/admin/external-providers/{created.Id}/health-check", content: null);
+
+        Assert.AreEqual(HttpStatusCode.NoContent, check.StatusCode);
+        var list = await client.GetFromJsonAsync<ExternalProviderResponse[]>("/api/v1/admin/external-providers/");
+        var checkedProvider = list!.Single(provider => provider.Id == created.Id);
+        Assert.AreEqual(false, checkedProvider.LastTestSucceeded, "The test host's providers are unreachable.");
+        var unknown = await client.PostAsync($"/api/v1/admin/external-providers/{Guid.NewGuid()}/health-check", content: null);
+        Assert.AreEqual(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [TestMethod]
     public async Task RegisteringTheSameProviderIdTwiceIsRejected()
     {
         var fixture = WebTestFixture.Require(_fixture);

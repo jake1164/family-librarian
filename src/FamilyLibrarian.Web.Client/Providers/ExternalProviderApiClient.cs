@@ -102,6 +102,15 @@ public sealed class ExternalProviderApiClient(HttpClient httpClient, Antiforgery
     public Task<ExternalProviderResult> TestProviderAsync(Guid id, CancellationToken cancellationToken = default) =>
         SendProviderAsync<object>(HttpMethod.Post, $"{ProvidersPath}/{id}/test", null, cancellationToken);
 
+    /// <summary>Runs the health probe and records it; reload the list to read it. False when it could not be run.</summary>
+    public async Task<bool> CheckProviderHealthAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{ProvidersPath}/{id}/health-check");
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode;
+    }
+
     public async Task<bool> RemoveProviderAsync(Guid id, CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"{ProvidersPath}/{id}");

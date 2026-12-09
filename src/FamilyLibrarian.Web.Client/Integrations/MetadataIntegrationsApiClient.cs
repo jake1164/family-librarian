@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using FamilyLibrarian.Contracts.Health;
 using FamilyLibrarian.Contracts.Providers;
 using FamilyLibrarian.Web.Client.Authentication;
 
@@ -77,6 +78,18 @@ public sealed class MetadataIntegrationsApiClient(
 
         return response.IsSuccessStatusCode
             ? await response.Content.ReadFromJsonAsync<ProviderTestResponse>(cancellationToken)
+            : null;
+    }
+
+    /// <summary>Checks what is saved without recording the result. Null when the check could not be run.</summary>
+    public async Task<HealthCheckResponse?> CheckAsync(string providerId, CancellationToken cancellationToken = default)
+    {
+        using var request = await CreateRequestAsync<object>(
+            HttpMethod.Post, $"{BasePath}/{Uri.EscapeDataString(providerId)}/check", payload: null, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+
+        return response.IsSuccessStatusCode
+            ? await response.Content.ReadFromJsonAsync<HealthCheckResponse>(cancellationToken)
             : null;
     }
 

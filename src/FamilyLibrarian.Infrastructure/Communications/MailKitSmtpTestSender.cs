@@ -19,15 +19,10 @@ public sealed class MailKitSmtpTestSender(ICredentialProtector protector) : ISmt
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        var password = settings.HasPassword
-            ? protector.Unprotect(
-                CommunicationSecretPurposes.SmtpPassword,
-                settings.ProtectedPassword!,
-                settings.PasswordFormatVersion)
-            : null;
+        var password = Reveal(settings);
         if (settings.HasPassword && password is null)
         {
-            return new ConnectionTestOutcome(false, "The stored SMTP password could not be decrypted.");
+            return Undecryptable;
         }
 
         var message = new MimeMessage();
@@ -49,4 +44,37 @@ public sealed class MailKitSmtpTestSender(ICredentialProtector protector) : ISmt
             return new ConnectionTestOutcome(false, exception.Message);
         }
     }
+
+    public async Task<ConnectionTestOutcome> CheckSignInAsync(SmtpSettings settings, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var password = Reveal(settings);
+        if (settings.HasPassword && password is null)
+        {
+            return Undecryptable;
+        }
+
+        try
+        {
+            await SmtpMailTransport.CheckSignInAsync(settings, password, cancellationToken);
+            return new ConnectionTestOutcome(true, string.IsNullOrWhiteSpace(settings.Username)
+                ? "Connected to the SMTP server. No email was sent."
+                : "Connected and signed in to the SMTP server. No email was sent.");
+        }
+        catch (SmtpTransportException exception)
+        {
+            return new ConnectionTestOutcome(false, exception.Message);
+        }
+    }
+
+    private static ConnectionTestOutcome Undecryptable =>
+        new(false, "The stored SMTP password could not be decrypted.");
+
+    private string? Reveal(SmtpSettings settings) => settings.HasPassword
+        ? protector.Unprotect(
+            CommunicationSecretPurposes.SmtpPassword,
+            settings.ProtectedPassword!,
+            settings.PasswordFormatVersion)
+        : null;
 }

@@ -14,14 +14,22 @@ internal sealed class SmtpTransportException(string message) : Exception(message
 
 /// <summary>
 /// The single MailKit connect/authenticate/send path shared by the admin
-/// "send test email" probe (<see cref="MailKitSmtpTestSender"/>) and the real
+/// probes (<see cref="MailKitSmtpTestSender"/>) and the real
 /// outbound provider (<see cref="SmtpOutboundCommunicationProvider"/>), so
 /// there is exactly one place that talks to an SMTP server.
 /// </summary>
 internal static class SmtpMailTransport
 {
-    public static async Task SendAsync(
-        SmtpSettings settings, string? password, MimeMessage message, CancellationToken cancellationToken)
+    public static Task SendAsync(
+        SmtpSettings settings, string? password, MimeMessage message, CancellationToken cancellationToken) =>
+        ConnectAsync(settings, password, client => client.SendAsync(message, cancellationToken), cancellationToken);
+
+    public static Task CheckSignInAsync(
+        SmtpSettings settings, string? password, CancellationToken cancellationToken) =>
+        ConnectAsync(settings, password, _ => Task.CompletedTask, cancellationToken);
+
+    private static async Task ConnectAsync(
+        SmtpSettings settings, string? password, Func<SmtpClient, Task> use, CancellationToken cancellationToken)
     {
         try
         {
@@ -43,7 +51,7 @@ internal static class SmtpMailTransport
                 await client.AuthenticateAsync(settings.Username, password!, cancellationToken);
             }
 
-            await client.SendAsync(message, cancellationToken);
+            await use(client);
             await client.DisconnectAsync(true, cancellationToken);
         }
         catch (AuthenticationException)
@@ -57,7 +65,7 @@ internal static class SmtpMailTransport
         }
         catch (SmtpCommandException)
         {
-            throw new SmtpTransportException("The SMTP server rejected the message.");
+            throw new SmtpTransportException("The SMTP server rejected the request.");
         }
         catch (SmtpProtocolException)
         {
@@ -70,6 +78,15 @@ internal static class SmtpMailTransport
         catch (IOException)
         {
             throw new SmtpTransportException("The SMTP connection was interrupted.");
+        }
+        catch (NotSupportedException)
+        {
+            throw new SmtpTransportException(
+                "The SMTP server does not support the selected security mode or sign-in method.");
+        }
+        catch (TimeoutException)
+        {
+            throw new SmtpTransportException("The SMTP server did not answer in time.");
         }
     }
 

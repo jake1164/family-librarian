@@ -37,7 +37,10 @@
         <MudPaper Outlined="true" Class="pa-4">
             <MudStack Row="true" Spacing="3" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
                 <div>
-                    <MudText Typo="Typo.h6">AI models are @(settings.IsEnabled ? "on" : "off")</MudText>
+                    <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+                        <MudText Typo="Typo.h6">AI models are @(settings.IsEnabled ? "on" : "off")</MudText>
+                        <HealthChip Enabled="settings.IsEnabled" Configured="HasEndpoint" Checking="connectionHealth.Checking" Succeeded="connectionHealth.Succeeded" />
+                    </MudStack>
                     <MudText Typo="Typo.body2">
                         The master switch. While it is off nothing below runs and chat works exactly as it does without AI. It takes effect
                         immediately; it does not wait for "Save settings".
@@ -45,6 +48,10 @@
                     @if (string.IsNullOrWhiteSpace(settings.EndpointUrl))
                     {
                         <MudText Typo="Typo.caption">Set the endpoint on the Connection tab first.</MudText>
+                    }
+                    else
+                    {
+                        <HealthDetail CheckedAtUtc="connectionHealth.CheckedAtUtc" Message="@connectionHealth.Message" />
                     }
                 </div>
                 <SettingSwitch Value="settings.IsEnabled" Changing="SetEnabledAsync" Disabled="@busy" AlignEnd="true" Class="flex-shrink-0"
@@ -82,7 +89,10 @@
 
                     <MudPaper Outlined="true" Class="pa-4">
                         <MudStack Spacing="3">
-                            <MudText Typo="Typo.h5">Endpoint</MudText>
+                            <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+                                <MudText Typo="Typo.h5">Endpoint</MudText>
+                                <HealthChip Configured="HasEndpoint" Checking="connectionHealth.Checking" Succeeded="connectionHealth.Succeeded" />
+                            </MudStack>
                             <MudText Typo="Typo.body2">
                                 One OpenAI-compatible endpoint serves every role and the "Test models" tab. LiteLLM works, and so does any server that
                                 speaks the same <code>/v1/chat/completions</code> and <code>/v1/models</code> API, such as Ollama. Cloud models are
@@ -324,6 +334,9 @@
     private string apiKey = string.Empty;
     private bool busy;
     private string? loadProblem;
+    private readonly HealthCheckState connectionHealth = new();
+
+    private bool HasEndpoint => !string.IsNullOrWhiteSpace(settings?.EndpointUrl);
 
     protected override async Task OnInitializedAsync()
     {
@@ -388,6 +401,30 @@
             return;
         }
 
+        // The chips describe the saved connection, so only a probe of exactly that answers for them.
+        var probesSaved = HasEndpoint && string.IsNullOrWhiteSpace(apiKey) &&
+            string.Equals(form.Endpoint?.TrimEnd('/'), settings!.EndpointUrl?.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+        if (!probesSaved)
+        {
+            await ProbeModelsAsync();
+            return;
+        }
+
+        await connectionHealth.RunAsync(async () =>
+        {
+            if (await ProbeModelsAsync() is not { } result)
+            {
+                return null;
+            }
+
+            return (result.Reached, result.Reached
+                ? $"The endpoint answered with {result.Models.Count} model{(result.Models.Count == 1 ? "" : "s")}."
+                : result.Problem);
+        }, StateHasChanged);
+    }
+
+    private async Task<ProbeModelConnectionResponse?> ProbeModelsAsync()
+    {
         modelsLoading = true;
         try
         {
@@ -399,11 +436,13 @@
             modelsUsedUnsavedValues = !string.IsNullOrEmpty(apiKey) ||
                 !string.Equals(result.EndpointTested?.TrimEnd('/'), settings?.EndpointUrl?.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
             modelsReadAt = DateTimeOffset.UtcNow;
+            return result;
         }
         catch (HttpRequestException)
         {
             models = [];
             modelsProblem = "The connection could not be tested. You can still type a model name.";
+            return null;
         }
         finally
         {

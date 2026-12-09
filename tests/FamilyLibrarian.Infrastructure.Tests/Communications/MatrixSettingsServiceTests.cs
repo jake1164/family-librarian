@@ -170,6 +170,19 @@ public sealed class MatrixSettingsServiceTests
         Assert.IsFalse(test.Outcome!.Message.Contains("not saved yet"));
     }
 
+    [TestMethod]
+    public async Task TheHealthCheckUsesTheSavedTokenWithoutRecording()
+    {
+        var context = new TestContext();
+        await context.ConfigureAsync();
+
+        var outcome = await context.Service.CheckSavedAsync(CancellationToken.None);
+
+        Assert.IsTrue(outcome.Succeeded);
+        Assert.AreEqual("super-secret-token", context.MatrixClient.LastAccessTokenUsed);
+        Assert.IsNull(context.Store.Current!.LastTestSucceeded);
+    }
+
     private sealed class TestContext
     {
         public FakeMatrixSettingsStore Store { get; } = new();

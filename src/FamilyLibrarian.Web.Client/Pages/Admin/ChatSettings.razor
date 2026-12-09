@@ -1,8 +1,10 @@
 @page "/settings/chat"
 @attribute [Authorize(Roles = "Admin")]
 @using FamilyLibrarian.Contracts.Conversation
+@using FamilyLibrarian.Web.Client.Communications
 @using FamilyLibrarian.Web.Client.Conversation
 @inject ChatSettingsApiClient Api
+@inject MatrixSettingsApiClient MatrixApi
 @inject ISnackbar Snackbar
 
 <PageTitle>Chat assistant settings | Family Librarian</PageTitle>
@@ -44,7 +46,11 @@
         <MudPaper Outlined="true" Class="pa-4">
             <MudStack Row="true" Spacing="3" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
                 <div>
-                    <MudText Typo="Typo.h6">Matrix chat is @(settings.MatrixEnabled ? "on" : "off")</MudText>
+                    <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+                        <MudText Typo="Typo.h6">Matrix chat is @(settings.MatrixEnabled ? "on" : "off")</MudText>
+                        <HealthChip Enabled="settings.MatrixEnabled" Configured="settings.MatrixConnectionReady"
+                                    Checking="matrixHealth.Checking" Succeeded="matrixHealth.Succeeded" />
+                    </MudStack>
                     <MudText Typo="Typo.body2">
                         Lets people chat with the Matrix bot in an unencrypted direct message. Each person first links their own
                         account under <MudLink Href="settings/matrix">Message the Librarian</MudLink> in the settings menu.
@@ -53,6 +59,10 @@
                 <SettingSwitch Value="settings.MatrixEnabled" Changing="SetMatrixAsync" Disabled="@busy" AlignEnd="true" Class="flex-shrink-0"
                                Label="@(settings.MatrixEnabled ? "Enabled" : "Disabled")" aria-label="Matrix chat" />
             </MudStack>
+            @if (settings.MatrixEnabled && settings.MatrixConnectionReady)
+            {
+                <HealthDetail CheckedAtUtc="matrixHealth.CheckedAtUtc" Message="@matrixHealth.Message" />
+            }
             @if (!settings.MatrixConnectionReady)
             {
                 <MudAlert Severity="@(settings.MatrixEnabled ? Severity.Warning : Severity.Info)" Class="mt-3">
@@ -83,6 +93,23 @@
         {
             loadFailed = true;
         }
+
+        _ = CheckMatrixHealthAsync();
+    }
+
+    private readonly HealthCheckState matrixHealth = new();
+
+    // Matrix chat works only as well as the bot connection it uses. Web chat has nothing outside the app to check.
+    private Task CheckMatrixHealthAsync()
+    {
+        if (settings is not { MatrixEnabled: true, MatrixConnectionReady: true })
+        {
+            matrixHealth.Reset();
+            return Task.CompletedTask;
+        }
+
+        return matrixHealth.RunAsync(
+            async () => await MatrixApi.CheckAsync() is { } result ? (result.Succeeded, result.Message) : null, StateHasChanged);
     }
 
     private Task SetWebAsync(SettingSwitchChange change) =>
@@ -104,6 +131,11 @@
             }
 
             settings = saved;
+            if (request.MatrixEnabled is not null)
+            {
+                _ = CheckMatrixHealthAsync();
+            }
+
             Snackbar.Saved($"{name} turned {(change.Value ? "on" : "off")}.");
         }
         finally

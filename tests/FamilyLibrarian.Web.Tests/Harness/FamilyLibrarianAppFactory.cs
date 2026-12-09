@@ -5,6 +5,7 @@ using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Application.Publishing;
 using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Application.Security;
+using FamilyLibrarian.Infrastructure.LibriVox;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -152,6 +153,8 @@ internal sealed class FamilyLibrarianAppFactory(
             // exercises direct acquisition control the result deterministically.
             services.RemoveAll<IDirectAcquisitionProvider>();
             services.AddSingleton<IDirectAcquisitionProvider, AlwaysEmptyDirectAcquisitionProvider>();
+            services.AddHttpClient(nameof(LibriVoxApiClient))
+                .ConfigurePrimaryHttpMessageHandler(() => new AnsweringLibriVoxHandler());
 
             // OIDC (M6.5): no ordinary test depends on a reachable identity
             // provider. A test that specifically exercises Test Connection can

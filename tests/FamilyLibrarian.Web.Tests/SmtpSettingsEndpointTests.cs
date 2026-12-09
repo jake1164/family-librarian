@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Communications;
+using FamilyLibrarian.Contracts.Health;
 using FamilyLibrarian.Web.Tests.Harness;
 
 namespace FamilyLibrarian.Web.Tests;
@@ -84,6 +85,24 @@ public sealed class SmtpSettingsEndpointTests
         Assert.IsTrue(status!.IsEnabled);
         Assert.IsTrue(status.HasPassword);
         Assert.AreEqual(true, status.LastTestSucceeded);
+    }
+
+    [TestMethod]
+    public async Task TheSettingsPageHealthCheckDoesNotCountAsATest()
+    {
+        using var client = await CreateAdminClientAsync(WebTestFixture.Require(fixture));
+        await client.PutAsJsonAsync(
+            "/api/v1/admin/communications/smtp/",
+            new SetSmtpSettingsRequest(
+                "smtp.checked.example.test", 587, "StartTls", "mailer", "library@example.test", null, Password));
+
+        var check = await client.PostAsync("/api/v1/admin/communications/smtp/check", content: null);
+
+        Assert.AreEqual(HttpStatusCode.OK, check.StatusCode);
+        Assert.IsTrue((await check.Content.ReadFromJsonAsync<HealthCheckResponse>())!.Succeeded);
+        var status = await client.GetFromJsonAsync<SmtpSettingsResponse>("/api/v1/admin/communications/smtp/");
+        Assert.IsNull(status!.LastTestSucceeded);
+        Assert.IsNull(status.LastTestedAtUtc);
     }
 
     [TestMethod]
