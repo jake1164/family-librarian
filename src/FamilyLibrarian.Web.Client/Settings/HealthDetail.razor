@@ -1,0 +1,17 @@
+@* What a HealthChip's answer was and when, in the same words on every card. *@
+@if (!string.IsNullOrWhiteSpace(Message))
+{
+    <MudText Typo="Typo.caption" Class="mt-2 d-block" data-health-detail="true">
+        @(CheckedAtUtc is { } checkedAt ? $"Saved settings checked {checkedAt.ToLocalTime():g}. " : string.Empty)@Message
+    </MudText>
+}
+@if (DraftChanged)
+{
+    <MudText Typo="Typo.body2" Class="mt-2">Unsaved changes. This status describes the saved settings.</MudText>
+}
+
+@code {
+    [Parameter] public DateTimeOffset? CheckedAtUtc { get; set; }
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public bool DraftChanged { get; set; }
+}

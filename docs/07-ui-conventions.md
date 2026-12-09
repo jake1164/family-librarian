@@ -48,16 +48,36 @@ neutral. Unknown submissions show **Resend (may create a duplicate)** so the
 explicit action communicates its consequence. Do not label an acknowledged
 submission as confirmed receipt.
 
-## Publishing capability checks
+## Health chips
 
-Publishing settings use `Publishing/PublishingHealth.razor`, with labels and
-colors in `MediaTypeVisuals.PublishingHealthLabel` / `PublishingHealthColor`.
-Off is neutral, missing setup is amber, checking is blue, a failed check is red,
-and a passed check is green. Each capability names the evidence: **Ingest
-reachable**, **Catalog reachable**, or **Service sign-in passed**. These are
-checks of saved settings, not evidence of book import, SMTP success or device
-receipt. Show when a draft differs from the checked settings and keep the
-capabilities' results separate.
+Every settings card with something to check shows one chip beside its title,
+using `Settings/HealthChip.razor`, with labels and colors in
+`MediaTypeVisuals.HealthLabel` / `HealthColor`. Do not add a second set of
+labels for one page.
+
+| Chip | Color | Meaning |
+| --- | --- | --- |
+| **Healthy** | green | The saved settings passed the check. |
+| **Issue** | red | The check failed. Say why next to it. |
+| **Checking…** | blue | A check is running. |
+| **Needs setup** | amber | Required settings are missing. |
+| **Off** | neutral | Switched off, so nothing was contacted. |
+| **Not checked** | neutral | No result for the saved settings, or the check could not run. Never show it as healthy. |
+
+Opening the page checks everything that is on and configured, after the page has
+rendered. `Settings/HealthCheckState.cs` holds one check's state, and
+`Settings/HealthDetail.razor` shows when it ran, what it said, and that unsaved
+edits are not covered.
+
+Opening a page must have no side effect beyond refreshing health: it sends no
+message, changes no switch, and never records a pass that would unlock another
+action (turning email on or local sign-in off). A card with nothing outside the
+application to reach, such as web chat, has no chip.
+
+A passed check is not evidence of book import, mail delivery or device receipt.
+Keep the results of separate capabilities separate.
+
+## Publishing capability checks
 
 Audiobookshelf's readiness list (`Publishing/PublishingReadinessChecks.razor`,
 colors and labels in `MediaTypeVisuals.ReadinessCheckColor` / `ReadinessCheckLabel`)

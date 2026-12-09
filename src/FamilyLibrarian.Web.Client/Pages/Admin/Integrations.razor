@@ -49,12 +49,8 @@ else
                             Managed by this deployment
                         </MudChip>
                     }
-                    @if (needsSetup)
-                    {
-                        <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">
-                            Needs an API key
-                        </MudChip>
-                    }
+                    <HealthChip Enabled="provider.IsEnabled" Configured="!needsSetup" Checking="HealthFor(provider.ProviderId).Checking"
+                                Succeeded="HealthFor(provider.ProviderId).Succeeded" />
 
                     <MudSpacer />
 
@@ -63,6 +59,11 @@ else
                                    Disabled="@(provider.IsExternallyManaged || busyProviderId is not null)"
                                    Label="@(provider.IsEnabled ? "Enabled" : "Disabled")" aria-label="@provider.DisplayName" />
                 </MudStack>
+
+                @if (provider.IsEnabled && !needsSetup)
+                {
+                    <HealthDetail CheckedAtUtc="HealthFor(provider.ProviderId).CheckedAtUtc" Message="@HealthFor(provider.ProviderId).Message" />
+                }
 
                 @if (provider.IsExternallyManaged)
                 {
@@ -206,7 +207,44 @@ else
     private void Expand(string providerId) => expandedSetup.Add(providerId);
     private void Collapse(string providerId) => expandedSetup.Remove(providerId);
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    private readonly Dictionary<string, HealthCheckState> health = new(StringComparer.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+
+        // After the page has its content, so a provider that is slow to answer holds nothing up.
+        foreach (var provider in providers ?? [])
+        {
+            _ = CheckHealthAsync(provider);
+        }
+    }
+
+    private HealthCheckState HealthFor(string providerId)
+    {
+        if (!health.TryGetValue(providerId, out var state))
+        {
+            health[providerId] = state = new HealthCheckState();
+        }
+
+        return state;
+    }
+
+    // Checks the saved key only; a key typed into the box is tried by the Test connection button.
+    private Task CheckHealthAsync(ProviderStatusResponse provider) =>
+        !provider.IsEnabled || NeedsSetup(provider) || !provider.Capabilities.Contains("Metadata", StringComparer.Ordinal)
+            ? Task.CompletedTask
+            : HealthFor(provider.ProviderId).RunAsync(
+                async () => await IntegrationsApi.CheckAsync(provider.ProviderId) is { } result ? (result.Succeeded, result.Message) : null,
+                StateHasChanged);
+
+    private void CheckHealthOf(string providerId)
+    {
+        if (providers?.FirstOrDefault(candidate => candidate.ProviderId == providerId) is { } current)
+        {
+            _ = CheckHealthAsync(current);
+        }
+    }
 
     private async Task LoadAsync()
     {
@@ -246,6 +284,7 @@ else
         }
 
         Snackbar.Saved($"{provider.DisplayName} {(change.Value ? "enabled" : "disabled")}.");
+        CheckHealthOf(provider.ProviderId);
         if (!change.Value)
         {
             // Once switched off, the detail section should actually collapse
@@ -277,6 +316,7 @@ else
             // so it does not linger in the rendered field or component state.
             credentialDrafts[provider.ProviderId] = null;
             Snackbar.Saved($"Saved the {provider.DisplayName} API key.");
+            CheckHealthOf(provider.ProviderId);
         }
     }
 
@@ -318,6 +358,7 @@ else
 
             Replace(result.Provider);
             testResults[provider.ProviderId] = (result.Succeeded, result.Message);
+            CheckHealthOf(provider.ProviderId);
         }
         finally
         {

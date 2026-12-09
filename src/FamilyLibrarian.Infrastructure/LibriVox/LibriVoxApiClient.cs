@@ -74,6 +74,22 @@ public sealed class LibriVoxApiClient(HttpClient httpClient, LibriVoxRequestThro
         }
     }
 
+    /// <summary>Reads one catalog entry, to show the catalog answers. Throws when it does not.</summary>
+    public async Task ProbeAsync(CancellationToken cancellationToken)
+    {
+        await throttle.WaitForTurnAsync(cancellationToken);
+        using var response = await httpClient.GetAsync(
+            "api/feed/audiobooks/?format=json&limit=1", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(MaximumResponseBytes, cancellationToken);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        if (!TryGetPropertyIgnoreCase(document.RootElement, "books", out var books) || books.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("The LibriVox catalog returned an unexpected response.");
+        }
+    }
+
     private static TimeSpan? RetryDelay(HttpResponseMessage response)
     {
         if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)

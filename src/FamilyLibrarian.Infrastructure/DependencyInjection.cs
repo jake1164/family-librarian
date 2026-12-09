@@ -564,6 +564,7 @@ public static class DependencyInjection
         services.AddScoped<IActiveMetadataProviderResolver, ActiveMetadataProviderResolver>();
         services.AddScoped<ProviderAdminService>();
         services.AddScoped<MetadataProviderConnectionTester>();
+        services.AddScoped<BuiltInSourceConnectionTester>();
 
         services.AddSingleton<IBookMetadataProvider, DemoBookMetadataProvider>();
 

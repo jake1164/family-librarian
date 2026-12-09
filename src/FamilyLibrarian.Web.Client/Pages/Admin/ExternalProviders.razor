@@ -41,7 +41,9 @@
             var operationalIssue = ProviderIssueFor(source.ProviderId, "Operational");
             <MudPaper Outlined="true" Class="pa-3 mb-2">
                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                    <MudText Typo="Typo.subtitle1" Class="flex-grow-1">@source.DisplayName</MudText>
+                    <MudText Typo="Typo.subtitle1">@source.DisplayName</MudText>
+                    <HealthChip Enabled="source.IsEnabled" Checking="HealthFor(source.ProviderId).Checking" Succeeded="HealthFor(source.ProviderId).Succeeded" />
+                    <MudSpacer />
                     <SettingSwitch Value="source.IsEnabled" AlignEnd="true"
                                    Changing="@(change => SetBuiltInSourceEnabledAsync(source, change))"
                                    Disabled="@(builtInSourcesBusy || source.IsExternallyManaged)"
@@ -61,6 +63,10 @@
                         <span>Provides direct acquisition options during fulfillment.</span>
                     }
                 </MudText>
+                @if (source.IsEnabled)
+                {
+                    <HealthDetail CheckedAtUtc="HealthFor(source.ProviderId).CheckedAtUtc" Message="@HealthFor(source.ProviderId).Message" />
+                }
                 @if (source.ProviderId == "gutendex")
                 {
                     <MudPaper Outlined="true" Class="pa-3 mt-3">
@@ -195,7 +201,7 @@
                 @if (configurationIssue is null && operationalIssue is null && source.IsEnabled)
                 {
                     <MudText Typo="Typo.caption" Class="mt-1">
-                        Automatic lookup is enabled for new ebook requests. This stable public-domain source is checked once per request cycle.
+                        Automatic lookup is enabled for new @(source.ProviderId == "librivox" ? "audiobook" : "ebook") requests. This stable public-domain source is checked once per request cycle.
                     </MudText>
                 }
                 else if (configurationIssue is null && operationalIssue is null)
@@ -223,10 +229,6 @@
                             </MudStack>
                         }
                     </MudStack>
-                }
-                @if (source.LastTestedAtUtc is not null)
-                {
-                    <MudText Typo="Typo.caption" Class="mt-1">@source.LastTestMessage</MudText>
                 }
             </MudPaper>
         }
@@ -266,7 +268,9 @@
             var operationalIssue = ProviderIssueFor(provider.ProviderId, "Operational");
             <MudPaper Outlined="true" Class="pa-3 mb-3">
                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                    <MudText Typo="Typo.h6" Class="flex-grow-1">@provider.DisplayName</MudText>
+                    <MudText Typo="Typo.h6">@provider.DisplayName</MudText>
+                    <HealthChip Enabled="provider.IsEnabled" Checking="HealthFor(provider.ProviderId).Checking" Succeeded="@HealthFor(provider.ProviderId).Recorded(provider.LastTestSucceeded)" />
+                    <MudSpacer />
                     <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@provider.ProviderId</MudChip>
                     <SettingSwitch Value="provider.IsEnabled" AlignEnd="true" Disabled="@providersBusy"
                                    Changing="@(change => SetProviderEnabledAsync(provider.Id, change))"
@@ -642,6 +646,7 @@
             providerDrafts.Remove(provider.Id);
             await LoadProvidersAsync();
             Snackbar.Saved($"Saved the settings for {provider.DisplayName}.");
+            _ = CheckProviderHealthAsync(provider.Id);
         }
         finally
         {
@@ -681,6 +686,55 @@
             LoadAttentionAsync(),
             LoadGutenbergCatalogStatusAsync());
         await RefreshLiveAsync();
+
+        // After the page has its content, so a source that is slow to answer holds nothing up.
+        foreach (var source in builtInSources ?? [])
+        {
+            _ = CheckBuiltInHealthAsync(source);
+        }
+
+        foreach (var provider in providers ?? [])
+        {
+            _ = CheckProviderHealthAsync(provider.Id);
+        }
+    }
+
+    // Keyed by provider id, which built-in and registered sources do not share.
+    private readonly Dictionary<string, HealthCheckState> health = new(StringComparer.OrdinalIgnoreCase);
+
+    private HealthCheckState HealthFor(string providerId)
+    {
+        if (!health.TryGetValue(providerId, out var state))
+        {
+            health[providerId] = state = new HealthCheckState();
+        }
+
+        return state;
+    }
+
+    private Task CheckBuiltInHealthAsync(ProviderStatusResponse source) => !source.IsEnabled
+        ? Task.CompletedTask
+        : HealthFor(source.ProviderId).RunAsync(
+            async () => await BuiltInSourcesApi.CheckAsync(source.ProviderId) is { } result ? (result.Succeeded, result.Message) : null,
+            StateHasChanged);
+
+    private Task CheckProviderHealthAsync(Guid id)
+    {
+        if (providers?.FirstOrDefault(candidate => candidate.Id == id) is not { IsEnabled: true } provider)
+        {
+            return Task.CompletedTask;
+        }
+
+        return HealthFor(provider.ProviderId).RunAsync(async () =>
+        {
+            if (!await Api.CheckProviderHealthAsync(id))
+            {
+                return null;
+            }
+
+            await LoadProvidersAsync();
+            return (true, null);
+        }, StateHasChanged);
     }
 
     private string? GetApiKeyDraft(Guid id) => apiKeyDrafts.GetValueOrDefault(id);
@@ -962,6 +1016,10 @@
             }
 
             Snackbar.Saved($"{source.DisplayName} {(change.Value ? "enabled" : "disabled")}.");
+            if (builtInSources?.FirstOrDefault(current => current.ProviderId == source.ProviderId) is { } saved)
+            {
+                _ = CheckBuiltInHealthAsync(saved);
+            }
         }
         finally
         {
@@ -1016,6 +1074,7 @@
             if (result.Succeeded)
             {
                 Snackbar.Saved(change.Value ? "Source enabled." : "Source disabled.");
+                _ = CheckProviderHealthAsync(id);
             }
         }
         finally

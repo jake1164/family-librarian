@@ -205,6 +205,55 @@ public sealed class ExternalProviderHealthPollServiceTests
         Assert.AreEqual(2, context.Repository.Events.Single().RepeatCount);
     }
 
+    [TestMethod]
+    public async Task OneSourceCanBeCheckedOnDemand()
+    {
+        var context = new TestContext();
+        var provider = NewProvider("opened-source");
+        provider.SetEnabled(true, null, Now);
+        var other = NewProvider("other-source");
+        other.SetEnabled(true, null, Now);
+        context.Store.Add(provider);
+        context.Store.Add(other);
+
+        Assert.IsTrue(await context.Service.CheckOneAsync(provider.Id, CancellationToken.None));
+
+        Assert.AreEqual(1, context.Client.HealthCallCount);
+        Assert.IsTrue(provider.LastTestSucceeded);
+        Assert.IsNull(other.LastTestSucceeded);
+        Assert.IsFalse(await context.Service.CheckOneAsync(Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task AnOnDemandCheckDoesNotContactADisabledSource()
+    {
+        var context = new TestContext();
+        var provider = NewProvider("off-source");
+        context.Store.Add(provider);
+
+        Assert.IsTrue(await context.Service.CheckOneAsync(provider.Id, CancellationToken.None));
+
+        Assert.AreEqual(0, context.Client.HealthCallCount);
+        Assert.IsNull(provider.LastTestSucceeded);
+    }
+
+    [TestMethod]
+    public async Task LeavingThePageMidCheckDoesNotRecordTheSourceAsUnreachable()
+    {
+        var context = new TestContext();
+        var provider = NewProvider("abandoned-source");
+        provider.SetEnabled(true, null, Now);
+        context.Store.Add(provider);
+        using var abandoned = new CancellationTokenSource();
+        await abandoned.CancelAsync();
+        context.Client.ThrowOnHealth = new TaskCanceledException();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => context.Service.CheckOneAsync(provider.Id, abandoned.Token));
+
+        Assert.IsNull(provider.LastTestSucceeded);
+    }
+
     private static ExternalProvider NewProvider(string providerId) =>
         new(providerId, providerId, "https://example.test", Now);
 

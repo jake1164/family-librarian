@@ -230,6 +230,31 @@ public sealed class MatrixSettingsService(
         return MatrixTestResult.Success(ToStatus(settings), outcome);
     }
 
+    /// <summary>
+    /// The settings pages' health check of the saved connection. Records nothing, so a check still running while new values
+    /// are saved can never mark them as tested.
+    /// </summary>
+    public async Task<ConnectionTestOutcome> CheckSavedAsync(CancellationToken cancellationToken)
+    {
+        if (await store.FindAsync(cancellationToken) is not { } settings)
+        {
+            return new ConnectionTestOutcome(false, "No Matrix settings are saved.");
+        }
+
+        if (GetConnectionPrerequisiteError(settings) is { } error)
+        {
+            return new ConnectionTestOutcome(false, error);
+        }
+
+        var token = settings.HasAccessToken
+            ? protector.Unprotect(
+                CommunicationSecretPurposes.MatrixAccessToken, settings.ProtectedAccessToken!, settings.AccessTokenFormatVersion)
+            : null;
+        return token is null
+            ? new ConnectionTestOutcome(false, "No readable Matrix access token is stored.")
+            : await matrixClient.TestConnectionAsync(settings, token, cancellationToken);
+    }
+
     private async Task RecordTestAsync(MatrixSettings settings, ConnectionTestOutcome outcome, CancellationToken cancellationToken)
     {
         settings.RecordTestResult(outcome.Succeeded, outcome.Message, currentUser.UserId, clock.UtcNow);

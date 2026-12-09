@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Authentication;
+using FamilyLibrarian.Contracts.Health;
 using FamilyLibrarian.Web.Tests.Harness;
 
 namespace FamilyLibrarian.Web.Tests;
@@ -40,6 +41,23 @@ public sealed class OidcSettingsEndpointTests
         var token = await WebTestFixture.GetAntiforgeryTokenAsync(client);
         client.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, token);
         return client;
+    }
+
+    [TestMethod]
+    public async Task TheSettingsPageHealthCheckDoesNotCountAsATest()
+    {
+        using var client = await CreateAdminClientWithTokenAsync(WebTestFixture.Require(_fixture));
+        await client.PutAsJsonAsync(
+            "/api/v1/admin/authentication/oidc/",
+            new SetOidcSettingsRequest(
+                "Sign in", "https://checked.issuer.test/", "client-abc", "openid profile email", "email", null, null));
+
+        var check = await client.PostAsync("/api/v1/admin/authentication/oidc/check", content: null);
+
+        Assert.AreEqual(HttpStatusCode.OK, check.StatusCode);
+        Assert.IsTrue((await check.Content.ReadFromJsonAsync<HealthCheckResponse>())!.Succeeded);
+        var status = await client.GetFromJsonAsync<OidcSettingsResponse>("/api/v1/admin/authentication/oidc/");
+        Assert.IsNull(status!.LastTestSucceeded, "A recorded pass would let local sign-in be turned off.");
     }
 
     [TestMethod]

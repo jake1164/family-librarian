@@ -181,6 +181,26 @@ public sealed class EndpointAuthorizationTests
     }
 
     [TestMethod]
+    [DataRow("/api/v1/admin/communications/smtp/check")]
+    [DataRow("/api/v1/admin/integrations/metadata/librivox/check")]
+    [DataRow("/api/v1/admin/communications/matrix/check")]
+    [DataRow("/api/v1/admin/authentication/oidc/check")]
+    [DataRow("/api/v1/admin/external-providers/00000000-0000-0000-0000-000000000001/health-check")]
+    public async Task OnlyAnAdminWithAnAntiforgeryTokenCanRunAHealthCheck(string route)
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        using var anonymous = fixture.CreateAnonymousClient();
+        using var user = await fixture.CreateUserClientAsync();
+        user.DefaultRequestHeaders.Add(
+            AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(user));
+        using var adminWithoutToken = await fixture.CreateAdminClientAsync();
+
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await anonymous.PostAsync(route, content: null)).StatusCode, route);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await user.PostAsync(route, content: null)).StatusCode, route);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await adminWithoutToken.PostAsync(route, content: null)).StatusCode, route);
+    }
+
+    [TestMethod]
     public async Task AnAdminReachesTheIntegrationsSurface()
     {
         var fixture = WebTestFixture.Require(_fixture);

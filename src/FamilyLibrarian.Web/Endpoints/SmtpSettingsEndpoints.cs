@@ -3,6 +3,7 @@ using FamilyLibrarian.Application.Accounts;
 using FamilyLibrarian.Application.Communications;
 using FamilyLibrarian.Domain.Communications;
 using FamilyLibrarian.Contracts.Communications;
+using FamilyLibrarian.Contracts.Health;
 
 namespace FamilyLibrarian.Web.Endpoints;
 
@@ -21,6 +22,13 @@ internal static class SmtpSettingsEndpoints
         smtp.MapPut("/password", SetPasswordAsync);
         smtp.MapDelete("/password", ClearPasswordAsync);
         smtp.MapPost("/test", SendTestAsync);
+        smtp.MapPost("/check", CheckAsync);
+    }
+
+    private static async Task<IResult> CheckAsync(SmtpSettingsService service, CancellationToken cancellationToken)
+    {
+        var outcome = await service.CheckSavedAsync(cancellationToken);
+        return Results.Ok(new HealthCheckResponse(outcome.Succeeded, outcome.Message));
     }
 
     private static async Task<IResult> GetAsync(SmtpSettingsService service, CancellationToken cancellationToken) =>

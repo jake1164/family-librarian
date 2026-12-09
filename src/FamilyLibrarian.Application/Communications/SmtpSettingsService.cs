@@ -243,6 +243,22 @@ public sealed class SmtpSettingsService(
         return SmtpTestResult.Success(ToStatus(settings), outcome);
     }
 
+    /// <summary>
+    /// The settings page's health check of the saved settings. It sends and records nothing, so it can never stand in for
+    /// the test email that lets email be turned on.
+    /// </summary>
+    public async Task<ConnectionTestOutcome> CheckSavedAsync(CancellationToken cancellationToken)
+    {
+        if (await store.FindAsync(cancellationToken) is not { } settings)
+        {
+            return new ConnectionTestOutcome(false, "No SMTP settings are saved.");
+        }
+
+        return GetConnectionPrerequisiteError(settings) is { } error
+            ? new ConnectionTestOutcome(false, error)
+            : await testSender.CheckSignInAsync(settings, cancellationToken);
+    }
+
     private async Task RecordTestAsync(SmtpSettings settings, ConnectionTestOutcome outcome, CancellationToken cancellationToken)
     {
         settings.RecordTestResult(outcome.Succeeded, outcome.Message, currentUser.UserId, clock.UtcNow);

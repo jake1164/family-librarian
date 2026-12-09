@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Communications;
+using FamilyLibrarian.Contracts.Health;
 using FamilyLibrarian.Web.Client.Authentication;
 
 namespace FamilyLibrarian.Web.Client.Communications;
@@ -33,6 +34,17 @@ public sealed class SmtpSettingsApiClient(HttpClient httpClient, AntiforgeryToke
         using var response = await httpClient.SendAsync(httpRequest, cancellationToken);
         return response.IsSuccessStatusCode
             ? await response.Content.ReadFromJsonAsync<SmtpTestResponse>(cancellationToken)
+            : null;
+    }
+
+    /// <summary>Checks what is saved without changing anything. Null when the host could not run the check.</summary>
+    public async Task<HealthCheckResponse?> CheckAsync(CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{BasePath}/check");
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode
+            ? await response.Content.ReadFromJsonAsync<HealthCheckResponse>(cancellationToken)
             : null;
     }
 
