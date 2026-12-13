@@ -1293,6 +1293,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("found_no_eligible_source");
 
+                    b.Property<bool>("HeldForRestrictedCopy")
+                        .HasColumnType("boolean")
+                        .HasColumnName("held_for_restricted_copy");
+
                     b.Property<DateTimeOffset?>("NextEligibleCheckAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("next_eligible_check_at_utc");
@@ -1757,6 +1761,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("RequestId")
                         .HasColumnType("uuid")
                         .HasColumnName("request_id");
+
+                    b.Property<DateTimeOffset?>("SearchedSourceEnabledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("searched_source_enabled_at_utc");
 
                     b.Property<DateTimeOffset>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -4409,6 +4417,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                     b.Property<bool>("FallbackSearchEnabled")
                         .HasColumnType("boolean")
                         .HasColumnName("fallback_search_enabled");
+
+                    b.Property<DateTimeOffset?>("FallbackSearchEnabledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fallback_search_enabled_at_utc");
 
                     b.Property<int>("InconclusiveSourceGraceMinutes")
                         .HasColumnType("integer")

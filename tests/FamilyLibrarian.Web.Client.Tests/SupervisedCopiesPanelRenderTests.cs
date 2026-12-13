@@ -158,6 +158,24 @@ public sealed class SupervisedCopiesPanelRenderTests
         Assert.IsFalse(html.Contains("<img", StringComparison.OrdinalIgnoreCase));
     }
 
+    [TestMethod]
+    public async Task ASourceNotYetSearchedForThisRequestIsListedAndSaysSo()
+    {
+        var html = await RenderAsync(new SupervisedSearchResponse(
+            true,
+            [
+                new SupervisedFormatResponse(FormatId, "Ebook", true,
+                [
+                    new SupervisedSourceResponse("example-source", "Example Source", DateTimeOffset.UtcNow, null, null, true, []),
+                    new SupervisedSourceResponse("custom-scheme", "Second Source", null, null, null, true, [])
+                ])
+            ]));
+
+        StringAssert.Contains(html, "Second Source");
+        StringAssert.Contains(html, "Not searched yet. It is searched in the background.");
+        Assert.AreEqual(1, Regex.Count(html, "Not searched yet"), "Only the source with no answer says so.");
+    }
+
     private static SupervisedSearchResponse Response(params SupervisedCandidateResponse[] candidates) =>
         new(true,
         [

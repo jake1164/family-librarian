@@ -55,11 +55,19 @@ public sealed partial class ExternalProviderRecheckService(
     private static readonly TimeSpan TransientRetryDelay = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan HealthConfirmationTimeout = TimeSpan.FromSeconds(15);
 
-    public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
+    public Task<int> ProcessDueAsync(CancellationToken cancellationToken) => ProcessDueAsync(null, cancellationToken);
+
+    internal async Task<int> ProcessDueAsync(
+        AutomaticRequestFulfillmentService.SourceRound? round, CancellationToken cancellationToken)
     {
         var scheduledProviders = (await providers.ListEnabledAsync(cancellationToken))
             .Where(provider => provider.RecheckSchedule is ProviderRecheckSchedule.Daily or ProviderRecheckSchedule.Weekly)
             .ToArray();
+        if (round is not null)
+        {
+            round.HasExternalSources = scheduledProviders.Length > 0;
+        }
+
         if (scheduledProviders.Length == 0)
         {
             return 0;
@@ -79,7 +87,7 @@ public sealed partial class ExternalProviderRecheckService(
         var checks = 0;
         foreach (var request in pending)
         {
-            if (request.QuestionKind is not null && savedQuestions is not null &&
+            if (round is null && request.QuestionKind is not null && savedQuestions is not null &&
                 await savedQuestions.TryAcceptAsync(request.Id, cancellationToken)) continue;
             var work = await workLookup.FindAsync(request.WorkId, cancellationToken);
             if (questions is not null && work is not null) await questions.RemindAsync(request, work.Title, cancellationToken);
@@ -109,32 +117,32 @@ public sealed partial class ExternalProviderRecheckService(
                     continue;
                 }
 
-                var prepared = await PrepareSearchGuidanceAsync(request, format, work, scheduledProviders, cancellationToken);
-                foreach (var provider in scheduledProviders)
+                using var searchDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                searchDeadline.CancelAfter(AutomaticRequestFulfillmentService.SourceSearchDecisionDeadline);
+                if (round is not null)
+                {
+                    await round.SearchBuiltInAsync(request, format, searchDeadline.Token, cancellationToken);
+                }
+
+                var prepared = await PrepareSearchGuidanceAsync(
+                    request, format, work, scheduledProviders, searchDeadline.Token, cancellationToken);
+                // Every source due now is searched before any is acted on, and the one with the best copy goes first, so
+                // the first source to start a download is not simply the first one listed.
+                var inOrder = await OrderByBestCopyAsync(
+                    request, format, work, scheduledProviders, prepared, searchDeadline.Token, cancellationToken);
+                foreach (var provider in inOrder)
                 {
                     var latest = await attempts.FindLatestForFormatAsync(format.Id, provider.ProviderId, cancellationToken);
-                    if (!IsDue(latest, request, clock.UtcNow) &&
-                        !(latest is not null && restrictedGate is not null &&
-                          await restrictedGate.ReleasedAfterAsync(request, format, latest.AttemptedAtUtc, cancellationToken)))
+                    if (!await IsCheckDueAsync(request, format, provider, work, latest, cancellationToken))
                     {
                         continue;
                     }
 
-                    // A review that is not a preference question is rechecked only once the attempt budget is spent: that is the
-                    // request left waiting for a better copy. Any other NeedsReview request belongs to a librarian.
                     // U-1: a review does not end the search. A request parked here (every candidate tried, or a copy held for a
                     // person) keeps looking on the provider's schedule, so a better copy that turns up later can replace what is
                     // waiting. It only ever downloads a strong, new candidate, once per check; anything weaker keeps waiting.
                     var parkedReview = request.Status == RequestStatus.NeedsReview &&
                         request.ReviewCategory != RequestReviewCategory.PreferenceAmbiguity && !request.RequiresManualFulfillment;
-                    if (request.Status == RequestStatus.NeedsReview &&
-                        request.ReviewCategory != RequestReviewCategory.PreferenceAmbiguity &&
-                        request.CountAutomaticCandidateFailures(format.Id, provider.ProviderId) < provider.AutomaticAttemptLimit &&
-                        !parkedReview &&
-                        (questions is null || work is null || await questions.FindReserveAsync(request, format, work.Title, cancellationToken) is null))
-                    {
-                        continue;
-                    }
 
                     checks++;
                     var nextCheck = clock.UtcNow + ToInterval(provider.RecheckSchedule);
@@ -296,16 +304,12 @@ public sealed partial class ExternalProviderRecheckService(
                         // gate on whether the bytes are a usable audiobook.
                         // A stated container that the configured import policy refuses (FLAC, Opus...) is never
                         // usable, however well it ranks: fetching it only spends a download on a file staging rejects.
-                        var reviewableOptions = format.MediaType == RequestMediaType.Audiobook
-                            ? options.Where(option =>
-                                string.IsNullOrWhiteSpace(option.Format) ||
-                                (AudiobookFormatPolicy.IsUsableForAutomaticAcquisition(option.Format) &&
-                                 IsImportableAudiobookFormat(option.Format))).ToArray()
-                            : options;
+                        var reviewableOptions = options.Where(option =>
+                            IsUsableContainer(format, option)).ToArray();
                         // Pool-level identity must see every reviewable record before presentation deduplication.
                         var sameWorkPool = ReviewableForRequester(reviewableOptions, work.Language);
                         reviewableOptions = CollapseEquivalentReviewOptions(reviewableOptions);
-                        if (reviewableOptions.Count == 0)
+                        if (reviewableOptions.Length == 0)
                         {
                             AddAttempt(request, format, provider, ProviderAttemptOutcome.NoMatch,
                                 "The provider reported only audiobook formats excluded from automatic acquisition.", nextCheck,
@@ -324,22 +328,8 @@ public sealed partial class ExternalProviderRecheckService(
                         // The source's effective level gates confidence tiers. Within an allowed
                         // tier the shared ranker orders copies; a failed copy advances through
                         // the existing exclusions and attempt budget on the next recheck.
-                        var automaticMatches = CandidateConfidence.Rank(
-                            reviewableOptions.Where(option => !exclusions.Excludes(option) &&
-                                CandidateConfidence.Allows(provider.EffectiveConfidence(format.MediaType), CandidateConfidence.Classify(option))),
-                            format.MediaType).ToArray();
-
-                        if (automaticMatches.Length == 0 &&
-                            SameWorkCandidateSelector.TrySelect(sameWorkPool, identity, format.MediaType,
-                                provider.EffectiveConfidence(format.MediaType)) is { } sameWork &&
-                            CandidateConfidence.Allows(provider.EffectiveConfidence(format.MediaType), sameWork.Tier))
-                            automaticMatches = [sameWork.Winner];
-
-                        var completeSet = format.MediaType == RequestMediaType.Audiobook &&
-                            provider.EffectiveConfidence(format.MediaType) != ProviderConfidenceLevel.SuggestOnly && partSets is not null
-                            ? AudiobookPartSetSelector.TrySelect(
-                                [.. reviewableOptions.Where(option => search.VariantOf(option).IsBase)], provider.EffectiveConfidence(format.MediaType))
-                            : null;
+                        var (automaticMatches, completeSet) = FindEligibleCopies(
+                            format, provider, identity, exclusions, search, reviewableOptions, sameWorkPool);
                         var triage = await ApplyCandidateTriageAsync(request, format, provider, identity, reviewableOptions,
                             automaticMatches, completeSet, cancellationToken);
                         automaticMatches = triage.Matches;
@@ -380,7 +370,7 @@ public sealed partial class ExternalProviderRecheckService(
                                 AddAttempt(request, format, provider, ProviderAttemptOutcome.CandidatesFound,
                                     "A usable copy from a restricted source is waiting for an administrator, so this source's " +
                                     "copy was not downloaded. It downloads if the administrator lets the ordinary copy proceed.",
-                                    waitingNext);
+                                    waitingNext, heldForRestrictedCopy: true);
                                 advanced = true;
                                 break;
                             }
@@ -406,6 +396,11 @@ public sealed partial class ExternalProviderRecheckService(
                         // for each part, and publishes only if every part passes.
                         if (completeSet is not null)
                         {
+                            if (round?.PrefersBuiltIn(format, completeSet.Parts[0]) == true)
+                            {
+                                continue;
+                            }
+
                             var started = await partSets!.StartAsync(
                                 request.Id, format.Id, provider.ProviderId, completeSet, cancellationToken);
                             if (started.Started)
@@ -451,6 +446,11 @@ public sealed partial class ExternalProviderRecheckService(
                         }
                         else if (automaticMatches.Length > 1) automaticMatches = [automaticMatches[0]];
 
+                        if (automaticMatches.Length == 1 && round?.PrefersBuiltIn(format, automaticMatches[0]) == true)
+                        {
+                            continue;
+                        }
+
                         // The attempt budget is spent: stop downloading and let
                         // a librarian see every candidate that already failed,
                         // rather than walking further down a list that may be
@@ -494,6 +494,11 @@ public sealed partial class ExternalProviderRecheckService(
                                     request, format, provider, work.Title, automaticMatches[0], search, waitingNext,
                                     PeerSizeEvidence.From(automaticMatches[0], ReviewableForRequester(options, work.Language)), cancellationToken, triage.Authorization);
                                 break;
+                            }
+
+                            if (round?.HasBuiltInWinner(format.Id) == true)
+                            {
+                                continue;
                             }
 
                             var exhaustedReason = DescribeExhaustedAttempts(request, format, provider);
@@ -629,6 +634,14 @@ public sealed partial class ExternalProviderRecheckService(
                             continue;
                         }
 
+                        if (round?.HasBuiltInWinner(format.Id) == true)
+                        {
+                            AddAttempt(request, format, provider, ProviderAttemptOutcome.CandidatesFound,
+                                $"Found {reviewCandidates.Length} candidate(s) for review. An eligible catalog copy is available.",
+                                waitingNext);
+                            continue;
+                        }
+
                         search.MarkSelected(reviewCandidates[0], clock.UtcNow);
                         await ReportSearchFoundAsync(search, reviewCandidates[0], format, cancellationToken);
                         advanced = true;
@@ -690,13 +703,19 @@ public sealed partial class ExternalProviderRecheckService(
                             "The provider lookup failed (the saved API key could not be decrypted; re-enter it) and will be retried on its configured schedule.",
                             nextCheck);
                     }
+                    catch (Exception exception) when (exception is ExternalProviderProtocolException or System.Text.Json.JsonException)
+                    {
+                        AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
+                            "The provider returned an invalid lookup response.", nextCheck);
+                    }
                     finally
                     {
                         searchCancellation?.Dispose();
                     }
                 }
 
-                if (!advanced && searchedProviders == scheduledProviders.Length && questions is not null && work is not null)
+                if (!advanced && round?.HasBuiltInWinner(format.Id) != true &&
+                    searchedProviders == scheduledProviders.Length && questions is not null && work is not null)
                 {
                     var rankedOffers = CandidateConfidence.Rank(offers.Select(o => o.Candidate), format.MediaType);
                     var best = rankedOffers.Count == 0 ? null : rankedOffers[0];
@@ -713,6 +732,12 @@ public sealed partial class ExternalProviderRecheckService(
                 if (!advanced)
                 {
                     await attempts.SaveChangesAsync(cancellationToken);
+                    if (round is not null && !round.HasBuiltInWinner(format.Id) && request.QuestionFormatId == format.Id &&
+                        savedQuestions is not null && await savedQuestions.TryAcceptAsync(request.Id, cancellationToken))
+                    {
+                        continue;
+                    }
+
                     await availability.ReconcileAsync(request, format, cancellationToken);
                 }
             }
@@ -773,6 +798,7 @@ public sealed partial class ExternalProviderRecheckService(
         CancellationTokenSource searchCancellation, Guid requestFormatId, bool retryPass, DateTimeOffset cycleStartUtc,
         CancellationToken cancellationToken)
     {
+        searchCancellation.CancelAfter(BackgroundSearchTimeout);
         var memory = (await attempts.ListVariantAttemptsAsync(requestFormatId, provider.ProviderId, cancellationToken)).ToList();
         var plan = SearchVariantPlanner.Plan(identity, mediaType).ToList();
         if (retryPass)
@@ -805,10 +831,10 @@ public sealed partial class ExternalProviderRecheckService(
                 continue;
             }
 
-            searchCancellation.CancelAfter(BackgroundSearchTimeout);
             IReadOnlyList<FulfillmentOption> raw;
             try
             {
+                searchCancellation.Token.ThrowIfCancellationRequested();
                 raw = await candidateChecker.SearchVariantAsync(provider, identity, mediaType, plan[index], searchCancellation.Token);
             }
             catch (Exception exception) when (pool.Options.Count > 0 && !cancellationToken.IsCancellationRequested &&
@@ -985,11 +1011,17 @@ public sealed partial class ExternalProviderRecheckService(
         string summary,
         DateTimeOffset? nextEligibleCheckAtUtc,
         Guid? providerAcquisitionJobId = null,
-        bool conclusivelyEmpty = false)
+        bool conclusivelyEmpty = false,
+        bool heldForRestrictedCopy = false)
     {
         var attempt = new ProviderAttempt(
             request.Id, format.Id, provider.ProviderId, outcome, summary, clock.UtcNow, nextEligibleCheckAtUtc,
             providerAcquisitionJobId);
+        if (heldForRestrictedCopy)
+        {
+            attempt.AsHeldForRestrictedCopy();
+        }
+
         attempts.Add(conclusivelyEmpty ? attempt.AsConclusivelyEmpty() : attempt);
     }
 

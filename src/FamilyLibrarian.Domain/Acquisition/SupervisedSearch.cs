@@ -49,6 +49,9 @@ public sealed class SupervisedSearch
     /// <summary>When a search last answered completely, or null if none has.</summary>
     public DateTimeOffset? CompletedAtUtc { get; private set; }
 
+    /// <summary>The provider's search configuration when the most recent lookup began.</summary>
+    public DateTimeOffset? SearchedSourceEnabledAtUtc { get; private set; }
+
     /// <summary>Failures since the last complete answer.</summary>
     public int FailedAttempts { get; private set; }
 
@@ -84,6 +87,29 @@ public sealed class SupervisedSearch
         CandidatesJson = candidatesJson;
         CandidateCount = candidateCount;
         CompletedAtUtc = atUtc;
+        FailedAttempts = 0;
+        NextAttemptAtUtc = null;
+        LastError = null;
+        UpdatedAtUtc = atUtc;
+    }
+
+    /// <summary>
+    /// Whether the source became searchable again after this record was last settled, so what it holds may no longer be
+    /// true. A record being retried after a failure was settled when it last changed.
+    /// </summary>
+    public bool IsStale(DateTimeOffset? sourceSearchableSinceUtc) =>
+        sourceSearchableSinceUtc is { } since && (SearchedSourceEnabledAtUtc ?? CompletedAtUtc ?? UpdatedAtUtc) < since;
+
+    public void RecordSearchConfiguration(DateTimeOffset? sourceSearchableSinceUtc) =>
+        SearchedSourceEnabledAtUtc = sourceSearchableSinceUtc ?? DateTimeOffset.UnixEpoch;
+
+    /// <summary>
+    /// Begins a new search in the same record. What it offered stays readable until the new answer replaces it, and an
+    /// administrator's release of the format stays in force; only the search state starts again.
+    /// </summary>
+    public void Restart(DateTimeOffset atUtc)
+    {
+        CompletedAtUtc = null;
         FailedAttempts = 0;
         NextAttemptAtUtc = null;
         LastError = null;

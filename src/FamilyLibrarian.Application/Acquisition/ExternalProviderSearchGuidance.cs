@@ -20,7 +20,7 @@ public sealed partial class ExternalProviderRecheckService
     /// consumes these exact searches/errors, so a refused or invalid proposal retains the deterministic outcome.
     /// </summary>
     private async Task<Dictionary<string, PreparedSearch>> PrepareSearchGuidanceAsync(BookRequest request, RequestFormat format,
-        WorkSummary? work, ExternalProvider[] scheduled, CancellationToken cancellationToken)
+        WorkSummary? work, ExternalProvider[] scheduled, CancellationToken searchDeadline, CancellationToken cancellationToken)
     {
         var prepared = new Dictionary<string, PreparedSearch>(StringComparer.OrdinalIgnoreCase);
         if (searchGuidance is null || work is null || !await searchGuidance.IsEnabledAsync(cancellationToken)) return prepared;
@@ -46,7 +46,7 @@ public sealed partial class ExternalProviderRecheckService
                     .Select(a => a.AttemptedAtUtc).OrderDescending().Skip(1).DefaultIfEmpty(DateTimeOffset.MinValue).First();
                 if (providerCycle < cycleStart) cycleStart = providerCycle;
             }
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(searchDeadline);
             var startedAt = clock.UtcNow;
             try
             {
@@ -61,7 +61,8 @@ public sealed partial class ExternalProviderRecheckService
             }
         }
 
-        if (prepared.Count != scheduled.Length || prepared.Values.Any(p => p.Search is not { Complete: true, RateLimitedFor: null })) return prepared;
+        if (searchDeadline.IsCancellationRequested || prepared.Count != scheduled.Length ||
+            prepared.Values.Any(p => p.Search is not { Complete: true, RateLimitedFor: null })) return prepared;
         // An existing search or finding suppresses another call in the same retry cycle, even after a give_up or failure.
         if (prepared.Values.Any(p => p.Search!.Memory.Any(a => a.VariantKind == nameof(SearchVariantKind.AiSuggestion) && a.LastTriedAtUtc >= cycleStart)))
             return prepared;
@@ -98,7 +99,7 @@ public sealed partial class ExternalProviderRecheckService
             foreach (var variant in variants)
             {
                 if (clock.UtcNow - start > PassTimeCap) { complete = false; break; }
-                using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(searchDeadline);
                 limit.CancelAfter(BackgroundSearchTimeout);
                 IReadOnlyList<FulfillmentOption> added;
                 try { added = await candidateChecker.SearchVariantAsync(provider, identity, format.MediaType, variant, limit.Token); }

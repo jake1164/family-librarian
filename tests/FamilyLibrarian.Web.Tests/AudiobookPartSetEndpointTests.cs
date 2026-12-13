@@ -304,6 +304,32 @@ public sealed class AudiobookPartSetSuggestOnlyEndpointTests
     }
 }
 
+/// <summary>The hold on automatic downloads covers a multipart audiobook as it does a single file.</summary>
+[TestClass]
+public sealed class AudiobookPartSetRestrictedCopyHoldEndpointTests
+{
+    [TestMethod]
+    public async Task ACompleteSetIsNotStartedWhileARestrictedCopyWaitsAndStartsOnceTheModeIsOff()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        var provider = new PartSetExternalProviderClient { Features = ["fallback-search"], RestrictedCopyOffered = true };
+        await using var scenario = await PartSetScenario.StartAsync(fixture, provider);
+        await scenario.EnableRestrictedSearchAsync();
+
+        await scenario.RestrictedSearchPassAsync();
+        await scenario.RecheckIfDueAsync();
+
+        Assert.AreEqual(0, provider.Submissions, "No part is started while a usable restricted copy waits for the administrator.");
+
+        (await scenario.Admin.PutAsJsonAsync(
+            "/api/v1/admin/policy/restricted-copy-choice",
+            new FamilyLibrarian.Contracts.Policy.SetAskWhenRestrictedCopyExistsRequest(false))).EnsureSuccessStatusCode();
+        await scenario.RecheckIfDueAsync();
+
+        Assert.AreEqual(2, provider.Submissions, "Both parts start on the next pass once the question is off.");
+    }
+}
+
 file sealed class PartSetScenario : IAsyncDisposable
 {
     private PartSetScenario(FamilyLibrarianAppFactory factory, HttpClient admin, Guid requestId, Guid formatId)
@@ -383,6 +409,22 @@ file sealed class PartSetScenario : IAsyncDisposable
         await scope.ServiceProvider.GetRequiredService<ExternalProviderRecheckService>().ProcessDueAsync(CancellationToken.None);
     }
 
+    /// <summary>The source declares restricted search, an administrator turns it on, and the question is asked (its default).</summary>
+    public async Task EnableRestrictedSearchAsync()
+    {
+        var providers = await Admin.GetFromJsonAsync<ExternalProviderResponse[]>("/api/v1/admin/external-providers/");
+        var provider = providers!.Single();
+        (await Admin.PostAsync($"/api/v1/admin/external-providers/{provider.Id}/test", null)).EnsureSuccessStatusCode();
+        (await Admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{provider.Id}/fallback-search",
+            new SetExternalProviderFallbackSearchRequest(true, 60))).EnsureSuccessStatusCode();
+    }
+
+    public async Task RestrictedSearchPassAsync()
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SupervisedSearchService>().ProcessDueAsync(CancellationToken.None);
+    }
+
     /// <summary>Another copy of the format, waiting at the source, whether or not its approval has been polled yet.</summary>
     public async Task AddWaitingJobAsync(string reference, bool recordedHold)
     {
@@ -457,6 +499,9 @@ file sealed class PartSetExternalProviderClient : IExternalProviderClient
     /// <summary>The title tagged inside every part. Another book's title makes the whole set a held copy.</summary>
     public string TaggedTitle { get; init; } = "The Hobbit";
 
+    /// <summary>A restricted search finds one more copy of the book, which needs approval.</summary>
+    public bool RestrictedCopyOffered { get; init; }
+
     public int Submissions { get; private set; }
 
     public Task<ExternalProviderManifest> GetManifestAsync(
@@ -474,6 +519,25 @@ file sealed class PartSetExternalProviderClient : IExternalProviderClient
         string baseUrl, string? apiKey, ExternalProviderSearchRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.Fallback)
+        {
+            return Task.FromResult<IReadOnlyList<ExternalProviderCandidate>>(RestrictedCopyOffered
+                ?
+                [
+                    new ExternalProviderCandidate(
+                        "restricted-1",
+                        new ExternalProviderWorkEvidence(
+                            "The Hobbit", null, [new BookAuthor("J. R. R. Tolkien", "author")], [], []),
+                        Release: new ExternalProviderReleaseEvidence(
+                            "The.Hobbit.restricted", "m4b", 1_000, false, 1, false, null, null, [], null,
+                            ExternalProviderDrmStatus.None))
+                    {
+                        Acquisition = new ProviderCandidateAcquisition(true, ProviderCandidateAvailability.Conditional, "Needs approval.")
+                    }
+                ]
+                : []);
+        }
+
         IReadOnlyList<ExternalProviderCandidate> candidates = request.MediaType == RequestMediaType.Audiobook
             ? OfferedRefs.Order(StringComparer.Ordinal).Select(reference => new ExternalProviderCandidate(
                 reference,

@@ -107,6 +107,13 @@ public sealed class ExternalProvider
     public bool FallbackSearchEnabled { get; private set; }
 
     /// <summary>
+    /// When an administrator last made this source possible to search for restricted copies again: turning the search on,
+    /// or switching the source back on. Any answer it gave earlier is older than that and is searched again. Null for a
+    /// source never changed since this was recorded.
+    /// </summary>
+    public DateTimeOffset? FallbackSearchEnabledAtUtc { get; private set; }
+
+    /// <summary>
     /// How long that search waits for normal sources that are still inconclusive: unavailable, failing, still
     /// downloading or not yet asked. Counted from when the request entered the queue; 0 does not wait for them. It is
     /// not a delay before every supervised search: one runs at once when the normal sources have nothing left to try,
@@ -121,6 +128,11 @@ public sealed class ExternalProvider
             throw new ArgumentOutOfRangeException(
                 nameof(graceMinutes),
                 $"The grace period must be between {MinimumInconclusiveSourceGraceMinutes} and {MaximumInconclusiveSourceGraceMinutes} minutes.");
+        }
+
+        if (enabled && !FallbackSearchEnabled)
+        {
+            FallbackSearchEnabledAtUtc = updatedAtUtc;
         }
 
         FallbackSearchEnabled = enabled;
@@ -235,6 +247,13 @@ public sealed class ExternalProvider
 
     public void SetEnabled(bool isEnabled, Guid? actorUserId, DateTimeOffset updatedAtUtc)
     {
+        // Switching a source back on can make it eligible for restricted searches again, which makes any answer it gave
+        // before it was switched off a stale one.
+        if (isEnabled && !IsEnabled)
+        {
+            FallbackSearchEnabledAtUtc = updatedAtUtc;
+        }
+
         IsEnabled = isEnabled;
         Touch(actorUserId, updatedAtUtc);
     }

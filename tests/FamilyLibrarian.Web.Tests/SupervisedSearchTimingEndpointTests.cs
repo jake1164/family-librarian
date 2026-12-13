@@ -475,7 +475,8 @@ public sealed class SupervisedSearchBlockingEndpointTests
     }
 
     private static Task<int> SearchesForAsync(WorkflowRig rig, Guid requestId) =>
-        rig.Harness.ReadAsync(database => database.SupervisedSearches.CountAsync(search => search.RequestId == requestId));
+        rig.Harness.ReadAsync(database => database.SupervisedSearches.CountAsync(search =>
+            search.RequestId == requestId && (search.SearchedSourceEnabledAtUtc != null || search.CompletedAtUtc != null)));
 }
 
 /// <summary>Sources that confidently disagree leave a review with nothing stored to choose from; it is left as it is.</summary>
@@ -598,6 +599,8 @@ internal sealed class TimingBuiltInSource : IAutomaticDirectAcquisitionProvider
 
     public string Id { get; init; } = "scripted-built-in";
 
+    public string Format { get; init; } = "epub";
+
     public Task<bool> IsReadyAsync(CancellationToken cancellationToken) => Task.FromResult(Ready);
 
     public Task<IReadOnlyList<FulfillmentOption>> FindDirectAcquisitionsAsync(
@@ -609,7 +612,7 @@ internal sealed class TimingBuiltInSource : IAutomaticDirectAcquisitionProvider
             ?
             [
                 new FulfillmentOption(Id, "built-in-copy", workId, null, mediaType, OptionKind.DirectAcquisition,
-                    AcquisitionMethod.DirectDownload, "epub", "en", null, null, 0m, null, "Public domain", null, null,
+                    AcquisitionMethod.DirectDownload, Format, "en", null, null, 0m, null, "Public domain", null, null,
                     "https://example.test/book.epub")
             ]
             : [];

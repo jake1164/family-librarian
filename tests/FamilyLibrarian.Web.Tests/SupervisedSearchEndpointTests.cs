@@ -54,7 +54,7 @@ public sealed class SupervisedSearchWaitEndpointTests
         Assert.AreEqual("book_request", told.SubjectType, "So it opens the request page.");
         StringAssert.Contains(told.Title, "a copy needs your approval");
         StringAssert.Contains(told.Detail, "needs your approval");
-        StringAssert.Contains(told.Detail, "Nothing has been downloaded");
+        StringAssert.Contains(told.Detail, "current download status");
 
         var overview = await SupervisedSetup.OverviewAsync(harness, request.Id);
         var candidate = overview.Formats.Single().Sources.Single().Candidates.Single();
@@ -359,6 +359,12 @@ internal static class SupervisedSetup
             set => set.SetProperty(request => request.RequestedAtUtc, then)));
         await harness.ReadAsync(database => database.Set<RequestStatusHistory>().ExecuteUpdateAsync(
             set => set.SetProperty(entry => entry.OccurredAtUtc, then)));
+        await harness.ReadAsync(database => database.SupervisedSearches
+            .Where(search => search.SearchedSourceEnabledAtUtc == null && search.CompletedAtUtc == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(search => search.CycleStartedAtUtc, then)));
+        // A source switched on during the test was switched on that long ago too, or the request would wait for it afresh.
+        await harness.ReadAsync(database => database.ExternalProviders.Where(provider => provider.FallbackSearchEnabledAtUtc != null)
+            .ExecuteUpdateAsync(set => set.SetProperty(provider => provider.FallbackSearchEnabledAtUtc, then)));
     }
 
     public static async Task<SupervisedSearchResponse> OverviewAsync(WaitingHarness harness, Guid requestId) =>

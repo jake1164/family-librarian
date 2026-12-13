@@ -82,6 +82,15 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     /// <summary>Every ebook search received, in order.</summary>
     public List<ExternalProviderSearchRequest> Searches { get; } = [];
 
+    /// <summary>When set, answers a search by the address it was sent to, so two sources can answer differently.</summary>
+    public Func<string, ExternalProviderSearchRequest, IReadOnlyList<ExternalProviderCandidate>>? ScriptFor { get; set; }
+
+    /// <summary>The address and flag of every ebook search received, in order.</summary>
+    public List<(string BaseUrl, bool Fallback)> SearchLog { get; } = [];
+
+    /// <summary>Runs before a search is answered, so a test can make one slow or hold it until told.</summary>
+    public Func<string, ExternalProviderSearchRequest, CancellationToken, Task>? BeforeSearch { get; set; }
+
     /// <summary>What the manifest declares.</summary>
     public IReadOnlyList<string> Features { get; set; } = [];
 
@@ -213,21 +222,27 @@ internal sealed class WaitingRecheckClient : IExternalProviderClient
     public Task<ExternalProviderHealth> GetHealthAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
         Task.FromResult(Health());
 
-    public Task<IReadOnlyList<ExternalProviderCandidate>> SearchAsync(
+    public async Task<IReadOnlyList<ExternalProviderCandidate>> SearchAsync(
         string baseUrl, string? apiKey, ExternalProviderSearchRequest request, CancellationToken cancellationToken)
     {
         if (request.MediaType != RequestMediaType.Ebook)
         {
-            return Task.FromResult<IReadOnlyList<ExternalProviderCandidate>>([]);
+            return [];
         }
 
         lock (_gate)
         {
             SearchCount++;
             Searches.Add(request);
+            SearchLog.Add((baseUrl, request.Fallback));
         }
 
-        return Task.FromResult(Script(request));
+        if (BeforeSearch is { } before)
+        {
+            await before(baseUrl, request, cancellationToken);
+        }
+
+        return ScriptFor is { } byAddress ? byAddress(baseUrl, request) : Script(request);
     }
 
     public Task<ExternalProviderArtifact> AcquireAsync(
@@ -490,6 +505,32 @@ internal sealed class WaitingHarness : IAsyncDisposable
             $"/api/v1/admin/external-providers/{provider.Id}/automatic-attempt-limit",
             new SetExternalProviderAutomaticAttemptLimitRequest(attemptLimit))).EnsureSuccessStatusCode();
         return new WaitingHarness(factory, admin, client, fixture);
+    }
+
+    /// <summary>
+    /// Registers another source, switched on. A restricted one is also allowed supervised searches and left off the
+    /// ordinary schedule, so it is only ever asked for restricted copies.
+    /// </summary>
+    public async Task<ExternalProviderResponse> AddSourceAsync(
+        string providerId, string baseUrl, bool restricted, string schedule = "Daily", int attemptLimit = 3)
+    {
+        var created = await Admin.PostAsJsonAsync(
+            "/api/v1/admin/external-providers/", new CreateExternalProviderRequest(providerId, providerId, baseUrl));
+        var provider = (await created.Content.ReadFromJsonAsync<ExternalProviderResponse>())!;
+        (await Admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{provider.Id}/enabled", new SetExternalProviderEnabledRequest(true)))
+            .EnsureSuccessStatusCode();
+        (await Admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{provider.Id}/recheck-schedule",
+            new SetExternalProviderRecheckScheduleRequest(restricted ? "Manual" : schedule))).EnsureSuccessStatusCode();
+        (await Admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{provider.Id}/automatic-attempt-limit",
+            new SetExternalProviderAutomaticAttemptLimitRequest(attemptLimit))).EnsureSuccessStatusCode();
+        if (restricted)
+        {
+            await SupervisedSetup.DeclareAsync(this, provider.Id);
+            (await Admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{provider.Id}/fallback-search",
+                new SetExternalProviderFallbackSearchRequest(true, 60))).EnsureSuccessStatusCode();
+        }
+
+        return provider;
     }
 
     public async Task<BookRequestResponse> RequestHobbitAsync(bool copyOfWork = false)

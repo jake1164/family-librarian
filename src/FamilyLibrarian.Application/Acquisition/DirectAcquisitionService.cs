@@ -43,7 +43,8 @@ public sealed class DirectAcquisitionService(
     ActiveAcquisitionTracker activityTracker,
     AcquisitionWorkflowGate workflows,
     AcquisitionAdmissionService admission,
-    IAuditWriter audit) : IAudiobookPartSetMemberAcquirer
+    IAuditWriter audit,
+    RestrictedCopyGate? restrictedDiscovery = null) : IAudiobookPartSetMemberAcquirer
 {
     private const string NoCapacityMessage =
         "There is no outstanding capacity for this request right now. It stays open; try again when other requests finish.";
@@ -140,6 +141,13 @@ public sealed class DirectAcquisitionService(
         if (CompetingCopyRefusal(competing, administratorInitiated, canOverrideApproval) is { } refusal)
         {
             return refusal;
+        }
+
+        // A source may have become eligible since the request was submitted, or this request may predate the
+        // discovery queue. Keep that first lookup due even if this download completes before the restricted worker.
+        if (!supervisedSearch && restrictedDiscovery is not null)
+        {
+            await restrictedDiscovery.PreserveUnsearchedSourcesAsync(request, format, cancellationToken);
         }
 
         var provider = providers.FirstOrDefault(

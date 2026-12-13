@@ -1169,6 +1169,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(provider => provider.RecheckSchedule).HasColumnName("recheck_schedule").HasConversion<string>().HasMaxLength(32);
             entity.Property(provider => provider.AutomaticAttemptLimit).HasColumnName("automatic_attempt_limit");
             entity.Property(provider => provider.FallbackSearchEnabled).HasColumnName("fallback_search_enabled");
+            entity.Property(provider => provider.FallbackSearchEnabledAtUtc).HasColumnName("fallback_search_enabled_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(provider => provider.InconclusiveSourceGraceMinutes).HasColumnName("inconclusive_source_grace_minutes")
                 // The default only fills existing rows. EF would otherwise read 0, a valid choice, as "not set" and
                 // let the database store the default instead.
@@ -1289,6 +1290,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(search => search.ProviderId).HasColumnName("provider_id").HasMaxLength(128).IsRequired();
             entity.Property(search => search.CycleStartedAtUtc).HasColumnName("cycle_started_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(search => search.CompletedAtUtc).HasColumnName("completed_at_utc").HasColumnType("timestamp with time zone");
+            entity.Property(search => search.SearchedSourceEnabledAtUtc).HasColumnName("searched_source_enabled_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(search => search.FailedAttempts).HasColumnName("failed_attempts");
             entity.Property(search => search.NextAttemptAtUtc).HasColumnName("next_attempt_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(search => search.LastError).HasColumnName("last_error").HasMaxLength(SupervisedSearch.MaximumErrorLength);
@@ -1491,6 +1493,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(attempt => attempt.NextEligibleCheckAtUtc).HasColumnName("next_eligible_check_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(attempt => attempt.ProviderAcquisitionJobId).HasColumnName("provider_acquisition_job_id");
             entity.Property(attempt => attempt.FoundNoEligibleSource).HasColumnName("found_no_eligible_source");
+            entity.Property(attempt => attempt.HeldForRestrictedCopy).HasColumnName("held_for_restricted_copy");
             entity.HasIndex(attempt => attempt.ProviderAcquisitionJobId);
 
             entity.HasIndex(attempt => new { attempt.RequestId, attempt.AttemptedAtUtc });

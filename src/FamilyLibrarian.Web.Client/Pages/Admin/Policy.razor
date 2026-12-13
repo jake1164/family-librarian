@@ -35,17 +35,16 @@ else
                 @if (ask)
                 {
                     <text>
-                        <strong>On.</strong> When a restricted source has a usable copy, nothing downloads on its own for
-                        that book. You choose on the request, and the request waits for you for as long as it takes. If
-                        the restricted source has no usable copy, or its search failed, the best ordinary copy
-                        downloads automatically.
+                        <strong>On.</strong> Wait for ordinary and restricted searches to finish or time out. If a
+                        restricted source has a usable copy, choose on the request. Otherwise, the best ordinary copy
+                        found downloads automatically.
                     </text>
                 }
                 else
                 {
                     <text>
-                        <strong>Off (fully automatic).</strong> The best ordinary copy downloads automatically. A
-                        restricted copy is still shown on the request, and is never downloaded without you.
+                        <strong>Off.</strong> Wait for ordinary searches to finish or time out, then download the
+                        best ordinary copy found. Restricted results appear on the request as they arrive.
                     </text>
                 }
             </MudAlert>

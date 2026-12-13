@@ -86,6 +86,20 @@ public sealed class ProviderAttempt
     }
 
     /// <summary>
+    /// True when this lookup found a copy it did not download because a usable restricted copy was waiting for an
+    /// administrator (the "ask me when a restricted copy exists" setting). Only such a row is made due again when
+    /// that hold ends for any reason; a lookup that found nothing, or failed, keeps its own schedule.
+    /// </summary>
+    public bool HeldForRestrictedCopy { get; private set; }
+
+    /// <summary>Set once, before the row is first saved.</summary>
+    public ProviderAttempt AsHeldForRestrictedCopy()
+    {
+        HeldForRestrictedCopy = true;
+        return this;
+    }
+
+    /// <summary>
     /// Categorizes an administrator-visible problem without changing the
     /// append-only attempt ledger's persisted shape. A blocked lookup is a
     /// local policy/configuration decision; a failed lookup is an operational

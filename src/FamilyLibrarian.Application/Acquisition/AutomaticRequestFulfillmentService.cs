@@ -4,6 +4,7 @@ using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.DecisionCapture;
 using FamilyLibrarian.Domain.DecisionCapture;
 using FamilyLibrarian.Application.Abstractions;
+using FamilyLibrarian.Application.Matching;
 using FamilyLibrarian.Application.Notifications;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Application.Requests;
@@ -162,7 +163,19 @@ public sealed class AutomaticRequestFulfillmentService(
     /// </summary>
     private static readonly TimeSpan RetryCooldown = TimeSpan.FromDays(1);
 
-    public async Task<int> ProcessPendingAsync(CancellationToken cancellationToken)
+    public Task<int> ProcessPendingAsync(CancellationToken cancellationToken) =>
+        ProcessPendingAsync(null, cancellationToken);
+
+    public async Task<(int Acquired, int Checked)> ProcessSourceRoundAsync(
+        ExternalProviderRecheckService external, CancellationToken cancellationToken)
+    {
+        var round = new SourceRound(this);
+        var checkedProviders = await external.ProcessDueAsync(round, cancellationToken);
+        var acquired = await ProcessPendingAsync(round, cancellationToken);
+        return (acquired, checkedProviders);
+    }
+
+    private async Task<int> ProcessPendingAsync(SourceRound? round, CancellationToken cancellationToken)
     {
         var automaticProviders = providers.ToArray();
         if (automaticProviders.Length == 0)
@@ -192,8 +205,9 @@ public sealed class AutomaticRequestFulfillmentService(
             foreach (var format in request.Formats.Where(format =>
                 format.Status == RequestFormatStatus.Requested && !reviewedFormatIds.Contains(format.Id)))
             {
-                // Only an approval holds these sources back: an ordinary download in progress never has.
-                if (await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken) ||
+                if ((round is { HasExternalSources: true } && !round.BuiltInLookups.ContainsKey(format.Id)) ||
+                    await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken) ||
+                    await requests.HasDownloadInProgressAsync(format.Id, cancellationToken) ||
                     await ProviderFormatHolds.IsHeldAsync(providerJobs, format.Id, clock.UtcNow, cancellationToken))
                 {
                     continue;
@@ -211,67 +225,12 @@ public sealed class AutomaticRequestFulfillmentService(
                     continue;
                 }
 
-                var options = new List<FulfillmentOption>();
-                // Written once the pass knows whether it can act on them: a find that has to be deferred records nothing.
-                var lookups = new List<(ProviderAttempt Attempt, IReadOnlyList<FulfillmentOption> Found)>();
-                foreach (var provider in automaticProviders)
-                {
-                    var latestAttempt = await attempts.FindLatestForFormatAsync(
-                        format.Id, provider.Id, cancellationToken);
-                    // A pre-evidence review needs one immediate refresh even
-                    // when its earlier lookup is inside the normal cooldown.
-                    if (!refreshLegacyReview && HasRecentAttempt(latestAttempt, request) &&
-                        !(latestAttempt is not null && restrictedGate is not null &&
-                          await restrictedGate.ReleasedAfterAsync(request, format, latestAttempt.AttemptedAtUtc, cancellationToken)))
-                    {
-                        continue;
-                    }
-
-                    if (!await provider.IsReadyAsync(cancellationToken))
-                    {
-                        // Not broken, just not ready yet (e.g. a local catalogue
-                        // mid-import) -- skip silently rather than recording a
-                        // "no match" that would start this provider's retry
-                        // cooldown on a lookup that was never really asked.
-                        continue;
-                    }
-
-                    try
-                    {
-                        var providerOptions = await provider.FindDirectAcquisitionsAsync(
-                            request.WorkId,
-                            format.MediaType,
-                            cancellationToken);
-                        options.AddRange(providerOptions);
-                        var onlyExcludedAudiobookFormats = format.MediaType == RequestMediaType.Audiobook &&
-                                                           providerOptions.Count > 0 &&
-                                                           providerOptions.All(option =>
-                                                               !AudiobookFormatPolicy.IsUsableForAutomaticAcquisition(option.Format));
-                        lookups.Add((new ProviderAttempt(
-                            request.Id, format.Id, provider.Id,
-                            providerOptions.Count == 0 || onlyExcludedAudiobookFormats
-                                ? ProviderAttemptOutcome.NoMatch
-                                : ProviderAttemptOutcome.CandidatesFound,
-                            providerOptions.Count == 0
-                                ? "No high-confidence automatic copy was found."
-                                : onlyExcludedAudiobookFormats
-                                    ? "The provider reported only audiobook formats excluded from automatic acquisition."
-                                : DescribeProviderCandidates(providerOptions),
-                            clock.UtcNow,
-                            nextEligibleCheckAtUtc: null), providerOptions));
-                    }
-                    // Unreadable data counts too: left uncaught it ends the pass with nothing recorded, and a request never
-                    // looked at sorts first, so the same one would end every later pass.
-                    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or
-                        InvalidDataException or System.Text.Json.JsonException)
-                    {
-                        lookups.Add((new ProviderAttempt(
-                            request.Id, format.Id, provider.Id, ProviderAttemptOutcome.Failed,
-                            DescribeProviderFailure(exception),
-                            clock.UtcNow,
-                            nextEligibleCheckAtUtc: null), []));
-                    }
-                }
+                using var decisionDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                decisionDeadline.CancelAfter(SourceSearchDecisionDeadline);
+                var lookups = round is not null && round.BuiltInLookups.TryGetValue(format.Id, out var searched)
+                    ? searched
+                    : await SearchBuiltInAsync(request, format, refreshLegacyReview, decisionDeadline.Token, cancellationToken);
+                var options = lookups.SelectMany(lookup => lookup.Found);
 
                 // A previously-declined candidate ("keep looking") must not
                 // come back on the very next pass just because the retry cooldown
@@ -311,9 +270,13 @@ public sealed class AutomaticRequestFulfillmentService(
 
                     if (restricted == RestrictedCopyGateDecision.HoldForAdministrator)
                     {
+                        // Only a lookup that found a copy was deferred by the hold; an empty or failed one keeps its own
+                        // schedule, so ending the hold never makes unrelated retries due.
                         foreach (var (heldAttempt, _) in lookups)
                         {
-                            attempts.Add(heldAttempt);
+                            attempts.Add(heldAttempt.Outcome == ProviderAttemptOutcome.CandidatesFound
+                                ? heldAttempt.AsHeldForRestrictedCopy()
+                                : heldAttempt);
                         }
 
                         continue;
@@ -450,6 +413,150 @@ public sealed class AutomaticRequestFulfillmentService(
         }
 
         return processed;
+    }
+
+    internal static readonly TimeSpan SourceSearchDecisionDeadline = TimeSpan.FromMinutes(6);
+
+    internal sealed record BuiltInLookup(ProviderAttempt Attempt, IReadOnlyList<FulfillmentOption> Found);
+
+    internal sealed class SourceRound(AutomaticRequestFulfillmentService builtIn)
+    {
+        public bool HasExternalSources { get; set; }
+
+        public Dictionary<Guid, List<BuiltInLookup>> BuiltInLookups { get; } = [];
+
+        private readonly Dictionary<Guid, FulfillmentOption> _builtInWinners = [];
+
+        public async Task SearchBuiltInAsync(
+            BookRequest request, RequestFormat format, CancellationToken searchDeadline, CancellationToken cancellationToken)
+        {
+            var refreshLegacyReview = IsLegacyCollapsedPreferenceReview(request);
+            var lookups = await builtIn.SearchBuiltInAsync(request, format, refreshLegacyReview, searchDeadline, cancellationToken);
+            BuiltInLookups.Add(format.Id, lookups);
+
+            // Leave a held review to the existing built-in review path. Its copy may require a person's decision.
+            if (request.Status == RequestStatus.NeedsReview && !refreshLegacyReview &&
+                request.ReviewCandidates.Any(candidate => candidate.RequestFormatId == format.Id))
+            {
+                return;
+            }
+
+            var declined = request.DeclinedCandidates.Where(candidate => candidate.RequestFormatId == format.Id)
+                .Select(candidate => (candidate.ProviderId, candidate.ProviderResultId))
+                .ToHashSet(StringTupleComparer.OrdinalIgnoreCase);
+            var candidates = lookups.SelectMany(lookup => lookup.Found)
+                .Where(option => !option.RequiresLanguageConfirmation && !option.RequiresApproval &&
+                    !CandidatePolicy.IsBlocked(option) && !declined.Contains((option.ProviderId, option.ProviderResultId)) &&
+                    (format.MediaType != RequestMediaType.Audiobook || AudiobookFormatPolicy.IsUsableForAutomaticAcquisition(option.Format)))
+                .ToArray();
+            var candidate = candidates.Length == 1 ? candidates[0] : null;
+            if (format.MediaType == RequestMediaType.Audiobook && candidates.Length > 0 &&
+                candidates.All(option => string.Equals(option.ProviderId, candidates[0].ProviderId, StringComparison.OrdinalIgnoreCase)))
+            {
+                var preference = await builtIn.GetNarrationPreferenceAsync(request.UserId, cancellationToken);
+                candidate = AudiobookCandidateSelector.Select(candidates, preference).Winner;
+            }
+
+            if (candidate is not null)
+            {
+                // Enabled built-in catalogs already resolve the requested work before returning an automatic option.
+                _builtInWinners.Add(format.Id, candidate with
+                {
+                    MatchBasis = candidate.MatchBasis ?? BookMatchBasis.StrictTitleAuthor,
+                    HasPlausibleTitle = true
+                });
+            }
+        }
+
+        public bool HasBuiltInWinner(Guid formatId) => _builtInWinners.ContainsKey(formatId);
+
+        public bool PrefersBuiltIn(RequestFormat format, FulfillmentOption external)
+        {
+            if (!_builtInWinners.TryGetValue(format.Id, out var builtInCopy))
+            {
+                return false;
+            }
+
+            var confidence = CandidateConfidence.Classify(builtInCopy).CompareTo(CandidateConfidence.Classify(external));
+            if (confidence != 0)
+            {
+                return confidence < 0;
+            }
+
+            // The catalog match does not expose a release parser's author score. Compare the title/author match tier
+            // above and the common release facts here.
+            var catalog = builtInCopy with { AuthorAffinity = null };
+            var provider = external with { AuthorAffinity = null };
+            return ReferenceEquals(ExternalCandidateRanker.Rank([catalog, provider], format.MediaType)[0], catalog);
+        }
+    }
+
+    private async Task<List<BuiltInLookup>> SearchBuiltInAsync(
+        BookRequest request, RequestFormat format, bool refreshLegacyReview,
+        CancellationToken searchDeadline, CancellationToken cancellationToken)
+    {
+        // Written once the pass knows whether it can act on them: a find that has to be deferred records nothing.
+        var lookups = new List<BuiltInLookup>();
+        foreach (var provider in providers)
+        {
+            var latestAttempt = await attempts.FindLatestForFormatAsync(
+                format.Id, provider.Id, cancellationToken);
+            // A pre-evidence review needs one immediate refresh even
+            // when its earlier lookup is inside the normal cooldown.
+            // A lookup the restricted-copy hold deferred is due again as soon as the hold ends, however it ends.
+            if (!refreshLegacyReview && HasRecentAttempt(latestAttempt, request) &&
+                !(restrictedGate is not null &&
+                  await restrictedGate.HoldHasEndedAsync(request, format, latestAttempt, cancellationToken)))
+            {
+                continue;
+            }
+
+            using var providerDeadline = CancellationTokenSource.CreateLinkedTokenSource(searchDeadline);
+            providerDeadline.CancelAfter(TimeSpan.FromMinutes(2));
+            try
+            {
+                providerDeadline.Token.ThrowIfCancellationRequested();
+                if (!await provider.IsReadyAsync(providerDeadline.Token))
+                {
+                    // A catalog still importing should not begin its retry cooldown on a lookup that never ran.
+                    continue;
+                }
+
+                var providerOptions = await provider.FindDirectAcquisitionsAsync(
+                    request.WorkId,
+                    format.MediaType,
+                    providerDeadline.Token);
+                var onlyExcludedAudiobookFormats = format.MediaType == RequestMediaType.Audiobook &&
+                                                   providerOptions.Count > 0 &&
+                                                   providerOptions.All(option =>
+                                                       !AudiobookFormatPolicy.IsUsableForAutomaticAcquisition(option.Format));
+                lookups.Add(new BuiltInLookup(new ProviderAttempt(
+                    request.Id, format.Id, provider.Id,
+                    providerOptions.Count == 0 || onlyExcludedAudiobookFormats
+                        ? ProviderAttemptOutcome.NoMatch
+                        : ProviderAttemptOutcome.CandidatesFound,
+                    providerOptions.Count == 0
+                        ? "No high-confidence automatic copy was found."
+                        : onlyExcludedAudiobookFormats
+                            ? "The provider reported only audiobook formats excluded from automatic acquisition."
+                        : DescribeProviderCandidates(providerOptions),
+                    clock.UtcNow,
+                    nextEligibleCheckAtUtc: null), providerOptions));
+            }
+            // Unreadable data counts too: left uncaught it ends the pass with nothing recorded, and a request never
+            // looked at sorts first, so the same one would end every later pass.
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
+                exception is HttpRequestException or OperationCanceledException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                lookups.Add(new BuiltInLookup(new ProviderAttempt(
+                    request.Id, format.Id, provider.Id, ProviderAttemptOutcome.Failed,
+                    DescribeProviderFailure(exception),
+                    clock.UtcNow,
+                    nextEligibleCheckAtUtc: null), []));
+            }
+        }
+
+        return lookups;
     }
 
     /// <summary>
@@ -710,6 +817,15 @@ public sealed class AutomaticRequestFulfillmentService(
                 request.QuestionKind is not { } kind || request.ReviewCandidates.Count != 1 || !request.ActiveRequesterIds.Any()) return false;
             var candidate = request.ReviewCandidates.Single();
             if ((await preferences.MissingAsync(request.ActiveRequesterIds, kind, candidate.Language, token)).Count != 0) return false;
+            // A saved preference starts a download without anyone looking, so it waits for the restricted-copy hold like
+            // any other automatic download. The question stays open and is accepted on the pass after the hold ends.
+            if (restrictedGate is not null &&
+                request.Formats.SingleOrDefault(candidateFormat => candidateFormat.Id == candidate.RequestFormatId) is { } questionFormat &&
+                await restrictedGate.EvaluateAsync(request, questionFormat, token) != RestrictedCopyGateDecision.Proceed)
+            {
+                return false;
+            }
+
             return await AcceptCandidateAsync(request, candidate.Id, null, null, false, "Accepted by your saved preferences.", token)
                 == PreferenceAmbiguityResolutionOutcome.Resolved;
         }, cancellationToken);
@@ -938,7 +1054,7 @@ public sealed class AutomaticRequestFulfillmentService(
     {
         HttpRequestException { StatusCode: { } statusCode } =>
             $"The automatic provider returned HTTP {(int)statusCode}; it will be tried again automatically.",
-        TaskCanceledException =>
+        OperationCanceledException =>
             "The automatic provider timed out; it will be tried again automatically.",
         _ => "The automatic provider could not be reached; it will be tried again automatically."
     };
