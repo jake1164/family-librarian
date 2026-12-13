@@ -107,11 +107,12 @@ public sealed class ProviderWithdrawalBrowserTests
                 await page.ScreenshotAsync(new() { Path = Path.Combine(shots, name + ".png"), FullPage = true });
         }
 
-        // Desktop: the line is there with its action, and a pending withdrawal is never an attention item.
+        // Desktop: the copy's own card says so and carries the action (the request page does not repeat it as a
+        // separate line), and a pending withdrawal is never an attention item.
         await page.GotoAsync(new Uri(baseAddress, $"/admin/requests/{request.Id}").ToString());
-        var line = page.Locator(".format-withdrawal-line");
+        var line = page.Locator("[data-copy-card]");
         await Assertions.Expect(line).ToBeVisibleAsync();
-        await Assertions.Expect(line.GetByText("A copy is being withdrawn", new() { Exact = false })).ToBeVisibleAsync();
+        await Assertions.Expect(line.GetByText("The source has not confirmed the withdrawal yet", new() { Exact = false })).ToBeVisibleAsync();
         await Assertions.Expect(line.GetByRole(AriaRole.Button, new() { Name = "Retry withdrawal now" })).ToBeVisibleAsync();
         await Assertions.Expect(page.Locator("[data-attention-reason]")).ToHaveCountAsync(0);
         await ShotAsync("withdrawal");
@@ -119,14 +120,14 @@ public sealed class ProviderWithdrawalBrowserTests
         // Phone: nothing overflows and the action is still reachable.
         await page.SetViewportSizeAsync(390, 844);
         await page.GotoAsync(new Uri(baseAddress, $"/admin/requests/{request.Id}").ToString());
-        await Assertions.Expect(page.Locator(".format-withdrawal-line")).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator("[data-copy-card]")).ToBeVisibleAsync();
         Assert.IsTrue(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth + 1"),
             "The request page must fit a phone viewport.");
         await ShotAsync("withdrawal-phone");
 
         // The action asks the host and leaves the line in place while the source is still unreachable.
         await page.GetByRole(AriaRole.Button, new() { Name = "Retry withdrawal now" }).ClickAsync();
-        await Assertions.Expect(page.Locator(".format-withdrawal-line")).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator("[data-copy-card]")).ToBeVisibleAsync();
         Assert.IsTrue(errors.IsEmpty, string.Join(Environment.NewLine, errors));
     }
 }
