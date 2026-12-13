@@ -933,10 +933,12 @@ internal static class AdminRequestEndpoints
         bool acknowledgeCompetingDownload = false,
         bool supervisedSearch = false)
     {
-        var result = await acquisitions.AcquireAndEvaluateAsync(
+        var (acquired, identityFailure) = await acquisitions.AcquireEvaluateAndVerifyAsync(
             requestId, formatId, providerId, providerResultId, cancellationToken, confirmLowConfidenceMatch,
             administratorInitiated: true, acknowledgeCompetingDownload: acknowledgeCompetingDownload,
             supervisedSearch: supervisedSearch);
+        var result = identityFailure is null ? acquired : ManualImportResult.Invalid(
+            $"The downloaded file was held for identity review. {identityFailure} Open Security scans to review it.");
 
         if (result.IsQuestionOrRefusalNotFailure)
         {
@@ -985,6 +987,8 @@ internal static class AdminRequestEndpoints
             new ManualImportResultResponse(result.AcquisitionJobId!.Value, result.MediaAssetId!.Value)),
         ManualImportOutcome.AcquisitionInProgress => Results.Accepted(
             value: new ManualAcquisitionInProgressResponse(result.ProviderAcquisitionJobId!.Value)),
+        ManualImportOutcome.Invalid when result.SearchAgain || result.BlockingJobId is not null =>
+            Results.Conflict(new { message = result.Error, result.SearchAgain, result.BlockingJobId }),
         ManualImportOutcome.DuplicateDetected or ManualImportOutcome.Deferred or ManualImportOutcome.PolicyBlocked =>
             Results.Conflict(new { message = result.Error }),
         ManualImportOutcome.LowConfidenceMatchConfirmationRequired => Results.Conflict(

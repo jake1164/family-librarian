@@ -360,6 +360,11 @@ public sealed class ProviderAcquisitionJob
 
     public bool IsWithdrawalPending => WithdrawalState == ProviderJobWithdrawalState.Pending;
 
+    public bool CanCancelAutomaticDownload =>
+        IsAutomaticAcquisition && ProviderJobId is not null && LocalAcquisitionJobId is null &&
+        !IsPartSetMember && FormatHold == ProviderJobFormatHold.None && WithdrawalState == ProviderJobWithdrawalState.None &&
+        LifecycleState is ProviderAcquisitionJobLifecycleState.Queued or ProviderAcquisitionJobLifecycleState.Running;
+
     /// <summary>The provider named this job in response to withdrawal by idempotency key.</summary>
     public bool WithdrawalReceiptRecovered { get; private set; }
 

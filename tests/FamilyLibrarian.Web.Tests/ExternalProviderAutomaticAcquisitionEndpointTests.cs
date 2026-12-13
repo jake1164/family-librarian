@@ -1,13 +1,17 @@
+using System.Net;
 using System.Net.Http.Json;
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Providers;
+using FamilyLibrarian.Application.Requests;
+using FamilyLibrarian.Application.Security;
 using FamilyLibrarian.Contracts.Acquisition;
 using FamilyLibrarian.Contracts.Catalog;
 using FamilyLibrarian.Contracts.Providers;
 using FamilyLibrarian.Contracts.Requests;
 using FamilyLibrarian.Domain.Acquisition;
+using FamilyLibrarian.Domain.Audit;
 using FamilyLibrarian.Domain.Requests;
 using FamilyLibrarian.Infrastructure.Persistence;
 using FamilyLibrarian.Web.Tests.Harness;
@@ -741,7 +745,7 @@ public sealed class ExternalProviderProvenanceEndpointTests
 {
     private sealed record Outcome(
         IReadOnlyList<MediaAsset> Assets, IReadOnlyList<string> AttestationCodes, int SubmitCalls, int JobCount,
-        Guid AdminUserId, IReadOnlyList<MediaAsset> AssetsBeforeOverride);
+        Guid AdminUserId, IReadOnlyList<MediaAsset> AssetsBeforeOverride, bool HasDueProviderJob);
 
     private sealed class MutableClock(DateTimeOffset start) : IClock
     {
@@ -774,7 +778,7 @@ public sealed class ExternalProviderProvenanceEndpointTests
     /// </summary>
     private static async Task<Outcome> RunAsync(
         string providerId, string outputTitle, int rounds, bool advanceClock, string outputFormat = "epub",
-        bool overrideHeld = false, params string[] extraBuiltInIds)
+        bool overrideHeld = false, bool recoverReleasedJob = false, params string[] extraBuiltInIds)
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         var providerClient = new FakeHobbitExternalProviderClient { ProviderId = providerId, OutputTitle = outputTitle, OutputFormat = outputFormat };
@@ -820,6 +824,22 @@ public sealed class ExternalProviderProvenanceEndpointTests
                 await scope.ServiceProvider.GetRequiredService<ExternalProviderRecheckService>().ProcessDueAsync(CancellationToken.None);
             }
 
+            if (round == 0 && recoverReleasedJob)
+            {
+                await StageAndVerifyBeforeRestartAsync(factory, request.Id, formatId, clock.UtcNow);
+                providerClient.Released = true;
+                var approvalsPath = $"/api/v1/admin/requests/{request.Id}/approvals";
+                var approvals = await admin.GetFromJsonAsync<ProviderApprovalsResponse>(approvalsPath);
+                var blocker = approvals!.Copies!.Single();
+                Assert.IsTrue(blocker.CanReconcile, "The earlier ordinary download is visible and actionable.");
+                Assert.AreEqual("Closed", blocker.Alternatives);
+                using var wrongRequest = await admin.PostAsync(
+                    $"/api/v1/admin/requests/{Guid.NewGuid()}/approvals/{blocker.JobId}/reconcile", null);
+                Assert.AreEqual(HttpStatusCode.Conflict, wrongRequest.StatusCode);
+                using var reconcile = await admin.PostAsync($"{approvalsPath}/{blocker.JobId}/reconcile", null);
+                Assert.AreEqual(HttpStatusCode.Accepted, reconcile.StatusCode);
+            }
+
             await using (var scope = factory.Services.CreateAsyncScope())
             {
                 await scope.ServiceProvider.GetRequiredService<AcquisitionJobPollingService>().ProcessDueAsync(CancellationToken.None);
@@ -861,8 +881,41 @@ public sealed class ExternalProviderProvenanceEndpointTests
             .Where(item => assetIds.Contains(item.MediaAssetId) && item.Dimension == FamilyLibrarian.Domain.Evidence.EvidenceDimension.IdentityAttestation)
             .Select(item => item.Code).ToListAsync();
         var adminId = await database.Users.Where(user => user.Email == FamilyLibrarianAppFactory.AdminEmail).Select(user => user.Id).SingleAsync();
-        var jobs = await database.ProviderAcquisitionJobs.CountAsync(job => job.RequestFormatId == formatId);
-        return new Outcome(assets, attestations, providerClient.SubmitCalls, jobs, adminId, before);
+        var jobs = await database.ProviderAcquisitionJobs.Where(job => job.RequestFormatId == formatId)
+            .Select(job => job.NextPollAtUtc).ToListAsync();
+        return new Outcome(assets, attestations, providerClient.SubmitCalls, jobs.Count, adminId, before,
+            jobs.Any(nextPoll => nextPoll is not null));
+    }
+
+    private static async Task StageAndVerifyBeforeRestartAsync(
+        FamilyLibrarianAppFactory factory, Guid requestId, Guid formatId, DateTimeOffset now)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = services.GetRequiredService<AppDbContext>();
+        var job = await database.ProviderAcquisitionJobs.Include(candidate => candidate.Outputs)
+            .SingleAsync(candidate => candidate.RequestFormatId == formatId);
+        var request = await services.GetRequiredService<IRequestRepository>().FindRequestForAdminAsync(requestId, CancellationToken.None);
+        Assert.IsNotNull(request);
+        var format = request.Formats.Single(candidate => candidate.Id == formatId);
+        job.AddOutput("primary", ProviderOutputKind.File, "primary", "the-hobbit.epub", "application/epub+zip",
+            null, null, null, null, null, now);
+        var staged = await services.GetRequiredService<AcquisitionStagingService>().StageExternalBundleAsync(
+            request, format, GetFileAsync(), job.ProviderId, AuditActions.ExternalProviderAcquisitionStaged, job, CancellationToken.None);
+        Assert.AreEqual(ManualImportOutcome.Success, staged.Outcome);
+        var assetId = staged.MediaAssetIds.Single();
+        await services.GetRequiredService<AutomatedSecurityPipeline>().EvaluateAsync(assetId, CancellationToken.None);
+        Assert.AreEqual(MediaAssetStorageState.Unmatched, (await database.MediaAssets.SingleAsync(asset => asset.Id == assetId)).StorageState);
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Running, job.LifecycleState);
+        job.Reschedule(now.AddHours(1), now);
+        await database.SaveChangesAsync();
+
+        async IAsyncEnumerable<DirectAcquisitionFile> GetFileAsync()
+        {
+            var provider = services.GetRequiredService<IExternalProviderClient>();
+            var artifact = await provider.GetOutputAsync("", null, job.ProviderJobId!, "primary", CancellationToken.None);
+            yield return new DirectAcquisitionFile(artifact.Content, artifact.Filename, "primary");
+        }
     }
 
     [TestMethod]
@@ -922,16 +975,21 @@ public sealed class ExternalProviderProvenanceEndpointTests
     }
 
     [TestMethod]
-    public async Task AnIdentityHoldNeverCausesTheSameCandidateToBeFetchedAgainNoMatterHowMuchTimePasses()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AnIdentityHoldNeverCausesTheSameCandidateToBeFetchedAgainNoMatterHowMuchTimePasses(bool recoverReleasedJob)
     {
         // The delivered file is a different book than the search promised: an existing identity hold.
-        var outcome = await RunAsync("identifier-match-external", "A Completely Different Book", rounds: 4, advanceClock: true);
+        var outcome = await RunAsync("identifier-match-external", "A Completely Different Book", rounds: 4, advanceClock: true,
+            recoverReleasedJob: recoverReleasedJob);
 
         var asset = outcome.Assets.Single();
         Assert.AreEqual(MediaAssetStorageState.Unmatched, asset.StorageState, "Precondition: the file is held for identity review.");
         Assert.AreEqual("identity.hold.content_contradicted", asset.IdentityHoldCode);
         Assert.AreEqual(1, outcome.SubmitCalls, "The held candidate must not be submitted again by any automatic loop.");
         Assert.AreEqual(1, outcome.JobCount, "No second provider job may be created for the same format.");
+        Assert.IsFalse(outcome.HasDueProviderJob, "The identity-held copy must no longer hold the format or poll the provider.");
+        Assert.IsNotNull(asset.RuledOutAtUtc, "The saved identity verdict must count toward the automatic retry decision.");
     }
 }
 
@@ -957,6 +1015,7 @@ file sealed class FakeHobbitExternalProviderClient : IExternalProviderClient
     public string OutputTitle { get; init; } = "The Hobbit";
 
     public int SubmitCalls { get; private set; }
+    public bool Released { get; set; }
 
     /// <summary>"epub" (verifiable) or "mobi" (a format with no content verifier).</summary>
     public string OutputFormat { get; init; } = "epub";
@@ -1018,6 +1077,7 @@ file sealed class FakeHobbitExternalProviderClient : IExternalProviderClient
 
     public Task<ExternalProviderJobStatus> GetAcquireStatusAsync(
         string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>
+        Released ? throw new HttpRequestException("Released job.", null, HttpStatusCode.NotFound) :
         Task.FromResult(new ExternalProviderJobStatus(
             jobId, ProviderAcquisitionJobLifecycleState.Completed, Phase: null, Interaction: null, Progress: null,
             Error: null, PollAfterSeconds: null));

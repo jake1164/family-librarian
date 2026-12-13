@@ -81,16 +81,33 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         }
 
         await Assertions.Expect(copies.GetByText(BookTitle).First).ToBeVisibleAsync(new() { Timeout = 30_000 });
-        Assert.IsFalse(await page.GetByRole(AriaRole.Heading, new() { Name = "Approval", Exact = true }).IsVisibleAsync(),
+        Assert.IsFalse(await page.GetByRole(AriaRole.Heading, new() { Name = "Acquisition and approval", Exact = true }).IsVisibleAsync(),
             "Nothing is offered for approval until an administrator asks for the copy.");
 
         // Reviewing the copy and closing it again asks the source for nothing.
-        var approvalHeading = page.GetByRole(AriaRole.Heading, new() { Name = "Approval", Exact = true });
+        var approvalHeading = page.GetByRole(AriaRole.Heading, new() { Name = "Acquisition and approval", Exact = true });
         await copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }).ClickAsync();
         await Assertions.Expect(page.GetByText("That approves nothing and downloads nothing", new() { Exact = false }))
             .ToBeVisibleAsync();
         await page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }).ClickAsync();
         await Assertions.Expect(approvalHeading).ToBeHiddenAsync();
+
+        // A result can disappear between the search and the click. The recovery link should return to the same format.
+        const string directAcquisition = "**/direct-acquisitions/**";
+        await page.RouteAsync(directAcquisition, route => route.FulfillAsync(new()
+        {
+            Status = (int)HttpStatusCode.Conflict,
+            ContentType = "application/json",
+            Body = """{"message":"The selected result has changed.","searchAgain":true}"""
+        }));
+        await copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }).ClickAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "Get approval choices" }).ClickAsync();
+        await Assertions.Expect(page.GetByText("The selected result has changed.")).ToBeVisibleAsync();
+        await page.GetByRole(AriaRole.Link, new() { Name = "Go to search results" }).ClickAsync();
+        await Assertions.Expect(page.Locator("[id^=supervised-]").Filter(new() { HasText = BookTitle }).Last)
+            .ToBeInViewportAsync();
+        await page.UnrouteAsync(directAcquisition);
+        await page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }).ClickAsync();
 
         // 1. Ask for its choices, close them, and reopen the page: the same job is waiting and nothing is approved.
         await RequestChoicesAsync(page, copies);

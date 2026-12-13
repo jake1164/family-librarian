@@ -21,9 +21,12 @@ public sealed class MediaAssetQueueService(
     ISecurityEvaluationRepository security,
     IArtifactEvidenceStore? artifactEvidence = null)
 {
-    public async Task<IReadOnlyList<MediaAssetQueueEntry>> ListAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<MediaAssetQueueEntry>> ListAsync(CancellationToken cancellationToken, Guid? requestId = null)
     {
         var assets = await acquisition.ListActiveAsync(cancellationToken);
+        if (requestId is { } id)
+            assets = assets.Where(asset => asset.RequestId == id).ToArray();
+
         return await AddLatestEvaluationsAsync(assets, cancellationToken);
     }
 

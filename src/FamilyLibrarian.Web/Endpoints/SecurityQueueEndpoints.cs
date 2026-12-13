@@ -53,12 +53,13 @@ internal static class SecurityQueueEndpoints
     }
 
     private static async Task<IResult> ListMediaAssetsAsync(
+        Guid? requestId,
         MediaAssetQueueService queue,
         ISemanticFindingStore semanticFindings,
         FamilyLibrarian.Application.Storage.MaintenanceSettingsService maintenance,
         CancellationToken cancellationToken)
     {
-        var entries = await queue.ListAsync(cancellationToken);
+        var entries = await queue.ListAsync(cancellationToken, requestId);
         var findings = await LoadFindingsAsync(semanticFindings, entries, cancellationToken);
         var (retention, _, _) = await maintenance.EffectiveAsync(cancellationToken);
         return Results.Ok(new MediaAssetAdminListResponse(entries.Select(entry => ToMediaAssetAdminResponse(entry, findings, retention)).ToArray()));

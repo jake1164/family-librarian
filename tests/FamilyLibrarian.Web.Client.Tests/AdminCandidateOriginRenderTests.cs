@@ -34,8 +34,7 @@ public sealed class AdminCandidateOriginRenderTests
         StringAssert.Contains(html, "&lt;script&gt;origin&lt;/script&gt; &amp; indexer");
         Assert.IsFalse(html.Contains("<script>", StringComparison.Ordinal));
         StringAssert.Contains(html, "record c_123");
-        StringAssert.Contains(html, "text-decoration: underline");
-        StringAssert.Contains(html, "var(--mud-palette-primary)");
+        StringAssert.Contains(html, "class=\"source-inspection-link\"");
         StringAssert.Contains(html, "target=\"_blank\"");
         StringAssert.Contains(html, "rel=\"noopener noreferrer\"");
     }

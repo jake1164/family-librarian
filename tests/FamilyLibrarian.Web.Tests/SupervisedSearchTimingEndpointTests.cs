@@ -515,9 +515,8 @@ public sealed class SupervisedSearchDisagreeingSourcesEndpointTests
 }
 
 /// <summary>
-/// A built-in source's copy that is held because it is not the requested book is recorded as acquired (a known,
-/// separately tracked defect; a damaged file is correctly recorded as a failure). Neither may fulfil the request, hold
-/// a supervised search back, or get in the way of an approval.
+/// A built-in source's copy that fails identity or file checks goes to review. Neither failure may fulfil the request,
+/// hold a supervised search back, or get in the way of an approval.
 /// </summary>
 [TestClass]
 public sealed class BuiltInFailedCopyEndpointTests
@@ -541,11 +540,10 @@ public sealed class BuiltInFailedCopyEndpointTests
 
         await scenario.BuiltInPassAsync();
 
-        // The defect for a wrong book, recorded so that a fix has to change this test; a damaged file is a plain failure.
         var attempts = await rig.Harness.ReadAsync(database => database.ProviderAttempts.AsNoTracking()
             .Where(attempt => attempt.ProviderId == "scripted-built-in").Select(attempt => attempt.Outcome).ToListAsync());
-        CollectionAssert.Contains(attempts, wrongBook ? ProviderAttemptOutcome.Acquired : ProviderAttemptOutcome.Failed);
-        if (!wrongBook) CollectionAssert.DoesNotContain(attempts, ProviderAttemptOutcome.Acquired);
+        CollectionAssert.Contains(attempts, ProviderAttemptOutcome.Failed);
+        CollectionAssert.DoesNotContain(attempts, ProviderAttemptOutcome.Acquired);
         // It fulfils nothing.
         var state = await rig.Harness.ReadAsync(async database => (
             (await database.BookRequests.SingleAsync()).Status,
@@ -553,9 +551,19 @@ public sealed class BuiltInFailedCopyEndpointTests
             await database.MediaAssets.CountAsync(asset =>
                 asset.StorageState != MediaAssetStorageState.Unmatched && asset.StorageState != MediaAssetStorageState.Rejected &&
                 asset.StorageState != MediaAssetStorageState.Destroyed)));
-        Assert.AreEqual(wrongBook ? RequestStatus.PendingAcquisition : RequestStatus.NeedsReview, state.Item1);
+        Assert.AreEqual(RequestStatus.NeedsReview, state.Item1);
         Assert.AreEqual(RequestFormatStatus.Requested, state.Item2);
         Assert.AreEqual(0, state.Item3, "No usable copy exists.");
+        if (wrongBook)
+        {
+            var held = await rig.Harness.ReadAsync(async database =>
+            {
+                var request = await database.BookRequests.Include(item => item.DeclinedCandidates).SingleAsync();
+                return (await database.MediaAssets.CountAsync(asset => asset.StorageState == MediaAssetStorageState.Unmatched),
+                    request.CountAutomaticCandidateFailures(scenario.Request.Formats.Single().FormatId, builtIn.Id));
+            });
+            Assert.AreEqual((1, 1), held, "Retain the held file and skip the same result on the next automatic search.");
+        }
         // It does not hold a supervised search back.
         await scenario.AssertSearchedNowAsync();
 

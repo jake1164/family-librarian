@@ -97,12 +97,15 @@ public sealed class DirectAcquisitionSecurityService(
         SearchVariantRef? searchVariant = null,
         PeerSizeEvidence? peerSizeEvidence = null,
         SemanticAssessment.CandidateTriageAuthorization? triageAuthorization = null,
-        bool allowAdditionalCopy = false)
+        bool allowAdditionalCopy = false,
+        bool administratorInitiated = false,
+        bool acknowledgeCompetingDownload = false,
+        bool supervisedSearch = false)
     {
         var result = await AcquireAndEvaluateAsync(
             requestId, requestFormatId, providerId, providerResultId, cancellationToken,
             confirmLowConfidenceMatch, allowDownloadTimeDrmValidation, isAutomaticAcquisition, searchVariant, peerSizeEvidence, triageAuthorization,
-            allowAdditionalCopy);
+            allowAdditionalCopy, administratorInitiated, acknowledgeCompetingDownload, supervisedSearch);
 
         if (result.Outcome != ManualImportOutcome.Success || assets is null)
         {

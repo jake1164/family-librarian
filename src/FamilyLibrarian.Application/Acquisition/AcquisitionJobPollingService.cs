@@ -49,6 +49,23 @@ public sealed class AcquisitionJobPollingService(
 
     private static string FormatBytes(long bytes) => Formatting.BinarySize.Format(bytes);
 
+    /// <summary>Advances the next local check of an existing, durably staged copy.</summary>
+    public async Task<bool> ScheduleStagedRecoveryAsync(Guid requestId, Guid jobId, CancellationToken cancellationToken)
+    {
+        using var reservation = await ProviderJobCommandLock.AcquireAsync(jobId, cancellationToken);
+        if (await jobs.FindAsync(jobId, cancellationToken) is not { } job ||
+            job.RequestId != requestId || job.NextPollAtUtc is null || job.IsWithdrawalPending ||
+            job.LocalAcquisitionJobId is null || !job.Outputs.Any(output => output.MediaAssetId.HasValue))
+        {
+            return false;
+        }
+
+        var now = clock.UtcNow;
+        job.Reschedule(now, now);
+        await jobs.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<int> ProcessDueAsync(CancellationToken cancellationToken)
     {
         var due = await jobs.ListDueForPollAsync(clock.UtcNow, BatchSize, cancellationToken);
@@ -137,6 +154,19 @@ public sealed class AcquisitionJobPollingService(
             }
 
             return;
+        }
+
+        // A provider may forget the job after DELETE. Staging commits the local job and its output links
+        // together, so finish that handoff before polling, retrying a submission, or timing out the transfer.
+        if (job.LocalAcquisitionJobId is not null)
+        {
+            var stagedAssetIds = job.Outputs.Where(output => output.MediaAssetId.HasValue)
+                .Select(output => output.MediaAssetId!.Value).ToArray();
+            if (stagedAssetIds.Length > 0)
+            {
+                await FinishStagedOutputsAsync(job, stagedAssetIds, phase: null, wasWaitingForInteraction, cancellationToken);
+                return;
+            }
         }
 
         if (HasOutlivedItsTimeLimit(job) is { } limit)
@@ -509,33 +539,6 @@ public sealed class AcquisitionJobPollingService(
             return;
         }
 
-        // Staging persists the local job ID and every output-to-asset link in
-        // the same database save. If the process stopped after staging or
-        // remote DELETE, resume from those durable links without asking the
-        // provider for an output list that may already have been purged.
-        var alreadyStagedAssetIds = job.Outputs.Where(output => output.MediaAssetId.HasValue)
-            .Select(output => output.MediaAssetId!.Value).ToArray();
-        if (job.LocalAcquisitionJobId is not null && alreadyStagedAssetIds.Length > 0)
-        {
-            if (!await client.TryDeleteAcquireAsync(provider.BaseUrl, apiKey, job.ProviderJobId!, cancellationToken))
-            {
-                Reschedule(job, TimeSpan.FromMinutes(5));
-                await jobs.SaveChangesAsync(cancellationToken);
-                return;
-            }
-
-            await EvaluateJobAssetsAsync(job, alreadyStagedAssetIds, cancellationToken);
-            if (job.LifecycleState == ProviderAcquisitionJobLifecycleState.Failed)
-                return;
-            job.ApplyStatus(status.State, status.Phase, null, null, null, null, null, null, null, null, null,
-                nextPollAtUtc: null, clock.UtcNow);
-            await jobs.SaveChangesAsync(cancellationToken);
-            if (wasWaitingForInteraction)
-                await audit.WriteAsync(AuditActions.ProviderInteractionCompleted, AuditSubjectTypes.ProviderInteraction,
-                    job.Id.ToString(), new { job.Id, job.RequestId, job.RequestFormatId, job.ProviderId }, cancellationToken);
-            return;
-        }
-
         IReadOnlyList<ExternalProviderOutput> outputs;
         try
         {
@@ -732,19 +735,19 @@ public sealed class AcquisitionJobPollingService(
             return;
         }
 
-        if (!await client.TryDeleteAcquireAsync(provider.BaseUrl, apiKey, job.ProviderJobId!, cancellationToken))
-        {
-            Reschedule(job, TimeSpan.FromMinutes(5));
-            await jobs.SaveChangesAsync(cancellationToken);
-            return;
-        }
+        await FinishStagedOutputsAsync(job, stageResult.MediaAssetIds, status.Phase, wasWaitingForInteraction, cancellationToken);
+    }
 
-        var judged = await EvaluateJobAssetsAsync(job, stageResult.MediaAssetIds, cancellationToken);
+    private async Task FinishStagedOutputsAsync(
+        ProviderAcquisitionJob job, IReadOnlyList<Guid> assetIds, string? phase, bool wasWaitingForInteraction,
+        CancellationToken cancellationToken)
+    {
+        var judged = await EvaluateJobAssetsAsync(job, assetIds, cancellationToken);
         if (job.LifecycleState == ProviderAcquisitionJobLifecycleState.Failed)
             return;
 
         job.ApplyStatus(
-            status.State, status.Phase, null, null, null, null, null, null, null, null, null,
+            ProviderAcquisitionJobLifecycleState.Completed, phase, null, null, null, null, null, null, null, null, null,
             nextPollAtUtc: null, clock.UtcNow);
         await jobs.SaveChangesAsync(cancellationToken);
 
@@ -806,13 +809,11 @@ public sealed class AcquisitionJobPollingService(
                 new { job.Id, job.RequestId, job.RequestFormatId, job.ProviderId }, cancellationToken);
         }
 
+        // The local outcome is durable before cleanup. If cleanup fails, the provider's retention still applies.
+        await ReleaseAtProviderAsync(job, cancellationToken);
     }
 
-    /// <summary>
-    /// Releases a failed job at the provider (protocol v2 DELETE), best effort. Only completed jobs used to be released,
-    /// so every failed download's files stayed on the provider's disk: on the lab, all four leftover folders (3.3 GB)
-    /// belonged to failed jobs. A failure here leaves the provider's own retention to clean up.
-    /// </summary>
+    /// <summary>Releases a settled provider job after the local outcome is recorded.</summary>
     private async Task ReleaseAtProviderAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)
     {
         if (job.ProviderJobId is not { } providerJobId)

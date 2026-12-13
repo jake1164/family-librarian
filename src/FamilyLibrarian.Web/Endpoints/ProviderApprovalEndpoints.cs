@@ -24,6 +24,7 @@ internal static class ProviderApprovalEndpoints
         approvals.MapGet("/{requestId:guid}/approvals", GetAsync);
         approvals.MapPost("/provider-interactions/{jobId:guid}/approve", ApproveAsync);
         approvals.MapPost("/provider-interactions/{jobId:guid}/check", CheckAsync);
+        approvals.MapPost("/{requestId:guid}/approvals/{jobId:guid}/reconcile", ReconcileAsync);
 
         return app;
     }
@@ -71,6 +72,12 @@ internal static class ProviderApprovalEndpoints
         };
     }
 
+    private static async Task<IResult> ReconcileAsync(
+        Guid requestId, Guid jobId, AcquisitionJobPollingService polling, CancellationToken cancellationToken) =>
+        await polling.ScheduleStagedRecoveryAsync(requestId, jobId, cancellationToken)
+            ? Results.Accepted()
+            : Results.Conflict(new { message = "This copy no longer needs recovery. Check its current status." });
+
     private static ProviderApprovalsResponse ToResponse(ProviderApprovalSummary summary, ProviderBrowserLinks links) => new(
         [.. summary.Approvals.Select(view => ToResponse(view, links))],
         [.. summary.History.Select(record => new ProviderApprovalEventResponse(
@@ -97,7 +104,7 @@ internal static class ProviderApprovalEndpoints
             copy.Stage.Alternatives.ToString(), copy.Stage.CanCancel, copy.Stage.CanRetryWithdrawal,
             copy.ProgressPercent, copy.BytesCompleted, copy.BytesTotal, copy.ApprovedAtUtc, copy.LastCheckedAtUtc,
             copy.NextCheckAtUtc, Text(copy.ObservedCost), copy.ObservedCostAtUtc, copy.Stage.DeliveryUri?.ToString(),
-            Text(copy.HoldMessage), copy.HoldSinceUtc, copy.WithdrawalTriedAtUtc);
+            Text(copy.HoldMessage), copy.HoldSinceUtc, copy.WithdrawalTriedAtUtc, copy.Stage.CanReconcile);
     }
 
     private static ProviderApprovalResponse ToResponse(ProviderApprovalView view, ProviderBrowserLinks links)

@@ -101,7 +101,8 @@ public sealed class ProviderApprovalService(
     {
         var withEvents = history.Select(record => record.ProviderAcquisitionJobId).ToHashSet();
         var chosen = ProviderCopyCards.Select(
-            all.Where(job => ProviderCopyCards.IsApprovalCopy(job, withEvents.Contains(job.Id))));
+            all.Where(job => job.NextPollAtUtc is not null || job.LocalAcquisitionJobId is not null ||
+                ProviderCopyCards.IsApprovalCopy(job, withEvents.Contains(job.Id))));
         if (chosen.Count == 0 || await requests.FindAdminViewAsync(requestId, cancellationToken) is not { } request)
         {
             return [];

@@ -363,7 +363,7 @@ public sealed class ExternalProviderVariantNotFoundAnywhereEndpointTests
             WebTestFixture.Require(_fixture), client, "variant-missing-source", directResultId: "ghost");
 
         Assert.AreEqual(ManualImportOutcome.Invalid, outcome.Direct!.Outcome);
-        Assert.AreEqual("That option is no longer available.", outcome.Direct.Error);
+        Assert.AreEqual("The provider did not return this copy in its latest results. Search again and choose a current result.", outcome.Direct.Error);
         Assert.IsEmpty(client.SubmittedCandidates);
         // Base, other ISBN, series + position, then the one author spelling this work plans ("Tolkien, J. R. R.").
         CollectionAssert.AreEqual(

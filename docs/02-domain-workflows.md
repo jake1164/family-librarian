@@ -894,6 +894,23 @@ is not yet known keeps its hold until the source says. If the source withdraws a
 approval but keeps the job waiting, the format is released and the job offers a
 new approval.
 
+Once Family Librarian has staged a provider's output, a later pass can finish
+the acquisition from the saved file records even if the provider has released
+the job. Family Librarian preserves a failed identity check and records the
+automatic attempt's outcome before asking the provider to clean up. A cleanup
+failure leaves the provider's retention policy in effect.
+
+On an administrator's request page, a stale selection links back to that
+format's search results. Search again and review the exact current candidate.
+When an acquisition blocks the selection, open the blocking acquisition to
+see its state and available actions. For an ordinary download that can still
+be cancelled, use **Cancel this copy** and wait for withdrawal to settle. For
+a received copy that still has an open job, **Finish checking saved copy**
+schedules local recovery from that file and its saved records. **Review files
+for this request** opens the security evidence and actions for a held file.
+An unmatched copy stays held while another copy can be chosen once the local
+job is settled.
+
 Administrators are told, in the existing notification tray and only at these
 moments: a supervised search found a copy; an approval ended or no longer
 applies; an approval was given while another copy of the format was already
@@ -1420,6 +1437,14 @@ administrator sees the source name and record number, neutral media facts such
 as format, size, and track count, and—where the provider supplies one or a
 built-in catalogue has a stable public record—a link to the corresponding
 browser page before choosing an acquisition.
+
+The administrator's request page also lists the ordinary acquisition options
+for each open format. Project Gutenberg and LibriVox options show the exact
+public record when the source supplies one. If a built-in download fails the
+identity check, Provider activity records the failure, the file stays held for
+review, and the same result is skipped on subsequent automatic searches. Use
+**Review files for this request** to inspect the hold, or **Return to queue** to
+try available alternatives.
 
 For the built-in Gutenberg source's **ebook** path, the administrator also sees
 the actual automatic-selection evidence. Download counts are a narrow,

@@ -39,6 +39,14 @@ public sealed class ProviderApprovalApiClient(HttpClient httpClient, Antiforgery
     public Task<ProviderApprovalOutcome> CheckAsync(Guid jobId, CancellationToken cancellationToken = default) =>
         SendAsync(jobId, "check", null, cancellationToken);
 
+    public async Task<bool> ReconcileAsync(Guid requestId, Guid jobId, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{BasePath}/{requestId}/approvals/{jobId}/reconcile");
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        return response.StatusCode == HttpStatusCode.Accepted;
+    }
+
     private async Task<ProviderApprovalOutcome> SendAsync(
         Guid jobId, string action, HttpContent? content, CancellationToken cancellationToken)
     {

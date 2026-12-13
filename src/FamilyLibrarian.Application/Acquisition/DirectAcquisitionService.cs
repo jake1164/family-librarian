@@ -374,7 +374,8 @@ public sealed class DirectAcquisitionService(
 
         if (externalOption is null)
         {
-            return ManualImportResult.Invalid("That option is no longer available.");
+            return ManualImportResult.Invalid("The provider did not return this copy in its latest results. Search again and choose a current result.")
+                with { SearchAgain = true };
         }
 
         // The source said this copy may not be acquired at all. Checked against the freshly derived option, so it holds
@@ -530,10 +531,11 @@ public sealed class DirectAcquisitionService(
         // Different numbered members of this same validated set may run
         // together. A competing copy or another set must wait for current work.
         // A job waiting on a person must still allow another source to help.
-        if (activeJobs.Any(active => active.LifecycleState != ProviderAcquisitionJobLifecycleState.Waiting &&
+        if (activeJobs.FirstOrDefault(active => active.LifecycleState != ProviderAcquisitionJobLifecycleState.Waiting &&
                 (partSet is null || active.PartSetId != partSet.SetId ||
-                 active.ExternalProviderId != externalProvider.Id || active.PartNumber == partSet.Number)))
-            return ManualImportResult.Invalid("An acquisition is already in progress for that format. Wait for it to finish or cancel it before choosing another copy.");
+                 active.ExternalProviderId != externalProvider.Id || active.PartNumber == partSet.Number)) is { } blocking)
+            return ManualImportResult.Invalid("Family Librarian is still tracking an earlier acquisition for this format. Open it to see its status and recovery options.")
+                with { BlockingJobId = blocking.Id };
 
         if (!await admission.TryResumeAsync(format, cancellationToken))
         {
@@ -583,10 +585,7 @@ public sealed class DirectAcquisitionService(
             job.AssignToPartSet(partSet.SetId, partSet.Number, partSet.Total);
         }
 
-        if (externalOption.RequiresApproval)
-        {
-            job.RecordReviewedRelease(ProviderCopyRelease.From(externalOption, now).Serialize());
-        }
+        job.RecordReviewedRelease(ProviderCopyRelease.From(externalOption, now).Serialize());
 
         if (isAutomaticAcquisition && partSet is null && peerSizeEvidence is { } peers)
             job.SetPeerSizeEvidence(peers.MedianSizeBytes, peers.Count);

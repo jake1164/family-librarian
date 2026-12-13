@@ -7,6 +7,7 @@ using FamilyLibrarian.Contracts.Catalog;
 using FamilyLibrarian.Contracts.Policy;
 using FamilyLibrarian.Domain.Policy;
 using FamilyLibrarian.Domain.Requests;
+using FamilyLibrarian.Infrastructure.Providers;
 using FamilyLibrarian.Web.Tests.Harness;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -80,6 +81,37 @@ public sealed class WorkFulfillmentOptionsEndpointTests
         Assert.IsNotNull(response);
         Assert.AreEqual(0, response.Ebook.Count);
         Assert.AreEqual(0, response.Audiobook.Count);
+    }
+
+    [TestMethod]
+    public async Task OnlyAdminsCanInspectEachPublicDomainRecordFromTheWorkOptionsEndpoint()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        await using var factory = new FamilyLibrarianAppFactory(fixture.ConnectionString, services =>
+        {
+            services.RemoveAll<IDirectAcquisitionProvider>();
+            services.AddSingleton<IDirectAcquisitionProvider, PublicDomainEditions>();
+        });
+        using var admin = factory.CreateClient();
+        await SignInAsync(admin, FamilyLibrarianAppFactory.AdminEmail, FamilyLibrarianAppFactory.AdminPassword);
+        admin.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, await WebTestFixture.GetAntiforgeryTokenAsync(admin));
+        using var reader = factory.CreateClient();
+        await SignInAsync(reader, WebTestFixture.UserEmail, WebTestFixture.UserPassword);
+
+        var workId = await ResolveHobbitWorkIdAsync(admin);
+        var path = $"/api/v1/catalog/works/{workId}/fulfillment-options";
+        var adminOptions = await admin.GetFromJsonAsync<WorkFulfillmentOptionsResponse>(path);
+        var readerOptions = await reader.GetFromJsonAsync<WorkFulfillmentOptionsResponse>(path);
+
+        Assert.IsNotNull(adminOptions);
+        Assert.IsNotNull(readerOptions);
+        Assert.HasCount(2, adminOptions.Ebook);
+        Assert.HasCount(2, readerOptions.Ebook);
+        Assert.AreEqual("Fixture edition 1", adminOptions.Ebook[0].CandidateTitle);
+        Assert.AreEqual("epub", adminOptions.Ebook[0].CandidateFormat);
+        Assert.AreEqual("https://www.gutenberg.org/ebooks/1", adminOptions.Ebook[0].AdminInspectionUri);
+        Assert.AreEqual("https://www.gutenberg.org/ebooks/2", adminOptions.Ebook[1].AdminInspectionUri);
+        Assert.IsTrue(readerOptions.Ebook.All(option => option.AdminInspectionUri is null && option.CandidateTitle is null));
     }
 
     [TestMethod]
@@ -228,5 +260,27 @@ public sealed class WorkFulfillmentOptionsEndpointTests
             FulfillmentOption fulfillmentOption,
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+    }
+
+    private sealed class PublicDomainEditions : IDirectAcquisitionProvider
+    {
+        public string Id => ProviderRegistry.GutenbergProviderId;
+
+        public Task<IReadOnlyList<FulfillmentOption>> FindDirectAcquisitionsAsync(
+            Guid workId, RequestMediaType mediaType, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<FulfillmentOption>>(mediaType == RequestMediaType.Ebook
+                ? [Edition(workId, "1"), Edition(workId, "2")] : []);
+
+        public Task<IReadOnlyList<FulfillmentOption>> FindDirectAcquisitionsAsync(
+            BookIdentity identity, RequestMediaType mediaType, CancellationToken cancellationToken) =>
+            FindDirectAcquisitionsAsync(Guid.Empty, mediaType, cancellationToken);
+
+        public Task<IReadOnlyList<DirectAcquisitionFile>> FetchAsync(
+            FulfillmentOption fulfillmentOption, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        private FulfillmentOption Edition(Guid workId, string id) => new(Id, id, workId, null,
+            RequestMediaType.Ebook, OptionKind.DirectAcquisition, AcquisitionMethod.DirectDownload,
+            "epub", "en", null, null, 0, null, FulfillmentOption.PublicDomainStatus, "none", null, null,
+            Title: $"Fixture edition {id}", AdminInspectionUri: new Uri($"https://www.gutenberg.org/ebooks/{id}"));
     }
 }

@@ -102,7 +102,7 @@ public sealed class ProviderInteractionService(
         }
 
         if (command == ProviderInteractionCommand.Cancel &&
-            (job.IsWithdrawalPending || job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting &&
+            (job.IsWithdrawalPending || job.CanCancelAutomaticDownload || job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting &&
                 (job.IsApprovalFlow || job.FormatHold != ProviderJobFormatHold.None)))
         {
             // Serialize the withdrawal intent with a competing format's last check before it starts.

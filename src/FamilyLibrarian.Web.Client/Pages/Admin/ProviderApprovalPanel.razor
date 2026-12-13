@@ -14,17 +14,29 @@
 {
     <MudPaper Outlined="true" Class="pa-4">
         <MudStack Spacing="3">
-            <MudText Typo="Typo.h6">Approval</MudText>
-            @if (Draft is not null || Cards.Count > 0)
+            <MudText Typo="Typo.h6">Acquisition and approval</MudText>
+            @if (Draft is not null || summary?.Approvals.Count > 0)
             {
                 <MudText Typo="Typo.body2">
-                    Nothing downloads until you approve it, and the source decides when it is allowed. Each statement
-                    below is the source's own, and nothing here changes what it says.
+                    A copy that requires approval waits for your decision. Its source determines when it can download.
                 </MudText>
             }
             @if (errorMessage is not null)
             {
                 <MudAlert Severity="@(unknownOutcome ? Severity.Warning : Severity.Error)" Dense="true">@errorMessage</MudAlert>
+                @if (Draft is { } failedDraft && searchAgain)
+                {
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="@ResultsLink(failedDraft.RequestFormatId)">
+                        Go to search results
+                    </MudButton>
+                }
+                @if (blockingJobId is { } blocker)
+                {
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@busy"
+                               OnClick="@(() => OpenBlockingCopyAsync(blocker))">
+                        Open blocking acquisition
+                    </MudButton>
+                }
             }
 
             @if (Draft is { } draft)
@@ -37,6 +49,8 @@
                                 <MediaTypeChip MediaType="@draft.MediaType" />
                             </MudStack>
                             <ProviderCopyFacts Release="@ReleaseOf(draft)" />
+                            <CandidateInspectionLink InspectionUri="@draft.Candidate.InspectionUri"
+                                                     InspectionRestricted="@draft.Candidate.InspectionRestricted" />
                             @if (draft.SearchedAtUtc is { } searched)
                             {
                                 <MudText Typo="Typo.caption">As listed @Local(searched).</MudText>
@@ -60,7 +74,7 @@
                                         @(waiting.IsCompeting ? "Start this copy as well" : "Request anyway")
                                     </MudButton>
                                 }
-                                else
+                                else if (!searchAgain && blockingJobId is null)
                                 {
                                     <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Primary" Disabled="@busy"
                                                OnClick="@(() => PrepareAsync(draft))">
@@ -277,6 +291,33 @@
                             }
 
                             <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
+                                @if (copy?.CanReconcile == true)
+                                {
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@busy"
+                                               OnClick="@(() => ReconcileAsync(card.JobId))">
+                                        Finish checking saved copy
+                                    </MudButton>
+                                }
+                                @if (copy?.Stage is "NeedsDecision" or "Validating" || copy?.ProgressCode == "SecurityCheckFailed")
+                                {
+                                    <MudButton Variant="Variant.Text" Size="Size.Small" Href="@($"admin/security?requestId={RequestId}")">
+                                        Review files for this request
+                                    </MudButton>
+                                }
+                                @if (copy is { Alternatives: ProviderCopyRules.Open, Stage: "NotUsed" or "Ended" or "Failed" or "Withdrawn" })
+                                {
+                                    <MudButton Variant="Variant.Text" Size="Size.Small" Href="@ResultsLink(copy.RequestFormatId)">
+                                        Go to search results
+                                    </MudButton>
+                                }
+                                @if (copy?.Stage == "PublishingFailed")
+                                {
+                                    <MudButton Variant="Variant.Text" Size="Size.Small" Href="admin/publishing">Open publishing activity</MudButton>
+                                }
+                                @if (copy?.Stage == "SourceActionNeeded")
+                                {
+                                    <MudButton Variant="Variant.Text" Size="Size.Small" Href="admin/provider-interactions">Open provider interactions</MudButton>
+                                }
                                 @if (approval?.Check is { Available: true })
                                 {
                                     <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@busy"
@@ -363,6 +404,8 @@
     private bool busy;
     private bool unknownOutcome;
     private string? errorMessage;
+    private bool searchAgain;
+    private Guid? blockingJobId;
 
     private IReadOnlyList<ProviderCopyResponse> Copies => summary?.Copies ?? [];
 
@@ -378,6 +421,10 @@
     {
         if (!ReferenceEquals(shownDraft, Draft))
         {
+            if (shownDraft is not null)
+            {
+                ClearError();
+            }
             shownDraft = Draft;
             draftConfirmation = null;
             focusDraft = Draft is not null;
@@ -402,7 +449,7 @@
             closedReviews.Clear();
             openedReviews.Clear();
             cardElements.Clear();
-            errorMessage = null;
+            ClearError();
         }
 
         loaded = (RequestId, Revision);
@@ -469,14 +516,33 @@
             else
             {
                 errorMessage = outcome.Error;
+                searchAgain = outcome.SearchAgain;
+                blockingJobId = outcome.BlockingJobId;
             }
         });
     }
 
     private async Task CloseDraftAsync()
     {
-        errorMessage = null;
+        ClearError();
         await DraftClosed.InvokeAsync();
+    }
+
+    private string ResultsLink(Guid formatId) => $"admin/requests/{RequestId}#supervised-{formatId:N}";
+
+    private async Task OpenBlockingCopyAsync(Guid jobId)
+    {
+        await LoadAsync();
+        if (Copies.All(copy => copy.JobId != jobId))
+        {
+            ClearError();
+            errorMessage = "That acquisition has ended. Ask for approval choices again.";
+            return;
+        }
+
+        focusJobId = jobId;
+        focusDraft = false;
+        await CloseDraftAsync();
     }
 
     private bool IsReviewOpen(Guid jobId, bool approved) =>
@@ -547,6 +613,14 @@
         }
     });
 
+    private Task ReconcileAsync(Guid jobId) => RunAsync(async () =>
+    {
+        if (await Approvals.ReconcileAsync(RequestId, jobId))
+            Snackbar.Add("Family Librarian will finish checking the saved copy on its next pass.", Severity.Info);
+        else
+            errorMessage = "This copy no longer needs recovery, or the check could not be scheduled. Review its current status.";
+    });
+
     private Task CancelAsync(Guid jobId) => RunAsync(async () =>
     {
         var outcome = await Interactions.CancelAsync(jobId);
@@ -566,8 +640,7 @@
     private async Task RunAsync(Func<Task> work)
     {
         busy = true;
-        errorMessage = null;
-        unknownOutcome = false;
+        ClearError();
         try
         {
             await work();
@@ -582,6 +655,14 @@
         {
             busy = false;
         }
+    }
+
+    private void ClearError()
+    {
+        errorMessage = null;
+        unknownOutcome = false;
+        searchAgain = false;
+        blockingJobId = null;
     }
 
     private void Settle(ProviderApprovalOutcome outcome, string done)

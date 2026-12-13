@@ -137,21 +137,20 @@
                                     </MudText>
                                 }
                                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mt-1" Wrap="Wrap.Wrap">
-                                    <MudMenu Label="Recheck" Size="Size.Small" Variant="Variant.Text" Color="Color.Warning"
+                                    <MudMenu Label="Recheck review queue" Size="Size.Small" Variant="Variant.Text" Color="Color.Warning"
                                              StartIcon="@Icons.Material.Filled.Refresh" Disabled="@isRechecking">
                                         <MudMenuItem OnClick="@(() => RecheckAsync(null))">
-                                            All providers
+                                            All requests needing review
                                         </MudMenuItem>
                                         @foreach (var provider in directAcquisitionProviders)
                                         {
                                             <MudMenuItem OnClick="@(() => RecheckAsync(provider.ProviderId))">
-                                                @provider.DisplayName only
+                                                Requests checked by @provider.DisplayName
                                             </MudMenuItem>
                                         }
                                     </MudMenu>
                                     <MudText Typo="Typo.caption">
-                                        Requeues every request needing review — not just this one — for another
-                                        automatic pass.
+                                        Requeues matching requests across the review queue. The next pass can search all eligible sources.
                                     </MudText>
                                 </MudStack>
                             </MudAlert>

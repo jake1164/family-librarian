@@ -7,7 +7,9 @@ using FamilyLibrarian.Application.Publishing;
 using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Contracts.Catalog;
 using FamilyLibrarian.Contracts.Policy;
+using FamilyLibrarian.Domain;
 using FamilyLibrarian.Domain.Requests;
+using FamilyLibrarian.Infrastructure.Providers;
 using FamilyLibrarian.Web.Logging;
 using FamilyLibrarian.Web.Catalog;
 
@@ -246,6 +248,7 @@ internal static class CatalogEndpoints
 
     private static async Task<IResult> GetWorkFulfillmentOptionsAsync(
         Guid workId,
+        HttpContext context,
         IWorkFulfillmentOptionsService fulfillment,
         AcquisitionPolicyService policyService,
         IPolicyRanker ranker,
@@ -258,10 +261,12 @@ internal static class CatalogEndpoints
 
         var ebookReadiness = await readiness.CheckAsync(RequestMediaType.Ebook, cancellationToken);
         var audiobookReadiness = await readiness.CheckAsync(RequestMediaType.Audiobook, cancellationToken);
+        var isAdmin = context.User.IsInRole(RoleNames.Admin);
+        context.Response.Headers.CacheControl = "no-store";
 
         return Results.Ok(new WorkFulfillmentOptionsResponse(
-            ebook.Select(ToFulfillmentOptionResponse).ToArray(),
-            audiobook.Select(ToFulfillmentOptionResponse).ToArray(),
+            ebook.Select(option => ProjectFulfillmentOption(option, isAdmin)).ToArray(),
+            audiobook.Select(option => ProjectFulfillmentOption(option, isAdmin)).ToArray(),
             ToRecommendationResponse(ranker.Recommend(ebook, profileId)),
             ToRecommendationResponse(ranker.Recommend(audiobook, profileId)),
             ToFormatReadinessResponse(ebookReadiness),
@@ -469,6 +474,24 @@ internal static class CatalogEndpoints
         option.RequiresLanguageConfirmation,
         option.IsPublicDomain,
         option.ReaderUri?.ToString());
+
+    private static FulfillmentOptionResponse ProjectFulfillmentOption(FulfillmentOption option, bool isAdmin)
+    {
+        var response = ToFulfillmentOptionResponse(option);
+        if (!isAdmin || option.OptionKind != OptionKind.DirectAcquisition ||
+            option.ProviderId is not (ProviderRegistry.GutenbergProviderId or ProviderRegistry.LibriVoxProviderId))
+        {
+            return response;
+        }
+
+        return response with
+        {
+            CandidateTitle = option.Title,
+            CandidateFormat = option.Format,
+            Narrator = option.Narrator,
+            AdminInspectionUri = option.AdminInspectionUri?.AbsoluteUri
+        };
+    }
 
     private static RecommendationResponse? ToRecommendationResponse(FulfillmentRecommendation? recommendation) =>
         recommendation is null

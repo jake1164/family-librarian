@@ -75,6 +75,16 @@ html, body {
     text-decoration: underline;
 }
 
+.source-inspection-link {
+    color: var(--mud-palette-primary);
+    text-decoration: underline;
+}
+
+.source-inspection-link:focus-visible {
+    outline: 2px solid var(--mud-palette-primary);
+    outline-offset: 2px;
+}
+
 /* A setting switch that is showing a message grows downwards. In a header row, keep the title level with the switch
    instead of letting the row centre it against the taller column. */
 .d-flex.flex-row:has(> .setting-switch > .mud-alert) {

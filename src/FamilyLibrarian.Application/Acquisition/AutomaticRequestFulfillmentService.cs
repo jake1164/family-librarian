@@ -577,7 +577,7 @@ public sealed class AutomaticRequestFulfillmentService(
         ManualImportResult result;
         try
         {
-            result = await acquisition.AcquireAndEvaluateAsync(
+            var (acquired, identityFailure) = await acquisition.AcquireEvaluateAndVerifyAsync(
                 request.Id,
                 format.Id,
                 option.ProviderId,
@@ -586,6 +586,13 @@ public sealed class AutomaticRequestFulfillmentService(
                 confirmLowConfidenceMatch,
                 isAutomaticAcquisition: true,
                 searchVariant: searchVariant);
+            result = acquired;
+            if (identityFailure is not null)
+            {
+                request.RecordAutomaticCandidateFailure(
+                    format.Id, option.ProviderId, option.ProviderResultId, identityFailure, clock.UtcNow);
+                result = ManualImportResult.Invalid(identityFailure);
+            }
         }
         catch (Exception exception) when (exception is IOException or HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
