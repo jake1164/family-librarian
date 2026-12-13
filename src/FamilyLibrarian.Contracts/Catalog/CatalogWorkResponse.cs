@@ -39,7 +39,11 @@ public sealed record FulfillmentOptionResponse(
     string? MatchBasis = null,
     bool RequiresLanguageConfirmation = false,
     bool IsPublicDomain = false,
-    string? ReaderUri = null);
+    string? ReaderUri = null,
+    string? CandidateTitle = null,
+    string? CandidateFormat = null,
+    string? Narrator = null,
+    string? AdminInspectionUri = null);
 
 public sealed record WorkFulfillmentOptionsResponse(
     IReadOnlyList<FulfillmentOptionResponse> Ebook,

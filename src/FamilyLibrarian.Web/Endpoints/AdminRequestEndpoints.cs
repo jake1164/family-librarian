@@ -933,10 +933,12 @@ internal static class AdminRequestEndpoints
         bool acknowledgeCompetingDownload = false,
         bool supervisedSearch = false)
     {
-        var result = await acquisitions.AcquireAndEvaluateAsync(
+        var (acquired, identityFailure) = await acquisitions.AcquireEvaluateAndVerifyAsync(
             requestId, formatId, providerId, providerResultId, cancellationToken, confirmLowConfidenceMatch,
             administratorInitiated: true, acknowledgeCompetingDownload: acknowledgeCompetingDownload,
             supervisedSearch: supervisedSearch);
+        var result = identityFailure is null ? acquired : ManualImportResult.Invalid(
+            $"The downloaded file was held for identity review. {identityFailure} Open Security scans to review it.");
 
         if (result.IsQuestionOrRefusalNotFailure)
         {

@@ -202,6 +202,69 @@ public sealed class LibriVoxProviderTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ANewProviderInstanceRecoversAnInterruptedZipTransfer(bool representationChanged)
+    {
+        var originalArchive = CreateZip(("01-chapter.mp3", "original recording"));
+        var offset = originalArchive.Length / 2;
+        var context = new DirectAcquisitionRequestContext(Guid.NewGuid(), Guid.NewGuid());
+        using var apiHttp = new HttpClient(new StubHandler(_ => BooksResponse(RecordingJson("17", "Moby Dick", "English"))))
+            { BaseAddress = new Uri("https://librivox.org/") };
+        var api = new LibriVoxApiClient(apiHttp, new LibriVoxRequestThrottle(TimeProvider.System));
+        using var interruptedHttp = new HttpClient(new StubHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(originalArchive[..offset]) };
+            response.Content.Headers.ContentLength = originalArchive.Length;
+            response.Headers.ETag = new EntityTagHeaderValue("\"original\"");
+            return response;
+        }));
+        using var resumedHttp = new HttpClient(new StubHandler(request =>
+        {
+            Assert.AreEqual($"bytes={offset}-", request.Headers.Range?.ToString());
+            Assert.AreEqual("\"original\"", request.Headers.IfRange?.EntityTag?.Tag);
+            if (representationChanged)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(CreateZip(("01-chapter.mp3", "replacement recording"))),
+                    Headers = { ETag = new EntityTagHeaderValue("\"replacement\"") }
+                };
+            }
+
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = new ByteArrayContent(originalArchive[offset..]),
+                Headers = { ETag = new EntityTagHeaderValue("\"original\"") }
+            };
+            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(offset, originalArchive.Length - 1, originalArchive.Length);
+            return response;
+        }));
+        using var restarted = CreateProvider(api, resumedHttp);
+        try
+        {
+            FulfillmentOption option;
+            using (var original = CreateProvider(api, interruptedHttp))
+            {
+                option = (await original.FindDirectAcquisitionsAsync(
+                    new BookIdentity("Moby Dick", "Herman Melville", []), RequestMediaType.Audiobook, CancellationToken.None)).Single();
+                await Assert.ThrowsExactlyAsync<ResumableDownloadInterruptedException>(() =>
+                    original.FetchWithProgressAsync(option, context, _ => { }, CancellationToken.None));
+            }
+
+            var progress = new List<DirectAcquisitionTransferProgress>();
+            var files = await restarted.FetchWithProgressAsync(option, context, progress.Add, CancellationToken.None);
+            using var reader = new StreamReader(files.Single().Content);
+            Assert.AreEqual(representationChanged ? "replacement recording" : "original recording", await reader.ReadToEndAsync());
+            Assert.IsTrue(progress.Any(update => update.IsTransferBaseline && update.BytesReceived == offset));
+        }
+        finally
+        {
+            await restarted.FinishAcquisitionAsync(context);
+        }
+    }
+
+    [TestMethod]
     public async Task DisabledProviderIsNotReadyAndNeverCallsTheApi()
     {
         var handler = new StubHandler(_ => BooksResponse(RecordingJson("17", "Moby Dick", "English")));

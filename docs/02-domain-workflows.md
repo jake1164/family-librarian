@@ -1438,6 +1438,14 @@ as format, size, and track count, and—where the provider supplies one or a
 built-in catalogue has a stable public record—a link to the corresponding
 browser page before choosing an acquisition.
 
+The administrator's request page also lists the ordinary acquisition options
+for each open format. Project Gutenberg and LibriVox options show the exact
+public record when the source supplies one. If a built-in download fails the
+identity check, Provider activity records the failure, the file stays held for
+review, and the same result is skipped on subsequent automatic searches. Use
+**Review files for this request** to inspect the hold, or **Return to queue** to
+try available alternatives.
+
 For the built-in Gutenberg source's **ebook** path, the administrator also sees
 the actual automatic-selection evidence. Download counts are a narrow,
 source-owned tie breaker for choosing among several plausible text editions of

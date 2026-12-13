@@ -105,6 +105,26 @@ public sealed class DirectAcquisitionEndpointTests
     }
 
     [TestMethod]
+    public async Task AManualFetchOfTheWrongBookReportsTheHoldAndRecordsFailure()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        await using var factory = CreateFactory(fixture, new FakeProvider(matches: true, fileTitle: "The Silmarillion"));
+        using var admin = await CreateTokenClientAsync(factory);
+        var (requestId, formatId) = await CreateEbookRequestAsync(admin);
+        var response = await admin.PostAsync(
+            $"/api/v1/admin/requests/{requestId}/formats/{formatId}/direct-acquisitions/gutendex/1234", content: null);
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "held for identity review");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.AreEqual(MediaAssetStorageState.Unmatched, (await database.MediaAssets.SingleAsync(
+            asset => asset.AssociatedRequestFormatId == formatId)).StorageState);
+        Assert.AreEqual(ProviderAttemptOutcome.Failed, (await database.ProviderAttempts.SingleAsync(
+            attempt => attempt.RequestFormatId == formatId && attempt.ProviderId == "gutendex")).Outcome);
+    }
+
+    [TestMethod]
     public async Task AManualFetchThatExceedsTheTrackLimitReturnsACleanErrorInsteadOfCrashing()
     {
         var fixture = WebTestFixture.Require(_fixture);
@@ -1045,7 +1065,7 @@ public sealed class DirectAcquisitionEndpointTests
     private sealed class FakeProvider(
         bool matches, string providerId = "gutendex", string providerResultId = "1234", bool throwsOnFetch = false,
         bool isReady = true, bool requiresLanguageConfirmation = false, string? language = null, int matchCount = 1,
-        int audiobookMatchCount = 0, IReadOnlyList<string>? audiobookFormats = null)
+        int audiobookMatchCount = 0, IReadOnlyList<string>? audiobookFormats = null, string fileTitle = "The Hobbit")
         : IAutomaticDirectAcquisitionProvider
     {
         public string Id => providerId;
@@ -1120,7 +1140,7 @@ public sealed class DirectAcquisitionEndpointTests
             return Task.FromResult<IReadOnlyList<DirectAcquisitionFile>>(
             [
                 new DirectAcquisitionFile(
-                    new MemoryStream(EpubTestFixture.BuildMinimalEpubBytes()),
+                    new MemoryStream(EpubTestFixture.BuildMinimalEpubBytes(fileTitle)),
                     "the-hobbit.epub")
             ]);
         }

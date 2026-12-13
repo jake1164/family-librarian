@@ -86,6 +86,13 @@
                 {
                     <MudText Typo="Typo.body2">@request.Request.StatusDescription</MudText>
                 }
+                @if (request.Request.NeedsReview is { Category: "SecurityOrIdentityFailure" } fileReview)
+                {
+                    <MudAlert Severity="Severity.Warning">
+                        @fileReview.Reason
+                        <MudLink Href="@($"admin/security?requestId={RequestId}")">Review files for this request</MudLink>
+                    </MudAlert>
+                }
                 <MudText Typo="Typo.caption">Asked @request.Request.RequestedAtUtc.ToLocalTime().ToString("f")</MudText>
                 <MudText Typo="Typo.body2">@request.Request.RequesterCount active requester(s) share this fulfillment.</MudText>
                 @foreach (var job in request.ProviderJobs ?? [])
@@ -239,7 +246,7 @@
                 <MudText Typo="Typo.body2">
                     Manually supply a file for a requested format. It is scanned and
                     format-checked automatically, then stays in security review — visit the
-                    <MudLink Href="admin/security">Security scans</MudLink>
+                    <MudLink Href="@($"admin/security?requestId={RequestId}")">Security scans</MudLink>
                     to approve it before it can be delivered.
                 </MudText>
                 @foreach (var format in request.Request.Formats)
@@ -263,47 +270,69 @@
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
                             <MudText Typo="Typo.body2" Style="min-width: 100px;">@format.MediaType</MudText>
                             <InputFile OnChange="@(args => ImportFileAsync(format.FormatId, args))" disabled="@isBusy" />
-                            @if (AlternativesOf(format.FormatId) != ProviderCopyRules.Closed &&
-                                 DirectAcquisitionOption(format.MediaType) is { } option)
-                            {
-                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@isBusy"
-                                           OnClick="@(() => AcquireDirectAsync(format.FormatId, option))">
-                                    Get @(option.IsPublicDomain ? "free copy" : "copy") from @option.ProviderId
-                                </MudButton>
-                                @if (Recommendation(format.MediaType) is { } recommendation &&
-                                     recommendation.ProviderId == option.ProviderId &&
-                                     recommendation.ProviderResultId == option.ProviderResultId)
-                                {
-                                    <MudChip T="string" Size="Size.Small" Color="Color.Primary">Recommended</MudChip>
-                                    <MudText Typo="Typo.caption">@recommendation.Reason</MudText>
-                                }
-                                @if (pendingConfirmFormatId == format.FormatId &&
-                                     pendingConfirmOption is { } pendingOption)
-                                {
-                                    <MudAlert Severity="Severity.Warning" Class="mt-2" Dense="true">
-                                        @pendingConfirmMessage
-                                        <div class="mt-2">
-                                            @if (pendingCompetingAcknowledgement)
-                                            {
-                                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
-                                                           Disabled="@isBusy"
-                                                           OnClick="@(() => AcquireDirectAsync(format.FormatId, pendingOption, acknowledgeCompetingDownload: true))">
-                                                    Start this copy as well
-                                                </MudButton>
-                                            }
-                                            else
-                                            {
-                                                <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
-                                                           Disabled="@isBusy"
-                                                           OnClick="@(() => AcquireDirectAsync(format.FormatId, pendingOption, confirmLowConfidenceMatch: true, acknowledgeCompetingDownload: competingDownloadAcknowledged))">
-                                                    Fetch anyway
-                                                </MudButton>
-                                            }
-                                        </div>
-                                    </MudAlert>
-                                }
-                            }
                         </MudStack>
+                        @if (AlternativesOf(format.FormatId) != ProviderCopyRules.Closed)
+                        {
+                            @foreach (var option in DirectAcquisitionOptions(format.MediaType))
+                            {
+                                <MudPaper Outlined="true" Class="pa-3" @key="(format.FormatId, option.ProviderId, option.ProviderResultId)">
+                                    <MudText Typo="Typo.subtitle2">@(option.CandidateTitle ?? SourceName(option.ProviderId))</MudText>
+                                    <MudText Typo="Typo.caption">
+                                        @SourceName(option.ProviderId) · Record @option.ProviderResultId
+                                        @if (!string.IsNullOrWhiteSpace(option.CandidateFormat))
+                                        {
+                                            <span> · @option.CandidateFormat.ToUpperInvariant()</span>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(option.Narrator))
+                                        {
+                                            <span> · @option.Narrator</span>
+                                        }
+                                    </MudText>
+                                    <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+                                        @if (option.AdminInspectionUri is { } inspection)
+                                        {
+                                            <a href="@inspection" target="_blank" rel="noopener noreferrer" class="source-inspection-link">Open source record</a>
+                                        }
+                                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@isBusy"
+                                                   OnClick="@(() => AcquireDirectAsync(format.FormatId, option))">
+                                            Get @(option.IsPublicDomain ? "free copy" : "copy") from @SourceName(option.ProviderId)
+                                        </MudButton>
+                                    </MudStack>
+                                    @if (Recommendation(format.MediaType) is { } recommendation &&
+                                         recommendation.ProviderId == option.ProviderId &&
+                                         recommendation.ProviderResultId == option.ProviderResultId)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Primary">Recommended</MudChip>
+                                        <MudText Typo="Typo.caption">@recommendation.Reason</MudText>
+                                    }
+                                    @if (pendingConfirmFormatId == format.FormatId && pendingConfirmOption is { } pendingOption &&
+                                         pendingOption.ProviderId == option.ProviderId && pendingOption.ProviderResultId == option.ProviderResultId)
+                                    {
+                                        <MudAlert Severity="Severity.Warning" Class="mt-2" Dense="true">
+                                            @pendingConfirmMessage
+                                            <div class="mt-2">
+                                                @if (pendingCompetingAcknowledgement)
+                                                {
+                                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
+                                                               Disabled="@isBusy"
+                                                               OnClick="@(() => AcquireDirectAsync(format.FormatId, pendingOption, acknowledgeCompetingDownload: true))">
+                                                        Start this copy as well
+                                                    </MudButton>
+                                                }
+                                                else
+                                                {
+                                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning"
+                                                               Disabled="@isBusy"
+                                                               OnClick="@(() => AcquireDirectAsync(format.FormatId, pendingOption, confirmLowConfidenceMatch: true, acknowledgeCompetingDownload: competingDownloadAcknowledged))">
+                                                        Fetch anyway
+                                                    </MudButton>
+                                                }
+                                            </div>
+                                        </MudAlert>
+                                    }
+                                </MudPaper>
+                            }
+                        }
                     }
                 }
             </MudStack>
@@ -656,7 +685,7 @@
         }
     }
 
-    private FulfillmentOptionResponse? DirectAcquisitionOption(string mediaType)
+    private IEnumerable<FulfillmentOptionResponse> DirectAcquisitionOptions(string mediaType)
     {
         var options = mediaType switch
         {
@@ -665,8 +694,16 @@
             _ => null
         };
 
-        return options?.FirstOrDefault(option => option.OptionKind == "DirectAcquisition");
+        return options?.Where(option => option.OptionKind == "DirectAcquisition")
+            .DistinctBy(option => (option.ProviderId, option.ProviderResultId)) ?? [];
     }
+
+    private static string SourceName(string providerId) => providerId switch
+    {
+        "gutendex" => "Project Gutenberg",
+        "librivox" => "LibriVox",
+        _ => providerId
+    };
 
     private FulfillmentOptionResponse? OwnedOption(string mediaType)
     {
@@ -864,7 +901,7 @@
         if (string.Equals(review?.Reason, "Multiple plausible editions were found.", StringComparison.Ordinal))
         {
             return candidateCount == 1
-                ? "One source record was retained from an earlier review. Project Gutenberg compares ebook and audiobook records separately and only selects a record automatically when it has at least 1,000 downloads and a 3× lead over the runner-up. Inspect this audiobook record before acquiring it."
+                ? "One source record was retained from an earlier review. Inspect the recording before acquiring it."
                 : "Several eligible records were found, but no single record met the automatic-selection rule.";
         }
 

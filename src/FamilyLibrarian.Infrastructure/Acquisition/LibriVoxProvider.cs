@@ -490,9 +490,6 @@ public sealed class LibriVoxProvider(
                         "The audiobook archive stream could not be opened; saved bytes were retained.", exception);
                 }
                 await using var source = sourceStream;
-                // For a full replacement, truncate the old bytes before publishing the new validator.
-                // If the process stops between these operations, the zero-length partial is discarded.
-                if (requestContext is not null && !append) WriteManifest(manifestPath, updatedManifest);
                 long copied;
                 await using (var target = new FileStream(
                     partialPath,
@@ -502,6 +499,8 @@ public sealed class LibriVoxProvider(
                     128 * 1024,
                     FileOptions.Asynchronous | FileOptions.SequentialScan))
                 {
+                    // Publish a replacement validator only after FileMode.Create has discarded the old bytes.
+                    if (requestContext is not null && !append) WriteManifest(manifestPath, updatedManifest);
                     try
                     {
                         copied = await CopyBoundedAsync(
@@ -623,7 +622,9 @@ public sealed class LibriVoxProvider(
          uri.IdnHost.EndsWith(".librivox.org", StringComparison.OrdinalIgnoreCase));
 
     private static Uri? SafeProjectUri(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
-        uri.Scheme == Uri.UriSchemeHttps && IsAllowedRemoteUri(uri) ? uri : null;
+        uri.Scheme == Uri.UriSchemeHttps && uri.IdnHost is "librivox.org" or "www.librivox.org" &&
+        uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Query) &&
+        string.IsNullOrEmpty(uri.Fragment) && uri.AbsolutePath.Length > 1 ? uri : null;
 
     private static string? NormalizeLanguage(string? language) => string.IsNullOrWhiteSpace(language) ? null :
         language.Trim().Equals("English", StringComparison.OrdinalIgnoreCase) ? "en" : language.Trim();
