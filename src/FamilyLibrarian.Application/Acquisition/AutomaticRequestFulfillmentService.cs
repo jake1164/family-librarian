@@ -70,7 +70,8 @@ public sealed class AutomaticRequestFulfillmentService(
     IProviderAcquisitionJobStore providerJobs,
     AcquisitionQuestionService? questions = null,
     AcquisitionPreferenceService? preferences = null,
-    IDecisionOutcomeRecorder? outcomes = null) : IPartSetReviewRouter
+    IDecisionOutcomeRecorder? outcomes = null,
+    RestrictedCopyGate? restrictedGate = null) : IPartSetReviewRouter
 {
     private const int BatchSize = 20;
 
@@ -219,7 +220,9 @@ public sealed class AutomaticRequestFulfillmentService(
                         format.Id, provider.Id, cancellationToken);
                     // A pre-evidence review needs one immediate refresh even
                     // when its earlier lookup is inside the normal cooldown.
-                    if (!refreshLegacyReview && HasRecentAttempt(latestAttempt, request))
+                    if (!refreshLegacyReview && HasRecentAttempt(latestAttempt, request) &&
+                        !(latestAttempt is not null && restrictedGate is not null &&
+                          await restrictedGate.ReleasedAfterAsync(request, format, latestAttempt.AttemptedAtUtc, cancellationToken)))
                     {
                         continue;
                     }
@@ -295,6 +298,28 @@ public sealed class AutomaticRequestFulfillmentService(
                     : distinctOptions;
                 // A source turned up for a format that was waiting for one: it takes its place back before anything is
                 // fetched or asked. With no room, nothing is recorded and it is looked at again once there is.
+                // The "ask me when a restricted copy exists" rule applies to these sources too. They were searched; only
+                // the download waits. Waiting for the restricted answer records nothing; a hold records the lookups, so
+                // they are not repeated within their cooldown, and letting the ordinary copy proceed overrides that.
+                if (automaticFormatOptions.Length > 0 && restrictedGate is not null)
+                {
+                    var restricted = await restrictedGate.EvaluateAsync(request, format, cancellationToken);
+                    if (restricted == RestrictedCopyGateDecision.WaitForSearch)
+                    {
+                        continue;
+                    }
+
+                    if (restricted == RestrictedCopyGateDecision.HoldForAdministrator)
+                    {
+                        foreach (var (heldAttempt, _) in lookups)
+                        {
+                            attempts.Add(heldAttempt);
+                        }
+
+                        continue;
+                    }
+                }
+
                 if (automaticFormatOptions.Length > 0 && !await admission.TryResumeAsync(format, cancellationToken))
                 {
                     continue;

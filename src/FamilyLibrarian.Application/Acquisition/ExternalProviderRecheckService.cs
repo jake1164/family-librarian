@@ -97,16 +97,6 @@ public sealed partial class ExternalProviderRecheckService(
                     continue;
                 }
 
-                // The "ask me when a restricted copy exists" rule. It comes before any ordinary search, so a held format
-                // costs no repeated searches against a metered source: while a restricted source has not answered, or has
-                // a usable copy waiting for the administrator, nothing ordinary is fetched and nothing is recorded. The
-                // format stays due, so it is searched at the next pass once the administrator chooses or says not to wait.
-                if (restrictedGate is not null &&
-                    await restrictedGate.EvaluateAsync(request, format, cancellationToken) is not RestrictedCopyGateDecision.Proceed)
-                {
-                    continue;
-                }
-
                 // No room to proceed, queue paused, or every slot busy: leave it due and record nothing.
                 if (!await admission.HasRoomToResumeAsync(format, cancellationToken))
                 {
@@ -123,7 +113,9 @@ public sealed partial class ExternalProviderRecheckService(
                 foreach (var provider in scheduledProviders)
                 {
                     var latest = await attempts.FindLatestForFormatAsync(format.Id, provider.ProviderId, cancellationToken);
-                    if (!IsDue(latest, request, clock.UtcNow))
+                    if (!IsDue(latest, request, clock.UtcNow) &&
+                        !(latest is not null && restrictedGate is not null &&
+                          await restrictedGate.ReleasedAfterAsync(request, format, latest.AttemptedAtUtc, cancellationToken)))
                     {
                         continue;
                     }
@@ -373,6 +365,31 @@ public sealed partial class ExternalProviderRecheckService(
                         {
                             advanced = true;
                             break;
+                        }
+
+                        // The "ask me when a restricted copy exists" rule. The source has been searched and what it found is
+                        // recorded; only the download waits. While the restricted source has not answered, nothing is
+                        // recorded and the format is looked at again at the next pass. While a usable restricted copy waits
+                        // for the administrator, one attempt is recorded on the source's own schedule, so a held request
+                        // costs no extra searches, and letting the ordinary copy download makes it due again at once.
+                        if ((startable is not null || completeSet is not null) && restrictedGate is not null)
+                        {
+                            var restricted = await restrictedGate.EvaluateAsync(request, format, cancellationToken);
+                            if (restricted == RestrictedCopyGateDecision.HoldForAdministrator)
+                            {
+                                AddAttempt(request, format, provider, ProviderAttemptOutcome.CandidatesFound,
+                                    "A usable copy from a restricted source is waiting for an administrator, so this source's " +
+                                    "copy was not downloaded. It downloads if the administrator lets the ordinary copy proceed.",
+                                    waitingNext);
+                                advanced = true;
+                                break;
+                            }
+
+                            if (restricted == RestrictedCopyGateDecision.WaitForSearch)
+                            {
+                                advanced = true;
+                                break;
+                            }
                         }
 
                         if (sourceFound && !await admission.TryResumeAsync(format, cancellationToken))

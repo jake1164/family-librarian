@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Contracts.Policy;
+using FamilyLibrarian.Contracts.Requests;
+using FamilyLibrarian.Web.Tests.Harness;
 using Microsoft.EntityFrameworkCore;
 
 namespace FamilyLibrarian.Web.Tests;
@@ -226,5 +228,76 @@ public sealed class RestrictedCopyChoiceEndpointTests
         Assert.IsFalse(saved!.AskWhenRestrictedCopyExists);
         Assert.IsGreaterThan(0, await scenario.Rig.Harness.ReadAsync(database => database.AuditEvents.CountAsync(
             audit => audit.Action == "acquisition_policy.restricted_copy_choice_changed")));
+    }
+
+    [TestMethod]
+    public async Task TheBuiltInSourcesAreHeldTooAndFetchOnceTheAdministratorReleases()
+    {
+        var builtIn = new TimingBuiltInSource
+        {
+            Offers = true,
+            Deliver = () => EpubTestFixture.BuildMinimalEpubBytes("The Hobbit")
+        };
+        await using var scenario = await TimingScenario.CreateAsync(builtIn, askWhenRestricted: true);
+        var rig = scenario.Rig;
+        await scenario.RemoveFromNormalScheduleAsync();
+        await scenario.RequestAsync();
+
+        await scenario.BuiltInPassAsync();
+        Assert.AreEqual(0, builtIn.Fetches, "It waits for the restricted search to answer.");
+
+        await SupervisedSetup.PassAsync(rig.Harness);
+        await scenario.BuiltInPassAsync();
+        Assert.AreEqual(0, builtIn.Fetches, "A usable restricted copy is waiting for the administrator.");
+
+        var formatId = scenario.Request.Formats.Single().FormatId;
+        (await rig.Harness.Admin.PostAsync(
+            $"/api/v1/admin/requests/{scenario.Request.Id}/formats/{formatId}/supervised-searches/release", null))
+            .EnsureSuccessStatusCode();
+        await scenario.BuiltInPassAsync();
+
+        Assert.AreEqual(1, builtIn.Fetches, "Released, the built-in copy is fetched.");
+    }
+
+    [TestMethod]
+    public async Task TheWholeFlowFromRequestToTheAdministratorsChoice()
+    {
+        await using var scenario = await TimingScenario.CreateAsync(askWhenRestricted: true);
+        var rig = scenario.Rig;
+        var admin = rig.Harness.Admin;
+        scenario.NormalCopies(Ordinary);
+        await scenario.RequestAsync();
+        var request = scenario.Request;
+        var formatId = request.Formats.Single().FormatId;
+
+        // 1. A request searches every source: the restricted one and the ordinary one are both asked.
+        await SupervisedSetup.PassAsync(rig.Harness);
+        await rig.Harness.RecheckAsync();
+        Assert.IsTrue(rig.Harness.Client.Searches.Any(search => search.Fallback), "The restricted source was searched.");
+        Assert.IsTrue(rig.Harness.Client.Searches.Any(search => !search.Fallback), "The ordinary source was searched.");
+
+        // 2. A usable restricted copy was found, so nothing downloads on its own.
+        Assert.IsEmpty(rig.Harness.Client.SubmittedCandidates);
+
+        // 3. The administrator is told what needs a decision; the requester learns only that a librarian is looking.
+        var queue = (await admin.GetFromJsonAsync<AdminBookRequestListResponse>("/api/v1/admin/requests/?attention=Approval"))!;
+        var attention = queue.Requests.Single(item => item.Request.Id == request.Id).Request.Formats.Single().Attention!;
+        Assert.AreEqual("Administrator", attention.State);
+        Assert.AreEqual("Approval", attention.Reason);
+        var mine = (await admin.GetFromJsonAsync<BookRequestListResponse>("/api/v1/me/requests"))!;
+        var requesterFormat = mine.Active.Single(item => item.Id == request.Id).Formats.Single();
+        Assert.AreEqual("LibrarianReviewing", requesterFormat.ProgressCode);
+        Assert.IsNull(requesterFormat.Attention);
+
+        // 4. The administrator chooses the restricted copy. It starts, and the ordinary copy never does.
+        var providerId = (await SupervisedSetup.ProviderAsync(rig.Harness)).ProviderId;
+        var chosen = await admin.PostAsync(
+            $"/api/v1/admin/requests/{request.Id}/formats/{formatId}/direct-acquisitions/{providerId}/approval-1" +
+            "?supervisedSearch=true&confirmLowConfidenceMatch=true", null);
+        Assert.AreEqual(HttpStatusCode.Accepted, chosen.StatusCode, await chosen.Content.ReadAsStringAsync());
+        await rig.Harness.RecheckAsync();
+        await rig.Harness.RecheckAsync();
+
+        CollectionAssert.AreEqual(new List<string> { "approval-1" }, rig.Harness.Client.SubmittedCandidates.ToList());
     }
 }

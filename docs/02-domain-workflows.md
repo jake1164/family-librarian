@@ -801,13 +801,16 @@ Uncertain, unrelated, blocked or ruled-out results never hold anything back.
 While the setting is on, an ordinary download first waits for the restricted
 search of that request to answer, so a restricted copy cannot be missed by a
 race. It waits at most 30 minutes from the start of the request, so a restricted
-source that cannot be searched never keeps a book from downloading. A held
-format is not searched at the ordinary source meanwhile, so a held request costs
-no repeated searches. On the request page the administrator either chooses a
+source that cannot be searched never keeps a book from downloading. Every
+source is still searched, and what the ordinary sources find is recorded in the
+request's history; only the download waits. A held source is not searched again
+before its own schedule, so a held request costs no extra searches, and letting
+the ordinary copy download makes it due at once. On the request page the administrator either chooses a
 copy (which holds the format as any approval does) or chooses **Let the ordinary
 copy download**, which stops the hold for that request; the restricted copies
 stay listed and can still be chosen. Releasing is written to the audit log.
-The built-in public-domain sources are not affected by the setting.
+The setting governs every automatic download, the built-in public-domain
+sources included. It does not govern a copy an administrator chooses.
 
 Each source is searched once per requested format and request cycle, with the
 base search only. A search that fails is retried three times, fifteen minutes

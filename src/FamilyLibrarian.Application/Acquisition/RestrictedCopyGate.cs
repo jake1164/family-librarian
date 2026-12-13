@@ -87,6 +87,30 @@ public sealed class RestrictedCopyGate(
     }
 
     /// <summary>
+    /// Whether an administrator let the ordinary copy download after <paramref name="since"/>. A held source was last
+    /// looked at before that, and its own schedule may be a day away; this makes it due at once.
+    /// </summary>
+    public async Task<bool> ReleasedAfterAsync(
+        BookRequest request, RequestFormat format, DateTimeOffset since, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(format);
+        var cycle = SupervisedSearchRules.CycleStartedAtUtc(
+            request.RequestedAtUtc,
+            request.StatusHistory.Select(entry => (entry.FromStatus, entry.ToStatus, entry.OccurredAtUtc)));
+        foreach (var provider in (await providers.ListEnabledAsync(cancellationToken)).Where(SupervisedSearchRules.IsSearchable))
+        {
+            var record = await searches.FindAsync(format.Id, provider.Id, cycle, cancellationToken);
+            if (record is { ReleasedAtUtc: { } released } && released > since)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// A sure title-and-author match that the source does not block, and that nobody has ruled out for this request.
     /// </summary>
     internal static bool HasUsableCopy(BookRequest request, RequestFormat format, string providerId, string candidatesJson)
