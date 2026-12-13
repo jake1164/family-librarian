@@ -466,6 +466,11 @@ public sealed class SupervisedSearchBlockingEndpointTests
         Assert.IsGreaterThan(browsed, looked, "The lookup did search.");
         Assert.IsGreaterThan(looked, harness.Client.SearchCount, "The search badges did search.");
         Assert.IsFalse(harness.Client.Searches.Any(search => search.Fallback));
+        // Neither flag reaches a restricted source from browsing or the availability badges: a source answers an
+        // ordinary search only for its own administrator's lookup, which is the one search in the middle.
+        var all = harness.Client.Searches.ToList();
+        Assert.IsFalse(all.Take(browsed).Concat(all.Skip(looked)).Any(search => search.Fallback || search.AdministratorInitiated),
+            "Browsing and the availability badges are neither fallback nor administrator-initiated searches.");
         Assert.AreEqual(0, await SearchesForAsync(scenario.Rig, scenario.Request.Id));
     }
 
