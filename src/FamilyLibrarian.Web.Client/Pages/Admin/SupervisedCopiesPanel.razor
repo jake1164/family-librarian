@@ -23,7 +23,7 @@
 
             @foreach (var format in shown.Formats.Where(format => format.CanSearch || format.Sources.Count > 0))
             {
-                <MudPaper Outlined="true" Class="pa-3">
+                <MudPaper Outlined="true" Class="pa-3" id="@($"supervised-{format.RequestFormatId:N}")">
                     <MudStack Spacing="2">
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
                             <MediaTypeChip MediaType="@format.MediaType" />
@@ -124,6 +124,15 @@
                             }
                             else if (others.Length > 0)
                             {
+                                @if (alternatives == ProviderCopyRules.Closed &&
+                                     Copies.FirstOrDefault(copy => copy.RequestFormatId == format.RequestFormatId &&
+                                         copy.Alternatives == ProviderCopyRules.Closed && copy.Stage != "Delivered") is { } blocker)
+                                {
+                                    <MudButton Variant="Variant.Text" Size="Size.Small"
+                                               OnClick="@(() => OpenCopyRequested.InvokeAsync(blocker.JobId))">
+                                        View current acquisition
+                                    </MudButton>
+                                }
                                 <details data-alternatives>
                                     <summary style="cursor: pointer;">
                                         @(others.Length == 1 ? "1 other copy" : $"{others.Length} other copies")
@@ -368,14 +377,7 @@
         {
             <MudText Typo="Typo.caption" Style="word-break: break-all;">Release: @candidate.ReleaseName</MudText>
         }
-        @if (!string.IsNullOrWhiteSpace(candidate.InspectionUri))
-        {
-            <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer">Open source record</a>
-        }
-        else if (candidate.InspectionRestricted)
-        {
-            <RestrictedSourceLinkNotice />
-        }
+        <CandidateInspectionLink InspectionUri="@candidate.InspectionUri" InspectionRestricted="@candidate.InspectionRestricted" />
     </text>;
 
     private static bool IsBlocked(SupervisedCandidateResponse candidate) =>

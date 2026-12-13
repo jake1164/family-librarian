@@ -26,6 +26,11 @@ public sealed class MediaAssetsApiClient(HttpClient httpClient, AntiforgeryToken
         return response?.Assets ?? [];
     }
 
+    public async Task<IReadOnlyList<MediaAssetAdminResponse>> GetReviewFilesAsync(
+        Guid requestId, CancellationToken cancellationToken = default) =>
+        (await httpClient.GetFromJsonAsync<MediaAssetAdminListResponse>(
+            $"api/v1/admin/media-assets?requestId={requestId}", cancellationToken))?.Assets ?? [];
+
     public async Task<ManualImportOutcome> ImportAsync(
         Guid requestId,
         Guid formatId,
@@ -48,7 +53,7 @@ public sealed class MediaAssetsApiClient(HttpClient httpClient, AntiforgeryToken
             return new ManualImportOutcome(true, result, null);
         }
 
-        var (error, requiresConfirmation, _) = await ReadImportErrorAsync(response, cancellationToken);
+        var (error, requiresConfirmation, _, _, _) = await ReadImportErrorAsync(response, cancellationToken);
         return new ManualImportOutcome(false, null, error, requiresConfirmation);
     }
 
@@ -88,11 +93,12 @@ public sealed class MediaAssetsApiClient(HttpClient httpClient, AntiforgeryToken
             return new ManualImportOutcome(true, result, null);
         }
 
-        var (error, requiresConfirmation, requiresCompetingAcknowledgement) =
+        var (error, requiresConfirmation, requiresCompetingAcknowledgement, searchAgain, blockingJobId) =
             await ReadImportErrorAsync(response, cancellationToken);
         return new ManualImportOutcome(
             false, null, error, requiresConfirmation,
-            RequiresCompetingAcknowledgement: requiresCompetingAcknowledgement);
+            RequiresCompetingAcknowledgement: requiresCompetingAcknowledgement,
+            SearchAgain: searchAgain, BlockingJobId: blockingJobId);
     }
 
     public Task<MediaAssetActionOutcome> EvaluateAsync(Guid assetId, CancellationToken cancellationToken = default) =>
@@ -148,7 +154,8 @@ public sealed class MediaAssetsApiClient(HttpClient httpClient, AntiforgeryToken
             false, problem ?? "That action could not be completed. Please try again.");
     }
 
-    private static async Task<(string Error, bool RequiresConfirmation, bool RequiresCompetingAcknowledgement)>
+    private static async Task<(string Error, bool RequiresConfirmation, bool RequiresCompetingAcknowledgement,
+        bool SearchAgain, Guid? BlockingJobId)>
         ReadImportErrorAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken)
@@ -157,18 +164,19 @@ public sealed class MediaAssetsApiClient(HttpClient httpClient, AntiforgeryToken
         {
             var conflict = await TryReadAsync<ConflictPayload>(response, cancellationToken);
             return (conflict?.Message ?? "A file already exists for this format.",
-                conflict?.RequiresConfirmation ?? false, conflict?.RequiresCompetingAcknowledgement ?? false);
+                conflict?.RequiresConfirmation ?? false, conflict?.RequiresCompetingAcknowledgement ?? false,
+                conflict?.SearchAgain ?? false, conflict?.BlockingJobId);
         }
 
         if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
         {
             var problem = await TryReadAsync<ProblemPayload>(response, cancellationToken);
             return (problem?.Detail
-                ?? "The security scanner is unavailable, so no file can be accepted right now.", false, false);
+                ?? "The security scanner is unavailable, so no file can be accepted right now.", false, false, false, null);
         }
 
         var validation = await TryReadValidationProblemAsync(response, cancellationToken);
-        return (validation ?? "That file could not be imported. Please try again.", false, false);
+        return (validation ?? "That file could not be imported. Please try again.", false, false, false, null);
     }
 
     private static async Task<string?> TryReadValidationProblemAsync(
@@ -197,7 +205,8 @@ public sealed class MediaAssetsApiClient(HttpClient httpClient, AntiforgeryToken
     private sealed record ValidationProblemPayload(Dictionary<string, string[]>? Errors);
 
     private sealed record ConflictPayload(
-        string? Message, bool RequiresConfirmation = false, bool RequiresCompetingAcknowledgement = false);
+        string? Message, bool RequiresConfirmation = false, bool RequiresCompetingAcknowledgement = false,
+        bool SearchAgain = false, Guid? BlockingJobId = null);
 
     private sealed record ProblemPayload(string? Detail);
 }
@@ -209,6 +218,8 @@ public sealed record ManualImportOutcome(
     bool RequiresConfirmation = false,
     bool AcquisitionInProgress = false,
     Guid? ProviderAcquisitionJobId = null,
-    bool RequiresCompetingAcknowledgement = false);
+    bool RequiresCompetingAcknowledgement = false,
+    bool SearchAgain = false,
+    Guid? BlockingJobId = null);
 
 public sealed record MediaAssetActionOutcome(bool Succeeded, string? Error);

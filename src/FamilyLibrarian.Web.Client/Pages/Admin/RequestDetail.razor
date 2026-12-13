@@ -423,7 +423,8 @@
                                         }
                                         @if (!string.IsNullOrWhiteSpace(candidate.InspectionUri))
                                         {
-                                            <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer">Open source record</a>
+                                            <a href="@candidate.InspectionUri" target="_blank" rel="noopener noreferrer"
+                                               class="source-inspection-link">Open source record</a>
                                         }
                                         else if (candidate.InspectionRestricted)
                                         {

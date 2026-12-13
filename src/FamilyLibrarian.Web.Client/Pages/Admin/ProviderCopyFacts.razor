@@ -1,8 +1,7 @@
 @using FamilyLibrarian.Contracts.Acquisition
 @using FamilyLibrarian.Web.Client.Formatting
 
-@* What is known about one release. A fact the source did not give is said to be unknown or left out, never filled in.
-   There is no link here: a source's own pages are not offered from this card. *@
+@* A fact the source did not give is kept unknown or left out. *@
 <div style="overflow-wrap: anywhere;">
     <MudText Typo="Typo.body1">
         <strong>@Text(Release.Title)</strong>@(string.IsNullOrWhiteSpace(Release.Author) ? "" : $" — {Release.Author}")
@@ -21,12 +20,12 @@
         <dd>@(BinarySize.Describe(Release.SizeBytes) ?? "Unknown")</dd>
         <dt>Cost</dt>
         <dd>
-            @Cost()
+            <div>@Cost()</div>
             @if (Release.CostObservedAtUtc is { } readAt)
             {
                 <MudText Typo="Typo.caption">Cost read @readAt.ToLocalTime().ToString("g")</MudText>
             }
-            else if (Release.CostState is "None" or "Incurred" || !string.IsNullOrWhiteSpace(Release.CostSummary))
+            else if (Release.CostState is "None" or "Incurred")
             {
                 <MudText Typo="Typo.caption">Cost read time unavailable</MudText>
             }

@@ -139,6 +139,33 @@ public sealed class ProviderCopyCardEndpointTests
         return card;
     }
 
+    [TestMethod]
+    public async Task AnOrdinaryDownloadCanBeWithdrawnButCannotUseSavedFileRecoveryBeforeStaging()
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        var jobId = scenario.Job.Id;
+        await scenario.Harness.ReadAsync(database => database.ProviderAcquisitionJobs.Where(job => job.Id == jobId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(job => job.IsAutomaticAcquisition, true)
+                .SetProperty(job => job.InteractionType, (string?)null)
+                .SetProperty(job => job.ReviewedReleaseJson, (string?)null)
+                .SetProperty(job => job.LifecycleState, ProviderAcquisitionJobLifecycleState.Running)));
+
+        var card = await CardAsync(scenario, jobId);
+        Assert.AreEqual("Closed", card.Alternatives);
+        Assert.IsTrue(card.CanCancel);
+        Assert.IsFalse(card.CanReconcile);
+
+        using var recheck = await scenario.Harness.Admin.PostAsync(
+            $"/api/v1/admin/requests/{scenario.Request.Id}/approvals/{jobId}/reconcile", null);
+        Assert.AreEqual(HttpStatusCode.Conflict, recheck.StatusCode);
+        using var cancel = await scenario.Harness.Admin.PostAsync(
+            $"/api/v1/admin/requests/provider-interactions/{jobId}/cancel", null);
+        Assert.AreEqual(HttpStatusCode.Accepted, cancel.StatusCode);
+        Assert.AreEqual("Withdrawing", (await CardAsync(scenario, jobId)).Stage);
+    }
+
     private static async Task<Guid> AskAgainAsync(ApprovalScenario scenario)
     {
         using var response = await scenario.Harness.Admin.PostAsync(

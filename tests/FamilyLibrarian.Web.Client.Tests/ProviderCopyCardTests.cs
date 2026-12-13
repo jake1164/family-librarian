@@ -25,21 +25,45 @@ public sealed class ProviderCopyCardTests
     private static readonly DateTimeOffset Now = new(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
-    public async Task ReviewingACopyExplainsTheWaitingJobAndClosingItSendsNothing()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ReviewingACopyExplainsTheWaitingJobAndClosingItSendsNothing(bool inspectionAllowed)
     {
         var server = new Server();
         await using var context = NewContext(server);
         var closed = 0;
+        const string inspectionPath = "/admin/provider-candidate/record-1";
+        var draft = Draft();
+        var candidate = draft.Candidate with
+        {
+            InspectionUri = inspectionAllowed ? inspectionPath : null,
+            InspectionRestricted = true,
+            CostState = "None",
+            CostSummary = "Reported free for this account.",
+            CostObservedAtUtc = Now
+        };
 
         var cut = context.Render<ProviderApprovalPanel>(parameters => parameters
             .Add(panel => panel.RequestId, RequestId)
-            .Add(panel => panel.Draft, Draft())
+            .Add(panel => panel.Draft, draft with { Candidate = candidate })
             .Add(panel => panel.DraftClosed, () => closed++));
 
         cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Review a copy from Example Source"));
         StringAssert.Contains(cut.Markup, "the source first creates a waiting job");
         StringAssert.Contains(cut.Markup, "That approves nothing and downloads nothing");
-        StringAssert.Contains(cut.Markup, "Counts against an allowance.");
+        StringAssert.Contains(cut.Markup, "Reported free for this account.");
+        StringAssert.Contains(cut.Markup, "Cost read ");
+        if (inspectionAllowed)
+        {
+            var link = cut.Find("a.source-inspection-link");
+            Assert.AreEqual(inspectionPath, link.GetAttribute("href"));
+            Assert.AreEqual("Open provider record", link.TextContent);
+        }
+        else
+        {
+            Assert.IsEmpty(cut.FindAll("a.source-inspection-link"));
+            StringAssert.Contains(cut.Markup, "External provider access is restricted to trusted networks");
+        }
         StringAssert.Contains(cut.Markup, "Allowed with conditions");
 
         Button(cut, "Close").Click();
@@ -66,6 +90,51 @@ public sealed class ProviderCopyCardTests
         StringAssert.Contains(post, $"/formats/{FormatId}/direct-acquisitions/example-source/copy-1");
         StringAssert.Contains(post, "supervisedSearch=True");
         StringAssert.Contains(post, "acknowledgeCompetingDownload=False");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ARefusedDraftShowsTheCorrectRecoveryAction(bool staleResult)
+    {
+        var server = new Server
+        {
+            DirectConflict = new
+            {
+                message = staleResult ? "The selected result has changed." : "An earlier acquisition is still open.",
+                searchAgain = staleResult,
+                blockingJobId = staleResult ? (Guid?)null : JobId
+            },
+            Response = Cards(Copy("NeedsDecision", "Needs identification") with { CanReconcile = true })
+        };
+        await using var context = NewContext(server);
+        var closed = false;
+        var cut = context.Render<ProviderApprovalPanel>(parameters => parameters
+            .Add(panel => panel.RequestId, RequestId)
+            .Add(panel => panel.Draft, Draft())
+            .Add(panel => panel.DraftClosed, () => closed = true));
+
+        Button(cut, "Get approval choices").Click();
+        cut.WaitForAssertion(() =>
+        {
+            Assert.IsFalse(cut.FindAll("button").Any(button => button.TextContent.Contains("Get approval choices", StringComparison.Ordinal)));
+            StringAssert.Contains(cut.Markup, staleResult ? "The selected result has changed." : "An earlier acquisition is still open.");
+        });
+
+        if (staleResult)
+        {
+            var link = cut.FindAll("a").Single(anchor => anchor.TextContent.Trim() == "Go to search results");
+            Assert.AreEqual($"admin/requests/{RequestId}#supervised-{FormatId:N}", link.GetAttribute("href"));
+        }
+        else
+        {
+            Button(cut, "Open blocking acquisition").Click();
+            cut.WaitForAssertion(() => Assert.IsTrue(closed));
+            Button(cut, "Finish checking saved copy").Click();
+            cut.WaitForAssertion(() => StringAssert.Contains(server.Posts.Last(), $"/approvals/{JobId}/reconcile"));
+        }
+
+        Assert.HasCount(1, server.Posts.Where(path => path.Contains("/direct-acquisitions/", StringComparison.Ordinal)));
     }
 
     [TestMethod]
@@ -393,6 +462,7 @@ public sealed class ProviderCopyCardTests
     private sealed class Server : HttpMessageHandler
     {
         public ProviderApprovalsResponse Response { get; set; } = new([], []);
+        public object? DirectConflict { get; init; }
 
         public List<string> Posts { get; } = [];
 
@@ -406,9 +476,13 @@ public sealed class ProviderCopyCardTests
                 Posts.Add(request.RequestUri.PathAndQuery);
                 Bodies.Add(request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken));
                 return path.Contains("/direct-acquisitions/", StringComparison.Ordinal)
-                    ? Json(new ManualAcquisitionInProgressResponse(JobId), HttpStatusCode.Accepted)
+                    ? DirectConflict is null
+                        ? Json(new ManualAcquisitionInProgressResponse(JobId), HttpStatusCode.Accepted)
+                        : Json(DirectConflict, HttpStatusCode.Conflict)
                     : path.EndsWith("/approve", StringComparison.Ordinal)
                         ? Json(new ProviderApprovalCommandResponse("Approved", null, null, null, null))
+                        : path.EndsWith("/reconcile", StringComparison.Ordinal)
+                            ? new HttpResponseMessage(HttpStatusCode.Accepted)
                         : new HttpResponseMessage(HttpStatusCode.NoContent);
             }
 

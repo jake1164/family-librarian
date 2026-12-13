@@ -224,7 +224,8 @@ withdrawal. The host decides the stage; the page does not re-derive it.
   start button when nothing else may start; an approved copy still waiting leaves
   the button, followed by the existing competing-copy acknowledgement. Blocked
   copies stay inspectable by reason, with no action.
-- A source's own pages are not linked from the card.
+- The review draft shows the same administrator-only provider inspection page
+  as the search result, when allowed by the host's browser link policy.
 
 ## Availability badges are a separate vocabulary from status
 

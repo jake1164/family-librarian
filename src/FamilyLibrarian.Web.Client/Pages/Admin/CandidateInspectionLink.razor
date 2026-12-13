@@ -1,0 +1,14 @@
+@if (!string.IsNullOrWhiteSpace(InspectionUri))
+{
+    <a href="@InspectionUri" target="_blank" rel="noopener noreferrer"
+       class="source-inspection-link">Open provider record</a>
+}
+else if (InspectionRestricted)
+{
+    <RestrictedSourceLinkNotice />
+}
+
+@code {
+    [Parameter] public string? InspectionUri { get; set; }
+    [Parameter] public bool InspectionRestricted { get; set; }
+}

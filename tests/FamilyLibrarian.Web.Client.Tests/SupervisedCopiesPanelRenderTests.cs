@@ -33,7 +33,10 @@ public sealed class SupervisedCopiesPanelRenderTests
     public async Task ACopyIsShownWithTheSourcesOwnTermsAndABlockedOneHasNoActionAtAll()
     {
         var html = await RenderAsync(Response(
-            Candidate("The Salt Orchard", requiresApproval: true, availability: "Conditional", cost: "Counts against an allowance."),
+            Candidate("The Salt Orchard", requiresApproval: true, availability: "Conditional", cost: "Reported free for this account.") with
+            {
+                CostState = "None", CostObservedAtUtc = new DateTimeOffset(2026, 12, 13, 15, 0, 0, TimeSpan.Zero)
+            },
             Candidate("The Salt Orchard second copy", requiresApproval: false, availability: "Blocked", cost: null,
                 reason: "Excluded by this source's policy.")));
 
@@ -41,9 +44,10 @@ public sealed class SupervisedCopiesPanelRenderTests
         StringAssert.Contains(html, "Search again");
         StringAssert.Contains(html, "Example Source");
         StringAssert.Contains(html, "Review for approval");
-        StringAssert.Contains(html, "Counts against an allowance.");
+        StringAssert.Contains(html, "Reported free for this account.");
+        StringAssert.Contains(html, "Cost read ");
         StringAssert.Contains(html, "4 KiB", "A small file is not shown as 0 MiB.");
-        StringAssert.Contains(html, "rel=\"noopener noreferrer\"");
+        StringAssert.Contains(html, "target=\"_blank\" rel=\"noopener noreferrer\" class=\"source-inspection-link\"");
         // Nothing is disabled: the blocked copy has no button to disable, rather than a dead one.
         Assert.AreEqual(0, Occurrences(html, "disabled"));
         Assert.AreEqual(1, ActionButtons(html), "Only the permitted copy has an action.");
@@ -81,7 +85,7 @@ public sealed class SupervisedCopiesPanelRenderTests
 
         StringAssert.Contains(blocked, "From Example Source");
         StringAssert.Contains(blocked, "Release: Blocked.One.[VIP].epub");
-        StringAssert.Contains(blocked, "Open source record");
+        StringAssert.Contains(blocked, "Open provider record");
         StringAssert.Contains(blocked, "Blocked: Excluded marker [VIP]");
         StringAssert.Contains(blocked, "Blocked: No cost policy is set.");
         StringAssert.Contains(blocked, "Blocked: the source gave no reason.");

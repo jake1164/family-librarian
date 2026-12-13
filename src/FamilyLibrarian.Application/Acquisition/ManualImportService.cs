@@ -186,7 +186,7 @@ public sealed record ManualImportResult(
     /// activity, so none may be recorded in the provider ledger as a failed acquisition. A new outcome must be classified
     /// here deliberately.
     /// </summary>
-    public bool IsQuestionOrRefusalNotFailure => Outcome is
+    public bool IsQuestionOrRefusalNotFailure => SearchAgain || BlockingJobId is not null || Outcome is
         ManualImportOutcome.Deferred
         or ManualImportOutcome.CompetingDownloadAcknowledgementRequired
         or ManualImportOutcome.LowConfidenceMatchConfirmationRequired
@@ -195,6 +195,10 @@ public sealed record ManualImportResult(
 
     /// <summary>Set only for <see cref="ManualImportOutcome.AcquisitionInProgress"/> — see <see cref="AcquisitionInProgress"/>.</summary>
     public Guid? ProviderAcquisitionJobId { get; init; }
+
+    public bool SearchAgain { get; init; }
+
+    public Guid? BlockingJobId { get; init; }
 }
 
 public enum ManualImportOutcome

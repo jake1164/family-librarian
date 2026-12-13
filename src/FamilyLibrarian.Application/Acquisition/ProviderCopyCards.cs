@@ -88,7 +88,8 @@ public sealed record ProviderCopyStage(
     string? ProgressCode = null,
     bool CanCancel = false,
     bool CanRetryWithdrawal = false,
-    Uri? DeliveryUri = null);
+    Uri? DeliveryUri = null,
+    bool CanReconcile = false);
 
 /// <summary>
 /// One chosen copy, from asking for it to delivery. Derived on demand from the job, the format's own progress and, while
@@ -97,7 +98,7 @@ public sealed record ProviderCopyStage(
 public static class ProviderCopyCards
 {
     /// <summary>
-    /// Which jobs are copies that went through approval: one with a recorded release, one still in the approval flow or
+    /// Which jobs have a recorded release, are still in the approval flow or
     /// holding its format, or one its source has recorded approval events for.
     /// </summary>
     public static bool IsApprovalCopy(ProviderAcquisitionJob job, bool hasApprovalEvents)
@@ -140,7 +141,13 @@ public static class ProviderCopyCards
 
         if (job.LocalAcquisitionJobId is not null && job.LifecycleState != ProviderAcquisitionJobLifecycleState.Failed)
         {
-            return DescribeReceived(format, isCurrentFile);
+            var received = DescribeReceived(format, isCurrentFile);
+            return job.NextPollAtUtc is null ? received : received with
+            {
+                Explanation = received.Explanation + " Family Librarian still needs to finish processing the saved result.",
+                Alternatives = ProviderCopyAlternatives.Closed,
+                CanReconcile = true
+            };
         }
 
         return job.LifecycleState switch
@@ -234,17 +241,17 @@ public static class ProviderCopyCards
         {
             return new(
                 "Paused", "Paused", "The download is paused at the source.",
-                ProviderCopyAlternatives.Closed, ProgressCode: "AcquisitionPaused");
+                ProviderCopyAlternatives.Closed, ProgressCode: "AcquisitionPaused", CanCancel: job.CanCancelAutomaticDownload);
         }
 
         // "Downloading" is claimed only when the source says so.
         return string.Equals(job.Phase, "downloading", StringComparison.OrdinalIgnoreCase)
             ? new(
                 "Downloading", "Downloading", "The source is downloading this copy.",
-                ProviderCopyAlternatives.Closed, ProgressCode: "AcquisitionInProgress")
+                ProviderCopyAlternatives.Closed, ProgressCode: "AcquisitionInProgress", CanCancel: job.CanCancelAutomaticDownload)
             : new(
-                "WithSource", "With the source", "The source is working on this copy.",
-                ProviderCopyAlternatives.Closed, ProgressCode: "AcquisitionInProgress");
+                "WithSource", "Waiting for provider status", "Family Librarian is waiting for an update on this acquisition.",
+                ProviderCopyAlternatives.Closed, ProgressCode: "AcquisitionInProgress", CanCancel: job.CanCancelAutomaticDownload);
     }
 
     private static ProviderCopyStage DescribeCancelled(ProviderAcquisitionJob job)
@@ -306,8 +313,10 @@ public static class ProviderCopyCards
         {
             "SecurityReviewRequired" or "AwaitingApproval" => Closed(
                 "NeedsDecision", "Needs your decision", "The received file waits for your decision under Security scans."),
-            "IdentityReviewRequired" => Closed(
-                "NeedsDecision", "Needs identification", "The received file could not be matched to this book."),
+            "IdentityReviewRequired" => new(
+                "NeedsDecision", "Needs identification",
+                "The received file could not be matched to this book. Review the evidence under Security scans or choose a different copy.",
+                ProviderCopyAlternatives.Open, ProgressCode: code),
             "SecurityCheckFailed" => NotUsed("Rejected", "The received file did not pass its checks."),
             "FileRemoved" => NotUsed("Removed", "The received file was removed before delivery."),
             "NoAcceptableCopy" or "AcquisitionRetrying" => NotUsed("Not used", "The received file was not acceptable."),
