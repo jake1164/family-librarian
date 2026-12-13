@@ -70,6 +70,9 @@ internal static class VariantScenario
             (await admin.PostAsync($"/api/v1/admin/external-providers/{provider.Id}/test", null)).EnsureSuccessStatusCode();
             (await admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{provider.Id}/fallback-search",
                 new SetExternalProviderFallbackSearchRequest(true, 10_080))).EnsureSuccessStatusCode();
+            // These cases are about which searches are sent, not about holding an ordinary copy for an administrator.
+            (await admin.PutAsJsonAsync("/api/v1/admin/policy/restricted-copy-choice",
+                new FamilyLibrarian.Contracts.Policy.SetAskWhenRestrictedCopyExistsRequest(false))).EnsureSuccessStatusCode();
         }
 
         if (providerConfidence is not null)

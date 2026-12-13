@@ -25,11 +25,12 @@ public sealed partial class AutomaticRequestFulfillmentHostedService(
                 await using var scope = scopeFactory.CreateAsyncScope();
                 var fulfillment = scope.ServiceProvider.GetRequiredService<AutomaticRequestFulfillmentService>();
                 var rechecks = scope.ServiceProvider.GetRequiredService<ExternalProviderRecheckService>();
-                var processed = await fulfillment.ProcessPendingAsync(stoppingToken);
-                var checkedProviders = await rechecks.ProcessDueAsync(stoppingToken);
-                // After the normal passes, so that anything they can fill is filled first.
-                checkedProviders += await scope.ServiceProvider.GetRequiredService<SupervisedSearchService>()
+                // The restricted search goes first: it is made for every request, and an ordinary external download
+                // waits for its answer when the "ask me when a restricted copy exists" setting is on.
+                var checkedProviders = await scope.ServiceProvider.GetRequiredService<SupervisedSearchService>()
                     .ProcessDueAsync(stoppingToken);
+                var processed = await fulfillment.ProcessPendingAsync(stoppingToken);
+                checkedProviders += await rechecks.ProcessDueAsync(stoppingToken);
                 if (processed > 0)
                 {
                     LogProcessedRequests(processed);

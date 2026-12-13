@@ -15,11 +15,12 @@ using static FamilyLibrarian.Web.Tests.AcquisitionLimitTestSupport;
 
 namespace FamilyLibrarian.Web.Tests;
 
-// The grace period is only for normal sources that are still inconclusive. Every case runs the real normal passes and
-// then one supervised pass; each has its own database. The one external source is both a normal source (an ordinary
-// search) and the supervised one (a flagged search), unless a case takes it out of the normal schedule.
+// A request is searched by the restricted source at the next pass, whatever the normal sources are doing. Every case runs
+// the real normal passes and then one supervised pass; each has its own database. The one external source is both a
+// normal source (an ordinary search) and the supervised one (a flagged search), unless a case takes it out of the
+// normal schedule.
 
-/// <summary>A normal source with nothing left to try never makes a request wait for the grace period.</summary>
+/// <summary>A normal source with nothing left to try, or nothing yet tried, never holds the restricted search back.</summary>
 [TestClass]
 public sealed class SupervisedSearchExhaustionEndpointTests
 {
@@ -35,7 +36,7 @@ public sealed class SupervisedSearchExhaustionEndpointTests
     [DataRow("built-in-delivered-a-wrong-book")]
     [DataRow("built-in-delivered-a-damaged-file")]
     [DataRow("built-in-empty-and-external-spent")]
-    public async Task ASupervisedSearchRunsWithoutWaitingForTheGracePeriod(string how)
+    public async Task ASupervisedSearchRunsAtOnceWhateverTheNormalSourcesHaveDone(string how)
     {
         var builtIn = new TimingBuiltInSource();
         await using var scenario = await TimingScenario.CreateAsync(how.StartsWith("built-in", StringComparison.Ordinal) ? builtIn : null);
@@ -54,7 +55,6 @@ public sealed class SupervisedSearchExhaustionEndpointTests
                 scenario.NormalCopies("copy-a");
                 await scenario.RequestAsync();
                 await scenario.FailTheDownloadAsync();
-                await scenario.NothingYetAsync("A failed copy with attempts left has more to try until the next look.");
                 await rig.RecheckEverythingAsync();
                 break;
             case "attempt-limit-spent-by-failed-downloads":
@@ -92,7 +92,6 @@ public sealed class SupervisedSearchExhaustionEndpointTests
                     _ => null
                 };
                 await scenario.RequestAsync();
-                await scenario.NothingYetAsync("The built-in source has not been asked yet.");
                 await scenario.BuiltInPassAsync();
                 Assert.AreEqual(1, builtIn.Fetches, "The built-in source's copy was tried.");
                 break;
@@ -113,7 +112,7 @@ public sealed class SupervisedSearchExhaustionEndpointTests
     private static byte[] Damaged() => Encoding.UTF8.GetBytes("This is not a book file.");
 }
 
-/// <summary>While a normal source is unavailable, failing, unfinished or unasked, the grace period applies.</summary>
+/// <summary>An unavailable, failing, unfinished or unasked normal source does not delay the restricted search either.</summary>
 [TestClass]
 public sealed class SupervisedSearchInconclusiveEndpointTests
 {
@@ -132,7 +131,7 @@ public sealed class SupervisedSearchInconclusiveEndpointTests
     [DataRow("built-in-not-ready")]
     [DataRow("built-in-search-failed")]
     [DataRow("one-source-spent-another-not-asked")]
-    public async Task TheRequestWaitsForTheGracePeriodAndIsThenSearched(string how)
+    public async Task TheRequestIsSearchedAtOnceWhateverANormalSourceIsDoing(string how)
     {
         var builtIn = new TimingBuiltInSource();
         var needsBuiltIn = how.StartsWith("built-in", StringComparison.Ordinal) || how.StartsWith("one-source", StringComparison.Ordinal);
@@ -213,38 +212,13 @@ public sealed class SupervisedSearchInconclusiveEndpointTests
                 break;
         }
 
-        await scenario.NothingYetAsync("A normal source has not finished.");
-        await SupervisedSetup.AgeRequestsAsync(rig.Harness, TimeSpan.FromMinutes(61));
         await scenario.AssertSearchedNowAsync();
-    }
-
-    [TestMethod]
-    [DataRow("daily-source-not-yet-asked")]
-    [DataRow("search-failed")]
-    [DataRow("download-still-running")]
-    public async Task AGracePeriodOfZeroDoesNotWaitForAnInconclusiveSource(string how)
-    {
-        await using var scenario = await TimingScenario.CreateAsync(graceMinutes: 0);
-        var rig = scenario.Rig;
-        if (how == "search-failed") scenario.Normal(_ => throw new HttpRequestException("down"));
-        if (how == "download-still-running")
-        {
-            scenario.NormalCopies("copy-a");
-            rig.Harness.Client.KeepJobsRunning = true;
-        }
-
-        await scenario.RequestAsync();
-        if (how != "daily-source-not-yet-asked") await rig.Harness.RecheckAsync();
-
-        await scenario.AssertSearchedNowAsync();
-        Assert.AreEqual(0, (await SupervisedSetup.ProviderAsync(rig.Harness)).InconclusiveSourceGraceMinutes,
-            "Zero is stored as chosen, not replaced by the default.");
     }
 }
 
 /// <summary>
 /// A retry after a failed copy repeats only the searches that found something, so an empty answer leaves the source's
-/// other searches unrun. They must be due at once, not a schedule away, and the retries must not restart the grace.
+/// other searches unrun. They must be due at once, not a schedule away.
 /// </summary>
 [TestClass]
 public sealed class SupervisedSearchRetryEndpointTests2
@@ -266,7 +240,6 @@ public sealed class SupervisedSearchRetryEndpointTests2
         Assert.AreEqual(ProviderAttemptOutcome.NoMatch, latest.Outcome);
         Assert.IsFalse(latest.FoundNoEligibleSource, "The retry did not search everything.");
         Assert.IsTrue(latest.NextEligibleCheckAtUtc <= DateTimeOffset.UtcNow, "Its other searches are eligible to run now.");
-        await scenario.NothingYetAsync("The other searches have not run yet.");
 
         var searched = rig.Harness.Client.SearchCount;
         await rig.Harness.RecheckAsync();
@@ -274,45 +247,14 @@ public sealed class SupervisedSearchRetryEndpointTests2
         Assert.IsGreaterThan(searched + 1, rig.Harness.Client.SearchCount, "Every search form ran.");
         await scenario.AssertSearchedNowAsync();
     }
-
-    [TestMethod]
-    public async Task ARetryDoesNotRestartTheGracePeriod()
-    {
-        await using var scenario = await TimingScenario.CreateAsync();
-        scenario.NormalCopies("copy-a", "copy-b");
-        await scenario.RequestAsync();
-        await SupervisedSetup.AgeRequestsAsync(scenario.Rig.Harness, TimeSpan.FromMinutes(61));
-
-        await scenario.FailTheDownloadAsync();
-
-        await scenario.AssertSearchedNowAsync();
-    }
-
-    [TestMethod]
-    public async Task ADecisionAndItsDismissalDoNotRestartTheGracePeriod()
-    {
-        await using var scenario = await TimingScenario.CreateAsync();
-        var rig = scenario.Rig;
-        var collection = WaitingRecheckClient.Collection("collection");
-        scenario.Normal(_ => [collection with { Work = collection.Work with { Title = "The Hobbit / Another Novel" } }]);
-        await scenario.RequestAsync();
-        await rig.Harness.RecheckAsync();
-        await SupervisedSetup.AgeRequestsAsync(rig.Harness, TimeSpan.FromMinutes(61));
-        await scenario.NothingYetAsync("A question is open.");
-
-        (await rig.Harness.Admin.PostAsJsonAsync($"/api/v1/requests/{scenario.Request.Id}/needs-review/resolve",
-            new ResolveNeedsReviewRequest(null))).EnsureSuccessStatusCode();
-
-        await scenario.AssertSearchedNowAsync();
-    }
 }
 
-/// <summary>What holds a supervised search back even with no grace period, and what releases it.</summary>
+/// <summary>What still holds a supervised search back (the queue and its limits), and what no longer does.</summary>
 [TestClass]
 public sealed class SupervisedSearchBlockingEndpointTests
 {
     [TestMethod]
-    public async Task AnOpenRequesterQuestionHoldsTheSearch()
+    public async Task AnOpenRequesterQuestionDoesNotHoldTheSearch()
     {
         await using var scenario = await TimingScenario.CreateAsync(graceMinutes: 0);
         var collection = WaitingRecheckClient.Collection("collection");
@@ -322,11 +264,11 @@ public sealed class SupervisedSearchBlockingEndpointTests
         Assert.IsNotNull(await scenario.Rig.Harness.ReadAsync(database =>
             database.BookRequests.Select(request => request.QuestionKind).SingleAsync()));
 
-        await scenario.NothingYetAsync("A person has a choice to make.");
+        await scenario.AssertSearchedNowAsync();
     }
 
     [TestMethod]
-    public async Task ACopyAPersonCanStillChooseHoldsTheSearchEvenAfterTheAttemptLimitIsSpentAndIsLeftAlone()
+    public async Task ACopyAPersonCanStillChooseDoesNotHoldTheSearchAndIsLeftAlone()
     {
         await using var scenario = await TimingScenario.CreateAsync(graceMinutes: 0);
         var rig = scenario.Rig;
@@ -345,7 +287,7 @@ public sealed class SupervisedSearchBlockingEndpointTests
                 .Select(candidate => candidate.ProviderResultId).ToList());
         CollectionAssert.AreEqual(new List<string> { "copy-b" }, kept);
 
-        await scenario.NothingYetAsync("A copy is waiting for someone to choose it.");
+        await scenario.AssertSearchedNowAsync();
 
         var after = await rig.Harness.ReadAsync(async database =>
             (await database.BookRequests.Include(request => request.ReviewCandidates).SingleAsync()).ReviewCandidates
@@ -360,7 +302,7 @@ public sealed class SupervisedSearchBlockingEndpointTests
     }
 
     [TestMethod]
-    public async Task ACopyWhoseSourceIsNoLongerThereDoesNotHoldTheSearch()
+    public async Task ACopyWaitingForReviewDoesNotHoldTheSearchAnyMoreThanOneWhoseSourceIsGone()
     {
         await using var scenario = await TimingScenario.CreateAsync(graceMinutes: 0);
         var rig = scenario.Rig;
@@ -368,10 +310,8 @@ public sealed class SupervisedSearchBlockingEndpointTests
         await scenario.RequestAsync();
         await rig.Harness.RecheckAsync();
         Assert.IsNull(await rig.Harness.ReadAsync(database => database.BookRequests.Select(request => request.QuestionKind).SingleAsync()));
-        await scenario.NothingYetAsync("A copy is waiting for someone to choose it.");
-
-        await rig.Harness.ReadAsync(database => database.RequestReviewCandidates.ExecuteUpdateAsync(
-            set => set.SetProperty(candidate => candidate.ProviderId, "removed-source")));
+        Assert.IsNotNull(await rig.Harness.ReadAsync(database => database.RequestReviewCandidates.Select(c => c.Id).FirstOrDefaultAsync()),
+            "A copy is waiting for someone to choose it.");
 
         await scenario.AssertSearchedNowAsync();
     }
@@ -438,7 +378,10 @@ public sealed class SupervisedSearchBlockingEndpointTests
         await rig.Harness.RecheckAsync();
         var other = await rig.NewRequestAsync();
 
-        await scenario.NothingYetAsync("The waiting format could not take a place back.");
+        // The newer request, which holds the only place, is searched at once; the waiting format cannot take a place back.
+        await SupervisedSetup.PassAsync(rig.Harness);
+        Assert.AreEqual(0, await SearchesForAsync(rig, scenario.Request.Id), "The waiting format could not take a place back.");
+        Assert.AreEqual(1, await SearchesForAsync(rig, other.Id));
 
         await rig.CancelAsync(other);
         await scenario.AssertSearchedNowAsync();
@@ -495,9 +438,6 @@ public sealed class SupervisedSearchBlockingEndpointTests
         (await rig.Harness.Admin.PostAsJsonAsync($"/api/v1/requests/{scenario.Request.Id}/transitions",
             new ChangeBookRequestStatusRequest("PendingAcquisition", null))).EnsureSuccessStatusCode();
 
-        await scenario.NothingYetAsync("The normal source has not answered since the book was asked for again.");
-
-        await rig.RecheckEverythingAsync();
         await scenario.AssertSearchedNowAsync();
         Assert.AreEqual(2, await SearchesForAsync(rig, scenario.Request.Id));
     }
@@ -539,7 +479,7 @@ public sealed class SupervisedSearchDisagreeingSourcesEndpointTests
 {
     [TestMethod]
     [DataRow(0, DisplayName = "no grace period")]
-    [DataRow(60, DisplayName = "the usual grace period, once it has passed")]
+    [DataRow(60, DisplayName = "the usual grace period")]
     public async Task AReviewForDisagreeingSourcesDoesNotHoldTheSearchAndIsNotResolvedByIt(int graceMinutes)
     {
         var first = new TimingBuiltInSource { Offers = true };
@@ -556,12 +496,6 @@ public sealed class SupervisedSearchDisagreeingSourcesEndpointTests
                 await database.RequestReviewCandidates.CountAsync());
         });
         Assert.AreEqual((RequestStatus.NeedsReview, (RequestReviewCategory?)RequestReviewCategory.ProviderDisagreement, 2, 0), before);
-        if (graceMinutes > 0)
-        {
-            await scenario.NothingYetAsync("Both sources have answered, but a person has not yet chosen between them.");
-            await SupervisedSetup.AgeRequestsAsync(rig.Harness, TimeSpan.FromMinutes(61));
-        }
-
         await scenario.AssertSearchedNowAsync();
 
         var after = await rig.Harness.ReadAsync(async database =>
@@ -704,7 +638,8 @@ internal sealed class TimingScenario : IAsyncDisposable
     public BookRequestResponse Request => _request ?? throw new InvalidOperationException("Nothing has been requested.");
 
     public static async Task<TimingScenario> CreateAsync(
-        TimingBuiltInSource? builtIn = null, int graceMinutes = 60, TimingBuiltInSource? secondBuiltIn = null)
+        TimingBuiltInSource? builtIn = null, int graceMinutes = 60, TimingBuiltInSource? secondBuiltIn = null,
+        bool askWhenRestricted = false)
     {
         var rig = await WorkflowRig.CreateAsync(services =>
         {
@@ -714,7 +649,7 @@ internal sealed class TimingScenario : IAsyncDisposable
                 services.AddSingleton<IAutomaticDirectAcquisitionProvider>(source);
             }
         });
-        await SupervisedSetup.EnableAsync(rig.Harness, graceMinutes);
+        await SupervisedSetup.EnableAsync(rig.Harness, graceMinutes, askWhenRestricted);
         var scenario = new TimingScenario(rig);
         scenario.Normal(_ => []);
         return scenario;

@@ -18,6 +18,7 @@ internal static class SupervisedSearchEndpoints
 
         supervised.MapGet("/supervised-searches", GetAsync);
         supervised.MapPost("/formats/{formatId:guid}/supervised-searches", SearchNowAsync);
+        supervised.MapPost("/formats/{formatId:guid}/supervised-searches/release", ReleaseHoldAsync);
 
         return app;
     }
@@ -46,6 +47,19 @@ internal static class SupervisedSearchEndpoints
         };
     }
 
+    private static async Task<IResult> ReleaseHoldAsync(
+        Guid requestId, Guid formatId, SupervisedSearchService service, ProviderBrowserLinks links,
+        CancellationToken cancellationToken)
+    {
+        var outcome = await service.ReleaseHoldAsync(requestId, formatId, cancellationToken);
+        return outcome switch
+        {
+            SupervisedSearchNowOutcome.Searched => await GetAsync(requestId, service, links, cancellationToken),
+            SupervisedSearchNowOutcome.NotFound => Results.NotFound(),
+            _ => Results.Conflict(new { message = "Nothing is holding that format back." })
+        };
+    }
+
     private static SupervisedSearchResponse ToResponse(
         Guid requestId, SupervisedSearchOverview overview, ProviderBrowserLinks links) => new(
         overview.Available,
@@ -60,7 +74,8 @@ internal static class SupervisedSearchEndpoints
                 links.Text(source.ProviderId, source.Error, ProviderBrowserLinks.WithheldText),
                 source.NextAttemptAtUtc,
                 source.CanRequest,
-                [.. source.Candidates.Select(candidate => ToCandidate(requestId, format, source, candidate, links))]))]))]);
+                [.. source.Candidates.Select(candidate => ToCandidate(requestId, format, source, candidate, links))]))],
+            format.HeldForAdministrator))]);
 
     private static SupervisedCandidateResponse ToCandidate(
         Guid requestId, SupervisedFormatOverview format, SupervisedSourceOverview source,

@@ -12,11 +12,18 @@ public sealed class SupervisedSearchApiClient(HttpClient httpClient, Antiforgery
         await httpClient.GetFromJsonAsync<SupervisedSearchResponse>(
             $"api/v1/admin/requests/{requestId}/supervised-searches", cancellationToken);
 
-    public async Task<SupervisedSearchOutcome> SearchNowAsync(
-        Guid requestId, Guid formatId, CancellationToken cancellationToken = default)
+    public Task<SupervisedSearchOutcome> SearchNowAsync(
+        Guid requestId, Guid formatId, CancellationToken cancellationToken = default) =>
+        PostAsync($"api/v1/admin/requests/{requestId}/formats/{formatId}/supervised-searches", cancellationToken);
+
+    /// <summary>Tells the server not to wait for the restricted copies, so an ordinary copy may download.</summary>
+    public Task<SupervisedSearchOutcome> ReleaseHoldAsync(
+        Guid requestId, Guid formatId, CancellationToken cancellationToken = default) =>
+        PostAsync($"api/v1/admin/requests/{requestId}/formats/{formatId}/supervised-searches/release", cancellationToken);
+
+    private async Task<SupervisedSearchOutcome> PostAsync(string path, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(
-            HttpMethod.Post, $"api/v1/admin/requests/{requestId}/formats/{formatId}/supervised-searches");
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
         await antiforgery.AttachAsync(request, cancellationToken);
 
         using var response = await httpClient.SendAsync(request, cancellationToken);

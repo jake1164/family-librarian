@@ -769,44 +769,51 @@ A source may keep some copies for use after the normal options (protocol
 section 6). An administrator allows this per source on the External providers
 page; it is off by default and offered only for a source that declares it.
 
-An automatic supervised search happens only for a real request whose format is
-still wanted, with no copy received and nothing waiting on a person: an
-unanswered requester question, or a normal copy somebody can still choose (its
-source is still there and it has not been ruled out). A review record alone,
-a used-up attempt limit and a failed download or check hold nothing back, and
-nothing a person has still to decide is discarded to make way. A request left
-for a librarian because two sources disagree also waits for that decision. The
-queue pause and the workflow and capacity limits apply as to any search. Within those limits it is due at the next background pass when
-the normal sources are used up:
+A source that is allowed this is searched for every real request whose format
+is still wanted, with no copy received, at the next background pass after the
+request is made or asked for again. The search does not wait for anything: not
+for the normal sources to be used up, not for a grace period, and not for an
+unanswered requester question, a normal copy somebody can still choose, or a
+review of disagreeing sources. It only searches and shows; it downloads nothing,
+so none of those has anything to protect, and nothing a person has still to
+decide is discarded to make way. The queue pause and the workflow and capacity
+limits apply as to any search. Only an actual request starts it: browsing,
+catalog searches and the library upgrade scan never do.
 
-- no normal source is configured for the format; or
-- no download of it is unfinished, and every normal source has nothing left to
-  try: it searched completely and had nothing eligible; its delivered copy did
-  not survive the checks; it spent its automatic attempt limit; or a failed
-  download or check left the request for a librarian with no further copy to
-  try. Only answers since the request last entered the queue count, apart from a
-  built-in source, which is not asked again about a request left for a
-  librarian.
+The background pass runs this search before the normal ones, so that a normal
+download deciding what to do can see its answer.
 
-This is deliberately wider than the "awaiting a source" classification, which
-also frees capacity and so is never given to a format with a failed download.
+#### Ask me when a restricted copy exists
 
-While a normal source is still inconclusive, the search is due when the source's
-**inconclusive source grace period** has passed, counted from when the request
-was made or asked for again. That covers a source that is unavailable, failing,
-rate limited, partly answered or not yet asked; a download that is unfinished or
-that the source refused; and a source that still has a copy, or a form of its
-search, left to try. The period is 60 minutes unless changed and 0 does not
-wait. It reads no source state, so a weekly, failing or slow source cannot delay
-a search past it, and an unfinished download does not stop the search then,
-because finding a copy grants nothing. It never delays a search that is already
-due for one of the reasons above, or an administrator's own search.
+One global setting, on the Acquisition policy page and on by default, decides
+what an ordinary (unrestricted) external download does while a restricted
+source may have a usable copy. A usable copy is a sure title-and-author match
+that the source does not block and nobody has ruled out for this request.
+Uncertain, unrelated, blocked or ruled-out results never hold anything back.
+
+| Usable copies | Setting on | Setting off |
+| --- | --- | --- |
+| Ordinary and restricted | Nothing downloads. The administrator chooses, and the request waits for as long as it takes | The ordinary copy downloads |
+| Ordinary only (the restricted search found nothing usable, was blocked, or failed) | The ordinary copy downloads once the restricted search has answered | The ordinary copy downloads |
+| Restricted only | Shown for approval | Shown for approval |
+| Neither | The request keeps looking | The request keeps looking |
+
+While the setting is on, an ordinary download first waits for the restricted
+search of that request to answer, so a restricted copy cannot be missed by a
+race. It waits at most 30 minutes from the start of the request, so a restricted
+source that cannot be searched never keeps a book from downloading. A held
+format is not searched at the ordinary source meanwhile, so a held request costs
+no repeated searches. On the request page the administrator either chooses a
+copy (which holds the format as any approval does) or chooses **Let the ordinary
+copy download**, which stops the hold for that request; the restricted copies
+stay listed and can still be chosen. Releasing is written to the audit log.
+The built-in public-domain sources are not affected by the setting.
 
 Each source is searched once per requested format and request cycle, with the
 base search only. A search that fails is retried three times, fifteen minutes
 apart or later if the source asks. A completed search, including an empty one,
-is never repeated by itself. An administrator can search at once from the
-request page, whatever the grace period.
+is never repeated by itself. An administrator can search again at once from the
+request page.
 
 What is found is shown only to administrators on the request page, with the
 source's own description, and administrators are notified. It is not part of

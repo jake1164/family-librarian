@@ -21,7 +21,7 @@ namespace FamilyLibrarian.Web.Tests;
 public sealed class SupervisedSearchWaitEndpointTests
 {
     [TestMethod]
-    public async Task AfterTheWaitOneFlaggedSearchStoresCopiesForTheAdministratorAndIsNotRepeated()
+    public async Task OneFlaggedSearchStoresCopiesForTheAdministratorAtOnceAndIsNotRepeated()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         await using var harness = await WaitingHarness.CreateAsync(fixture);
@@ -30,11 +30,7 @@ public sealed class SupervisedSearchWaitEndpointTests
         var request = await harness.RequestHobbitAsync();
         var formatId = request.Formats.Single().FormatId;
 
-        // Still inside the wait, with a normal source that has not yet answered: nothing is searched.
-        Assert.AreEqual(0, await SupervisedSetup.PassAsync(harness));
-        Assert.AreEqual(0, harness.Client.SearchCount);
-
-        await SupervisedSetup.AgeRequestsAsync(harness, TimeSpan.FromMinutes(61));
+        // At the very next pass, with a normal source that has not answered yet and no wait of any kind.
         Assert.AreEqual(1, await SupervisedSetup.PassAsync(harness));
 
         var sent = harness.Client.Searches.Single();
@@ -81,7 +77,7 @@ public sealed class SupervisedSearchWaitEndpointTests
     }
 }
 
-/// <summary>When every normal source has established that it has nothing, there is no wait.</summary>
+/// <summary>A request is searched at once, whatever state the normal sources are in.</summary>
 [TestClass]
 public sealed class SupervisedSearchProofEndpointTests
 {
@@ -142,7 +138,6 @@ public sealed class SupervisedSearchProofEndpointTests
         await SupervisedSetup.EnableAsync(harness, graceMinutes: 10_080);
         harness.Client.Script = SupervisedSetup.OnlyWhenAskedForSupervisedCopies;
         var request = await harness.RequestHobbitAsync();
-        Assert.AreEqual(0, await SupervisedSetup.PassAsync(harness));
 
         await using (var scope = harness.Factory.Services.CreateAsyncScope())
         {
@@ -157,12 +152,12 @@ public sealed class SupervisedSearchProofEndpointTests
     }
 }
 
-/// <summary>A copy waiting for a person's decision means the normal options are not used up.</summary>
+/// <summary>A copy waiting for a person's decision does not hold the restricted search back.</summary>
 [TestClass]
 public sealed class SupervisedSearchReviewBlocksEndpointTests
 {
     [TestMethod]
-    public async Task AnOpenCandidateReviewBlocksTheAutomaticSearchEvenAfterTheWait()
+    public async Task AnOpenCandidateReviewDoesNotBlockTheAutomaticSearch()
     {
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         await using var harness = await WaitingHarness.CreateAsync(fixture);
@@ -172,11 +167,14 @@ public sealed class SupervisedSearchReviewBlocksEndpointTests
         await harness.RecheckAsync();
         Assert.AreEqual(1, await harness.ReadAsync(database =>
             database.RequestReviewCandidates.CountAsync(item => item.RequestId == request.Id)));
-        await SupervisedSetup.AgeRequestsAsync(harness, TimeSpan.FromDays(1));
         var searches = harness.Client.SearchCount;
 
-        Assert.AreEqual(0, await SupervisedSetup.PassAsync(harness));
-        Assert.AreEqual(searches, harness.Client.SearchCount);
+        Assert.AreEqual(1, await SupervisedSetup.PassAsync(harness));
+        Assert.AreEqual(searches + 1, harness.Client.SearchCount);
+        Assert.IsTrue(harness.Client.Searches.Last().Fallback);
+        Assert.AreEqual(1, await harness.ReadAsync(database =>
+            database.RequestReviewCandidates.CountAsync(item => item.RequestId == request.Id)),
+            "The copy a person can still choose is left alone.");
     }
 }
 
@@ -326,15 +324,25 @@ internal static class SupervisedSetup
         (await harness.Admin.PostAsync($"/api/v1/admin/external-providers/{id}/test", null)).EnsureSuccessStatusCode();
     }
 
-    public static async Task<string> EnableAsync(WaitingHarness harness, int graceMinutes)
+    /// <summary>
+    /// Turns the source's supervised search on. The "ask me when a restricted copy exists" setting is off unless a test
+    /// asks for it, so the older cases keep testing what they were written for: this search, not the hold on ordinary copies.
+    /// </summary>
+    public static async Task<string> EnableAsync(WaitingHarness harness, int graceMinutes, bool askWhenRestricted = false)
     {
         var provider = await ProviderAsync(harness);
         await DeclareAsync(harness, provider.Id);
         (await harness.Admin.PutAsJsonAsync(
             $"/api/v1/admin/external-providers/{provider.Id}/fallback-search",
             new SetExternalProviderFallbackSearchRequest(true, graceMinutes))).EnsureSuccessStatusCode();
+        await SetAskWhenRestrictedAsync(harness, askWhenRestricted);
         return provider.ProviderId;
     }
+
+    public static async Task SetAskWhenRestrictedAsync(WaitingHarness harness, bool ask) =>
+        (await harness.Admin.PutAsJsonAsync(
+            "/api/v1/admin/policy/restricted-copy-choice",
+            new FamilyLibrarian.Contracts.Policy.SetAskWhenRestrictedCopyExistsRequest(ask))).EnsureSuccessStatusCode();
 
     public static async Task<int> PassAsync(WaitingHarness harness)
     {

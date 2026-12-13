@@ -52,11 +52,32 @@ public sealed class AcquisitionPolicyService(
         return AcquisitionPolicyCommandResult.Success(ToStatus(settings));
     }
 
+    public async Task<AcquisitionPolicyCommandResult> SetAskWhenRestrictedCopyExistsAsync(
+        bool ask, CancellationToken cancellationToken)
+    {
+        var settings = await store.GetOrCreateAsync(cancellationToken);
+        if (settings.AskWhenRestrictedCopyExists != ask)
+        {
+            settings.SetAskWhenRestrictedCopyExists(ask, currentUser.UserId, clock.UtcNow);
+            await store.SaveChangesAsync(cancellationToken);
+            await audit.WriteAsync(
+                AuditActions.AcquisitionPolicyRestrictedCopyChoiceChanged,
+                AuditSubjectTypes.AcquisitionPolicy,
+                "ask-when-restricted-copy-exists",
+                new { Ask = ask },
+                cancellationToken);
+        }
+
+        return AcquisitionPolicyCommandResult.Success(ToStatus(settings));
+    }
+
     private static AcquisitionPolicySettingsStatus ToStatus(AcquisitionPolicySettings? settings) =>
-        new(settings?.DefaultProfileId ?? PolicyProfileIds.ManualChoice, settings?.UpdatedAtUtc);
+        new(settings?.DefaultProfileId ?? PolicyProfileIds.ManualChoice, settings?.UpdatedAtUtc,
+            settings?.AskWhenRestrictedCopyExists ?? true);
 }
 
-public sealed record AcquisitionPolicySettingsStatus(string DefaultProfileId, DateTimeOffset? UpdatedAtUtc);
+public sealed record AcquisitionPolicySettingsStatus(
+    string DefaultProfileId, DateTimeOffset? UpdatedAtUtc, bool AskWhenRestrictedCopyExists = true);
 
 public sealed record AcquisitionPolicyCommandResult(
     AcquisitionPolicyCommandOutcome Outcome, AcquisitionPolicySettingsStatus? Status, string? Error)

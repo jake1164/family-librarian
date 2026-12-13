@@ -28,6 +28,13 @@ public sealed class AcquisitionPolicySettings
 
     public string DefaultProfileId { get; private set; } = PolicyProfileIds.ManualChoice;
 
+    /// <summary>
+    /// When on, an ordinary download waits while a usable copy from a restricted source exists, so an administrator
+    /// chooses. When off, the ordinary copy downloads automatically and the restricted copy is only shown. On by
+    /// default: a household that has set up a restricted source expects to be asked before it is bypassed.
+    /// </summary>
+    public bool AskWhenRestrictedCopyExists { get; private set; } = true;
+
     public Guid? UpdatedByUserId { get; private set; }
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
@@ -35,6 +42,13 @@ public sealed class AcquisitionPolicySettings
     public DateTimeOffset UpdatedAtUtc { get; private set; }
 
     public uint Version { get; private set; }
+
+    public void SetAskWhenRestrictedCopyExists(bool ask, Guid? actorUserId, DateTimeOffset updatedAtUtc)
+    {
+        AskWhenRestrictedCopyExists = ask;
+        UpdatedByUserId = actorUserId;
+        UpdatedAtUtc = updatedAtUtc;
+    }
 
     public void SetDefaultProfile(string profileId, Guid? actorUserId, DateTimeOffset updatedAtUtc)
     {

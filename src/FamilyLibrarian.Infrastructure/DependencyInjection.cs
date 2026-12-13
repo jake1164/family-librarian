@@ -447,6 +447,7 @@ public static class DependencyInjection
         services.AddScoped<AutomaticRequestFulfillmentService>();
         services.AddScoped<ExternalProviderRecheckService>();
         services.AddScoped<SupervisedSearchService>();
+        services.AddScoped<RestrictedCopyGate>();
         services.AddScoped<ProviderActivityService>();
         services.AddScoped<AcquisitionQuestionService>();
         services.AddScoped<IAcquisitionPreferenceStore, AcquisitionPreferenceRepository>();

@@ -1294,6 +1294,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(search => search.LastError).HasColumnName("last_error").HasMaxLength(SupervisedSearch.MaximumErrorLength);
             entity.Property(search => search.CandidatesJson).HasColumnName("candidates_json").HasColumnType("jsonb").IsRequired();
             entity.Property(search => search.CandidateCount).HasColumnName("candidate_count");
+            entity.Property(search => search.ReleasedAtUtc).HasColumnName("released_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(search => search.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(search => search.Version).HasColumnName("xmin").IsRowVersion();
 
@@ -2179,6 +2180,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.HasKey(settings => settings.Id);
             entity.Property(settings => settings.Id).HasColumnName("id").ValueGeneratedNever();
             entity.Property(settings => settings.DefaultProfileId).HasColumnName("default_profile_id").HasMaxLength(64).IsRequired();
+            entity.Property(settings => settings.AskWhenRestrictedCopyExists).HasColumnName("ask_when_restricted_copy_exists").HasDefaultValue(true);
             entity.Property(settings => settings.UpdatedByUserId).HasColumnName("updated_by_user_id");
             entity.Property(settings => settings.CreatedAtUtc).HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(settings => settings.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");

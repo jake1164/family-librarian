@@ -23,23 +23,21 @@ namespace FamilyLibrarian.Application.Acquisition;
 /// review queue, so a requester can neither see nor choose what it finds.
 /// </summary>
 /// <remarks>
-/// An automatic search is made only for an actual request, once per source, requested format and request cycle. It is
-/// due at once when the normal sources have nothing left to try, or none is configured. While any of them is still
-/// inconclusive (unavailable, failing, unfinished or not yet asked), it is due when the source's grace period has
-/// passed. The grace rule reads no source state, so a slow, failing, weekly or never-ready source cannot hold a
-/// search back past it.
+/// An automatic search is made for every actual request, once per source, requested format and request cycle, at
+/// the next background pass after the request is made. It does not wait for the normal sources, a grace period, an
+/// open question or a copy already waiting for review: a restricted source is always asked, and what it finds is
+/// shown. Browsing and catalog searches never reach it; only this service sends the fallback search.
 /// </remarks>
 public sealed class SupervisedSearchService(
     IRequestRepository requests,
     ISupervisedSearchStore searches,
     IExternalProviderStore providers,
-    IEnumerable<IAutomaticDirectAcquisitionProvider> builtInProviders,
     ExternalCandidateAvailabilityChecker candidateChecker,
     IProviderAcquisitionJobStore providerJobs,
-    IProviderAttemptRepository attempts,
     IWorkLookup workLookup,
     AcquisitionWorkflowGate workflows,
     AcquisitionAdmissionService admission,
+    RestrictedCopyGate gate,
     NotificationService notifications,
     IAuditWriter audit,
     IClock clock)
@@ -66,18 +64,16 @@ public sealed class SupervisedSearchService(
             RequestBatchSize, cancellationToken, includeNeedsReview: true, includeProviderDisagreementReviews: true,
             includeSpentBudgetReviews: true,
             excludedFormatIds: await admission.ListCapacityDeferredFormatIdsAsync(cancellationToken));
-        var reachable = await ListReachableSourceIdsAsync(cancellationToken);
         var made = 0;
         foreach (var request in pending)
         {
             var cycle = CycleStartedAtUtc(request);
-            foreach (var format in request.Formats.Where(format => IsOpenForAutomaticSearch(request, format, reachable)))
+            foreach (var format in request.Formats.Where(format => IsOpenForAutomaticSearch(request, format)))
             {
                 foreach (var provider in supervised)
                 {
                     var record = await searches.FindAsync(format.Id, provider.Id, cycle, cancellationToken);
                     if (record is not null && !record.IsDue(clock.UtcNow) ||
-                        !await IsTimeToSearchAsync(request, format, provider, cycle, cancellationToken) ||
                         ExternalCandidateAvailabilityChecker.IsKnownSearchUnavailable(provider))
                     {
                         continue;
@@ -149,6 +145,46 @@ public sealed class SupervisedSearchService(
         return SupervisedSearchNowOutcome.Searched;
     }
 
+    /// <summary>
+    /// An administrator chooses not to wait for what the restricted searches found, so an ordinary copy may download.
+    /// Nothing is deleted: the copies stay listed and can still be chosen.
+    /// </summary>
+    public async Task<SupervisedSearchNowOutcome> ReleaseHoldAsync(
+        Guid requestId, Guid requestFormatId, CancellationToken cancellationToken)
+    {
+        var request = await requests.FindRequestForAdminAsync(requestId, cancellationToken);
+        var format = request?.Formats.FirstOrDefault(format => format.Id == requestFormatId);
+        if (request is null || format is null)
+        {
+            return SupervisedSearchNowOutcome.NotFound;
+        }
+
+        var cycle = CycleStartedAtUtc(request);
+        var released = new List<string>();
+        // Found one by one, as tracked records: the list the overview reads is not tracked and could not be saved.
+        foreach (var provider in await providers.ListEnabledAsync(cancellationToken))
+        {
+            var record = await searches.FindAsync(requestFormatId, provider.Id, cycle, cancellationToken);
+            if (record is { CompletedAtUtc: not null, ReleasedAtUtc: null })
+            {
+                record.ReleaseHold(clock.UtcNow);
+                released.Add(record.ProviderId);
+            }
+        }
+
+        if (released.Count == 0)
+        {
+            return SupervisedSearchNowOutcome.NotWanted;
+        }
+
+        await searches.SaveChangesAsync(cancellationToken);
+        await audit.WriteAsync(
+            AuditActions.SupervisedHoldReleased, AuditSubjectTypes.BookRequest, request.Id.ToString(),
+            new { RequestFormatId = requestFormatId, Providers = released },
+            cancellationToken);
+        return SupervisedSearchNowOutcome.Searched;
+    }
+
     /// <summary>What the current cycle's searches found, for an administrator.</summary>
     public async Task<SupervisedSearchOverview?> GetOverviewAsync(Guid requestId, CancellationToken cancellationToken)
     {
@@ -165,6 +201,14 @@ public sealed class SupervisedSearchService(
             .Where(record => record.CycleStartedAtUtc == cycle)
             .ToArray();
         var wanted = request.Status is RequestStatus.PendingAcquisition or RequestStatus.NeedsReview;
+        var held = new HashSet<Guid>();
+        foreach (var format in request.Formats.Where(format => wanted && format.Status == RequestFormatStatus.Requested))
+        {
+            if (await gate.EvaluateAsync(request, format, cancellationToken) == RestrictedCopyGateDecision.HoldForAdministrator)
+            {
+                held.Add(format.Id);
+            }
+        }
 
         return new SupervisedSearchOverview(
             supervised.Length > 0,
@@ -172,6 +216,7 @@ public sealed class SupervisedSearchService(
                 format.Id,
                 format.MediaType,
                 wanted && supervised.Length > 0 && format.Status == RequestFormatStatus.Requested,
+                held.Contains(format.Id),
                 records.Where(record => record.RequestFormatId == format.Id)
                     .Select(record => new SupervisedSourceOverview(
                         record.ProviderId,
@@ -197,146 +242,14 @@ public sealed class SupervisedSearchService(
             request.RequestedAtUtc, request.StatusHistory.Select(entry => (entry.FromStatus, entry.ToStatus, entry.OccurredAtUtc)));
 
     /// <summary>
-    /// A person's open decision about this format holds an automatic search: an unanswered requester question, or a
-    /// normal copy somebody can still choose. A review record alone does not, and neither does a used-up attempt
-    /// budget or a failed download or check; those leave nothing to decide on, and nothing here discards a choice that
-    /// is still open.
+    /// Whether this format is still wanted and nothing has been received for it. Nothing else holds the search back:
+    /// not an open question, not a copy already waiting for review, and not the normal sources' progress. It only
+    /// searches; it never downloads, so there is nothing for those to protect.
     /// </summary>
-    private static bool IsOpenForAutomaticSearch(
-        BookRequest request, RequestFormat format, IReadOnlySet<string> reachableSourceIds) =>
+    private static bool IsOpenForAutomaticSearch(BookRequest request, RequestFormat format) =>
         !request.RequiresManualFulfillment &&
         request.Status is RequestStatus.PendingAcquisition or RequestStatus.NeedsReview &&
-        format.Status == RequestFormatStatus.Requested &&
-        request.QuestionFormatId != format.Id &&
-        !request.ReviewCandidates.Any(candidate => candidate.RequestFormatId == format.Id &&
-            IsActionable(request, candidate, reachableSourceIds));
-
-    /// <summary>
-    /// A copy stored for review that a person could still take: its source is still there to fetch it from, and it has
-    /// not since been ruled out.
-    /// </summary>
-    private static bool IsActionable(
-        BookRequest request, RequestReviewCandidate candidate, IReadOnlySet<string> reachableSourceIds) =>
-        reachableSourceIds.Contains(candidate.ProviderId) &&
-        !request.DeclinedCandidates.Any(declined =>
-            declined.RequestFormatId == candidate.RequestFormatId &&
-            string.Equals(declined.ProviderId, candidate.ProviderId, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(declined.ProviderResultId, candidate.ProviderResultId, StringComparison.Ordinal));
-
-    /// <summary>The sources a stored copy can still be fetched from: built-in, enabled external, and a kept copy.</summary>
-    private async Task<IReadOnlySet<string>> ListReachableSourceIdsAsync(CancellationToken cancellationToken)
-    {
-        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { AcquisitionQuestionService.ReservedProvider };
-        ids.UnionWith(builtInProviders.Select(source => source.Id));
-        ids.UnionWith((await providers.ListEnabledAsync(cancellationToken)).Select(source => source.ProviderId));
-        return ids;
-    }
-
-    private async Task<bool> IsTimeToSearchAsync(
-        BookRequest request, RequestFormat format, ExternalProvider provider, DateTimeOffset cycle,
-        CancellationToken cancellationToken)
-    {
-        // The grace period only limits how long an inconclusive source is waited for.
-        return clock.UtcNow >= cycle.AddMinutes(provider.InconclusiveSourceGraceMinutes) ||
-            await NormalOptionsAreExhaustedAsync(request, format, cancellationToken);
-    }
-
-    /// <summary>
-    /// Whether no normal source will get a usable copy of this format by itself any more. This is wider than "awaiting a
-    /// source": that classification also frees capacity, so it is deliberately never given to a format with a failed
-    /// download, whereas such a format can well have nothing left to try.
-    /// </summary>
-    private async Task<bool> NormalOptionsAreExhaustedAsync(
-        BookRequest request, RequestFormat format, CancellationToken cancellationToken)
-    {
-        if (format.AwaitingSourceSinceUtc is not null)
-        {
-            return true;
-        }
-
-        var builtIn = new List<string>();
-        foreach (var source in builtInProviders)
-        {
-            if (await source.IsSearchSourceAsync(format.MediaType, cancellationToken))
-            {
-                builtIn.Add(source.Id);
-            }
-        }
-
-        var external = (await providers.ListEnabledAsync(cancellationToken))
-            .Where(source => source.RecheckSchedule is ProviderRecheckSchedule.Daily or ProviderRecheckSchedule.Weekly)
-            .ToArray();
-        if (builtIn.Count == 0 && external.Length == 0)
-        {
-            return true;
-        }
-
-        // An unfinished download may still deliver the book.
-        if ((await providerJobs.ListActiveForFormatAsync(format.Id, cancellationToken)).Count > 0)
-        {
-            return false;
-        }
-
-        // Answers from before the request last went into the queue no longer count: whoever put it back wants the
-        // sources asked again.
-        var queuedAt = request.StatusHistory
-            .Where(entry => !entry.IsNote && entry.ToStatus == RequestStatus.PendingAcquisition)
-            .Select(entry => (DateTimeOffset?)entry.OccurredAtUtc)
-            .Max() ?? request.RequestedAtUtc;
-        var recorded = (await attempts.ListForRequestAsync(request.Id, cancellationToken))
-            .Where(attempt => attempt.RequestFormatId == format.Id && attempt.AttemptedAtUtc >= queuedAt)
-            .ToArray();
-        // A review left by a failed download or check: nothing more is tried until a person acts, except a scheduled
-        // source's occasional look for a better copy.
-        var leftForLibrarian = format.AcquisitionFailedAtUtc is not null &&
-            request.Status == RequestStatus.NeedsReview &&
-            request.ReviewCategory is null or RequestReviewCategory.SecurityOrIdentityFailure;
-
-        // A built-in source is never asked again about such a request, so one that answered this cycle is finished.
-        var cycle = CycleStartedAtUtc(request);
-        var answeredThisCycle = leftForLibrarian
-            ? (await attempts.ListForRequestAsync(request.Id, cancellationToken))
-                .Where(attempt => attempt.RequestFormatId == format.Id && attempt.AttemptedAtUtc >= cycle &&
-                    attempt.Outcome is ProviderAttemptOutcome.CandidatesFound or ProviderAttemptOutcome.NoMatch or
-                        ProviderAttemptOutcome.Submitted or ProviderAttemptOutcome.Acquired)
-                .Select(attempt => attempt.ProviderId)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : [];
-
-        return builtIn.All(id => answeredThisCycle.Contains(id) || HasNothingLeft(recorded, id, leftForLibrarian)) &&
-            external.All(source => HasNothingLeft(recorded, source.ProviderId, leftForLibrarian) ||
-                request.CountAutomaticCandidateFailures(format.Id, source.ProviderId) >= source.AutomaticAttemptLimit &&
-                recorded.Any(attempt => IsFrom(attempt, source.ProviderId)));
-    }
-
-    /// <summary>What the latest answer that settles anything says about one source.</summary>
-    private static bool HasNothingLeft(
-        IEnumerable<ProviderAttempt> recorded, string providerId, bool leftForLibrarian)
-    {
-        // A lookup that failed, was blocked or was paused settles nothing, so it takes back no earlier answer. A final
-        // failed download does settle something: it has a job and nothing will retry it.
-        var settled = recorded
-            .Where(attempt => IsFrom(attempt, providerId))
-            .Where(attempt => attempt.FoundNoEligibleSource || IsFinalDownloadFailure(attempt) || attempt.Outcome is
-                not (ProviderAttemptOutcome.Failed or ProviderAttemptOutcome.Blocked or
-                    ProviderAttemptOutcome.Paused or ProviderAttemptOutcome.Resumed))
-            .MaxBy(attempt => attempt.AttemptedAtUtc);
-
-        return settled is not null &&
-            (settled.FoundNoEligibleSource ||
-             // The caller has established that no usable copy is held, so what was delivered did not survive its checks.
-             settled.Outcome == ProviderAttemptOutcome.Acquired ||
-             // Left for a librarian with a failed download as the last real news: the next copy it was moving on to
-             // does not exist, or nothing will try it.
-             leftForLibrarian &&
-                 (settled.Outcome == ProviderAttemptOutcome.Retrying || IsFinalDownloadFailure(settled)));
-    }
-
-    private static bool IsFrom(ProviderAttempt attempt, string providerId) =>
-        string.Equals(attempt.ProviderId, providerId, StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsFinalDownloadFailure(ProviderAttempt attempt) =>
-        attempt is { Outcome: ProviderAttemptOutcome.Failed, ProviderAcquisitionJobId: not null, NextEligibleCheckAtUtc: null };
+        format.Status == RequestFormatStatus.Requested;
 
     private async Task<ExternalProvider[]> ListSupervisedProvidersAsync(CancellationToken cancellationToken) =>
         (await providers.ListEnabledAsync(cancellationToken))
@@ -448,7 +361,8 @@ public sealed class SupervisedSearchService(
                 option.AcquisitionTerms?.Cost?.State.ToString(),
                 option.AcquisitionTerms?.Cost?.Summary,
                 option.AcquisitionTerms?.Cost?.Bytes,
-                option.AcquisitionTerms?.Cost?.ObservedAtUtc))
+                option.AcquisitionTerms?.Cost?.ObservedAtUtc,
+                CandidateConfidence.Classify(option) == CandidateConfidenceTier.Strong))
             .ToArray();
     }
 }
@@ -480,12 +394,14 @@ public sealed record SupervisedCandidate(
     string? CostState,
     string? CostSummary,
     long? CostBytes,
-    DateTimeOffset? CostObservedAtUtc = null);
+    DateTimeOffset? CostObservedAtUtc = null,
+    bool SureMatch = false);
 
 public sealed record SupervisedSearchOverview(bool Available, IReadOnlyList<SupervisedFormatOverview> Formats);
 
 public sealed record SupervisedFormatOverview(
-    Guid RequestFormatId, RequestMediaType MediaType, bool CanSearch, IReadOnlyList<SupervisedSourceOverview> Sources);
+    Guid RequestFormatId, RequestMediaType MediaType, bool CanSearch, bool HeldForAdministrator,
+    IReadOnlyList<SupervisedSourceOverview> Sources);
 
 public sealed record SupervisedSourceOverview(
     string ProviderId, Guid RegistrationId, string ProviderName, DateTimeOffset? CompletedAtUtc, string? Error,

@@ -47,7 +47,8 @@ public sealed partial class ExternalProviderRecheckService(
     ISavedAcquisitionQuestionAcceptor? savedQuestions = null,
     SemanticAssessment.SearchGuidanceService? searchGuidance = null,
     SemanticAssessment.CandidateTriageService? candidateTriage = null,
-    IDecisionOutcomeRecorder? outcomes = null)
+    IDecisionOutcomeRecorder? outcomes = null,
+    RestrictedCopyGate? restrictedGate = null)
 {
     private const int BatchSize = 20;
     private static readonly TimeSpan BackgroundSearchTimeout = TimeSpan.FromMinutes(2);
@@ -92,6 +93,16 @@ public sealed partial class ExternalProviderRecheckService(
                 if (await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken) ||
                     await requests.HasDownloadInProgressAsync(format.Id, cancellationToken) ||
                     await ProviderFormatHolds.IsHeldAsync(providerJobs, format.Id, clock.UtcNow, cancellationToken))
+                {
+                    continue;
+                }
+
+                // The "ask me when a restricted copy exists" rule. It comes before any ordinary search, so a held format
+                // costs no repeated searches against a metered source: while a restricted source has not answered, or has
+                // a usable copy waiting for the administrator, nothing ordinary is fetched and nothing is recorded. The
+                // format stays due, so it is searched at the next pass once the administrator chooses or says not to wait.
+                if (restrictedGate is not null &&
+                    await restrictedGate.EvaluateAsync(request, format, cancellationToken) is not RestrictedCopyGateDecision.Proceed)
                 {
                     continue;
                 }

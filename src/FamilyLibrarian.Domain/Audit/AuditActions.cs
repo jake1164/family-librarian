@@ -93,6 +93,7 @@ public static class AuditActions
     public const string MatrixIdentityLinkVerified = "matrix_identity_link.verified";
     public const string MatrixIdentityLinkRemoved = "matrix_identity_link.removed";
 
+    public const string AcquisitionPolicyRestrictedCopyChoiceChanged = "acquisition_policy.restricted_copy_choice_changed";
     public const string AcquisitionPolicyDefaultChanged = "acquisition_policy.default_changed";
 
     public const string OidcEnabled = "oidc.enabled";
@@ -121,6 +122,7 @@ public static class AuditActions
     public const string ExternalProviderFallbackSearchChanged = "external_provider.fallback_search_changed";
     /// <summary>An administrator asked for a supervised search of a request format.</summary>
     public const string SupervisedSearchRequested = "supervised_search.requested";
+    public const string SupervisedHoldReleased = "supervised_search.hold_released";
     public const string ExternalProviderConfidenceLevelsChanged = "external_provider.confidence_levels_changed";
     public const string ExternalProviderAcquisitionStaged = "external_provider_acquisition.staged";
     /// <summary>An approval was learned of while another download of the same format was already under way.</summary>

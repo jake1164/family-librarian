@@ -13,9 +13,8 @@
         <MudStack Spacing="2">
             <MudText Typo="Typo.h6">Copies that need your approval</MudText>
             <MudText Typo="Typo.body2">
-                Searched when the normal sources have nothing left to try, after a grace period if they are still
-                inconclusive, or when you ask. Finding a copy downloads nothing. Each description below is the source's
-                own.
+                These sources are searched for every request, alongside the normal ones, and again whenever you ask.
+                Finding a copy downloads nothing. Each description below is the source's own.
             </MudText>
             @if (errorMessage is not null)
             {
@@ -36,6 +35,25 @@
                                 </MudButton>
                             }
                         </MudStack>
+
+                        @if (format.HeldForAdministrator)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true">
+                                <MudStack Spacing="1">
+                                    <MudText Typo="Typo.body2">
+                                        A usable copy was found here, so no ordinary copy of this format will download until you
+                                        choose. Choose a copy below, or let the ordinary copy download instead. (Settings:
+                                        Acquisition policy, "Ask me when a restricted copy exists".)
+                                    </MudText>
+                                    <div>
+                                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@busy"
+                                                   OnClick="@(() => ReleaseHoldAsync(format.RequestFormatId))">
+                                            Let the ordinary copy download
+                                        </MudButton>
+                                    </div>
+                                </MudStack>
+                            </MudAlert>
+                        }
 
                         @if (format.Sources.Count == 0)
                         {
@@ -200,6 +218,26 @@
         catch (HttpRequestException)
         {
             // The rest of the page stands on its own; whatever was shown stays.
+        }
+    }
+
+    private async Task ReleaseHoldAsync(Guid formatId)
+    {
+        busy = true;
+        errorMessage = null;
+        try
+        {
+            var outcome = await Searches.ReleaseHoldAsync(RequestId, formatId);
+            overview = outcome.Response ?? overview;
+            errorMessage = outcome.Error;
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "That could not be saved. Please try again.";
+        }
+        finally
+        {
+            busy = false;
         }
     }
 

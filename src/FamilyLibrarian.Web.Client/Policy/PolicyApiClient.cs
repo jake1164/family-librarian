@@ -20,6 +20,22 @@ public sealed class PolicyApiClient(HttpClient httpClient, AntiforgeryTokenProvi
     public Task<AcquisitionPolicySettingsResponse?> GetSettingsAsync(CancellationToken cancellationToken = default) =>
         httpClient.GetFromJsonAsync<AcquisitionPolicySettingsResponse>($"{BasePath}/settings", cancellationToken);
 
+    public async Task<PolicyResult> SetAskWhenRestrictedCopyExistsAsync(
+        bool ask, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"{BasePath}/restricted-copy-choice")
+        {
+            Content = JsonContent.Create(new SetAskWhenRestrictedCopyExistsRequest(ask))
+        };
+        await antiforgery.AttachAsync(request, cancellationToken);
+
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode
+            ? new PolicyResult(
+                true, null, await response.Content.ReadFromJsonAsync<AcquisitionPolicySettingsResponse>(cancellationToken))
+            : new PolicyResult(false, await ReadErrorAsync(response, cancellationToken), null);
+    }
+
     public async Task<PolicyResult> SetDefaultProfileAsync(
         string profileId, CancellationToken cancellationToken = default)
     {

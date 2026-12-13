@@ -7,20 +7,20 @@
 @inject ISnackbar Snackbar
 
 <PageTitle>Acquisition policy | Family Librarian</PageTitle>
-<SettingsDraftGuard IsDirty="@(defaultProfileId is not null && selectedProfileId != defaultProfileId)" />
+<SettingsDraftGuard IsDirty="@(savedAsk is not null && ask != savedAsk)" />
 
 <MudText Typo="Typo.h4" GutterBottom="true">Acquisition policy</MudText>
 <MudText Typo="Typo.body1" Class="mb-6">
-    When more than one way to get a book is available, this profile decides which
-    one gets highlighted as "Recommended" on a request's Files section. It never
-    acts on its own — every acquisition still requires an explicit click.
+    Every request is searched in all of your sources, including any restricted source (one that needs an
+    administrator's approval or has its own limits). This setting decides what happens when a restricted source has a
+    usable copy and an ordinary source does too.
 </MudText>
 
 @if (loadFailed)
 {
     <MudAlert Severity="Severity.Error">We could not load the acquisition policy settings.</MudAlert>
 }
-else if (profiles is null || defaultProfileId is null)
+else if (savedAsk is null)
 {
     <MudProgressCircular Indeterminate="true" aria-label="Loading acquisition policy settings" />
 }
@@ -28,21 +28,35 @@ else
 {
     <MudPaper Class="pa-4" Elevation="1">
         <MudStack Spacing="3">
-            <MudSelect T="string" Label="System default profile" @bind-Value="selectedProfileId" Disabled="@busy">
-                @foreach (var profile in profiles)
-                {
-                    <MudSelectItem Value="@profile.Id">@profile.DisplayName</MudSelectItem>
-                }
-            </MudSelect>
+            <MudSwitch T="bool" @bind-Value="ask" Disabled="@busy" Color="Color.Primary"
+                       Label="Ask me when a restricted copy exists" />
 
-            @if (SelectedDescription is not null)
-            {
-                <MudAlert Severity="Severity.Info" Dense="true">@SelectedDescription</MudAlert>
-            }
+            <MudAlert Severity="Severity.Info" Dense="true">
+                @if (ask)
+                {
+                    <text>
+                        <strong>On.</strong> When a restricted source has a usable copy, nothing downloads on its own for
+                        that book. You choose on the request, and the request waits for you for as long as it takes. If
+                        the restricted source has no usable copy, or its search failed, the best ordinary copy
+                        downloads automatically.
+                    </text>
+                }
+                else
+                {
+                    <text>
+                        <strong>Off (fully automatic).</strong> The best ordinary copy downloads automatically. A
+                        restricted copy is still shown on the request, and is never downloaded without you.
+                    </text>
+                }
+            </MudAlert>
+            <MudText Typo="Typo.body2">
+                A usable copy is a sure title and author match that the source does not block. A restricted copy found
+                with no ordinary copy is always shown to you for approval, whichever way this is set.
+            </MudText>
 
             <MudButton Variant="Variant.Filled"
                        Color="Color.Primary"
-                       Disabled="@(busy || selectedProfileId == defaultProfileId)"
+                       Disabled="@(busy || ask == savedAsk)"
                        OnClick="SaveAsync">
                 Save
             </MudButton>
@@ -51,14 +65,10 @@ else
 }
 
 @code {
-    private IReadOnlyList<PolicyProfileResponse>? profiles;
-    private string? defaultProfileId;
-    private string? selectedProfileId;
+    private bool? savedAsk;
+    private bool ask = true;
     private bool busy;
     private bool loadFailed;
-
-    private string? SelectedDescription =>
-        profiles?.FirstOrDefault(profile => profile.Id == selectedProfileId)?.Description;
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
@@ -66,10 +76,9 @@ else
     {
         try
         {
-            profiles = await PolicyApi.GetProfilesAsync();
             var settings = await PolicyApi.GetSettingsAsync();
-            defaultProfileId = settings?.DefaultProfileId ?? profiles.FirstOrDefault()?.Id;
-            selectedProfileId = defaultProfileId;
+            savedAsk = settings?.AskWhenRestrictedCopyExists ?? true;
+            ask = savedAsk.Value;
         }
         catch (HttpRequestException)
         {
@@ -79,23 +88,19 @@ else
 
     private async Task SaveAsync()
     {
-        if (selectedProfileId is null)
-        {
-            return;
-        }
-
         busy = true;
         try
         {
-            var result = await PolicyApi.SetDefaultProfileAsync(selectedProfileId);
+            var result = await PolicyApi.SetAskWhenRestrictedCopyExistsAsync(ask);
             if (!result.Succeeded)
             {
                 Snackbar.Failed(result.Error ?? "That change could not be saved.");
                 return;
             }
 
-            defaultProfileId = result.Settings?.DefaultProfileId ?? selectedProfileId;
-            Snackbar.Add("Saved the acquisition policy default.", Severity.Success);
+            savedAsk = result.Settings?.AskWhenRestrictedCopyExists ?? ask;
+            ask = savedAsk.Value;
+            Snackbar.Add("Saved the acquisition policy.", Severity.Success);
         }
         finally
         {

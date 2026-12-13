@@ -19,6 +19,7 @@ internal static class PolicyEndpoints
         adminPolicy.MapGet("/profiles", ListPolicyProfilesAsync);
         adminPolicy.MapGet("/settings", GetPolicySettingsAsync);
         adminPolicy.MapPut("/settings", SetPolicySettingsAsync);
+        adminPolicy.MapPut("/restricted-copy-choice", SetRestrictedCopyChoiceAsync);
     }
 
     private static IResult ListPolicyProfilesAsync(IPolicyProfileRegistry registry) =>
@@ -30,7 +31,8 @@ internal static class PolicyEndpoints
         AcquisitionPolicyService service, CancellationToken cancellationToken)
     {
         var status = await service.GetStatusAsync(cancellationToken);
-        return Results.Ok(new AcquisitionPolicySettingsResponse(status.DefaultProfileId, status.UpdatedAtUtc));
+        return Results.Ok(new AcquisitionPolicySettingsResponse(
+            status.DefaultProfileId, status.UpdatedAtUtc, status.AskWhenRestrictedCopyExists));
     }
 
     private static async Task<IResult> SetPolicySettingsAsync(
@@ -43,7 +45,16 @@ internal static class PolicyEndpoints
             {
                 ["profileId"] = [result.Error ?? "That change is not allowed."]
             }),
-            _ => Results.Ok(new AcquisitionPolicySettingsResponse(result.Status!.DefaultProfileId, result.Status.UpdatedAtUtc))
+            _ => Results.Ok(new AcquisitionPolicySettingsResponse(
+                result.Status!.DefaultProfileId, result.Status.UpdatedAtUtc, result.Status.AskWhenRestrictedCopyExists))
         };
+    }
+
+    private static async Task<IResult> SetRestrictedCopyChoiceAsync(
+        SetAskWhenRestrictedCopyExistsRequest request, AcquisitionPolicyService service, CancellationToken cancellationToken)
+    {
+        var result = await service.SetAskWhenRestrictedCopyExistsAsync(request.Ask, cancellationToken);
+        return Results.Ok(new AcquisitionPolicySettingsResponse(
+            result.Status!.DefaultProfileId, result.Status.UpdatedAtUtc, result.Status.AskWhenRestrictedCopyExists));
     }
 }

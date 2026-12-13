@@ -62,6 +62,12 @@ public sealed class SupervisedSearch
 
     public int CandidateCount { get; private set; }
 
+    /// <summary>
+    /// When an administrator said not to wait for what this search found, so an ordinary copy may download. Null until
+    /// then; a new request cycle searches afresh and starts without it.
+    /// </summary>
+    public DateTimeOffset? ReleasedAtUtc { get; private set; }
+
     public DateTimeOffset UpdatedAtUtc { get; private set; }
 
     public uint Version { get; private set; }
@@ -81,6 +87,12 @@ public sealed class SupervisedSearch
         FailedAttempts = 0;
         NextAttemptAtUtc = null;
         LastError = null;
+        UpdatedAtUtc = atUtc;
+    }
+
+    public void ReleaseHold(DateTimeOffset atUtc)
+    {
+        ReleasedAtUtc ??= atUtc;
         UpdatedAtUtc = atUtc;
     }
 
