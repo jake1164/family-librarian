@@ -2,6 +2,36 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [v1.0.0-alpha.7.10] — 2026-12-13
+
+Administrators can see why an acquisition is stuck, open the affected copy or
+file review, and choose another copy from the same request.
+
+### Changes
+
+- **Compare ordinary copies before downloading.** The request page lists the
+  available copies for each format. Open the exact Project Gutenberg or
+  LibriVox record when a link is available. Restricted results and their
+  approval review also show the provider record link where permitted.
+- **See what a batch recheck will do.** Selecting a source filters which
+  requests are returned to the queue. The next pass can search all eligible
+  sources for those requests.
+
+### Fixes
+
+- **Recover an acquisition from its request.** A stale result links back to
+  the format's search results. If another acquisition blocks the choice, open
+  its job card to see why, finish checking a saved copy, or cancel it when
+  cancellation is available.
+- **Finish checking files after the source releases a job.** When a source
+  has already released a job and Family Librarian has saved the files, the
+  app can finish checking those files and record the outcome. If a built-in
+  download returns the wrong book, Provider activity reports the failure and
+  the file is held for review. The next automatic search skips that copy.
+- **Resume LibriVox downloads safely.** A matching partial audiobook archive
+  can resume after a restart. If the source supplies a replacement archive,
+  Family Librarian starts that download from the beginning.
+
 ## [v1.0.0-alpha.7.9] — 2026-12-13
 
 Book requests compare eligible copies across sources, and administrators can
