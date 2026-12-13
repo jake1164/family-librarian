@@ -81,6 +81,10 @@ internal sealed class LiveChanges
                     changes.AdminTopics |= LiveUpdateTopics.Sources;
                     changes.RequestIds.Add(attempt.RequestId);
                     break;
+                case SupervisedSearch:
+                    // Restricted result details belong to the administrator's request page.
+                    changes.AdminTopics |= LiveUpdateTopics.Requests;
+                    break;
                 case AcquisitionJob job:
                     changes.AdminTopics |= LiveUpdateTopics.Sources;
                     changes.RequestIds.Add(job.RequestId);

@@ -46,6 +46,7 @@ public sealed class SupervisedSearchService(
 
     // A household's open requests. Oldest first; every one is looked at on each pass, and looking costs no search.
     private const int RequestBatchSize = 500;
+    private const int RetryBatchSize = 100;
     private static readonly TimeSpan SearchTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(15);
     private static readonly JsonSerializerOptions CandidateJson = new(JsonSerializerDefaults.Web);
@@ -73,23 +74,25 @@ public sealed class SupervisedSearchService(
                 foreach (var provider in supervised)
                 {
                     var record = await searches.FindAsync(format.Id, provider.Id, cycle, cancellationToken);
-                    if (record is not null && !record.IsDue(clock.UtcNow) ||
+                    if (record is not null && !record.IsDue(clock.UtcNow) && !record.IsStale(provider.FallbackSearchEnabledAtUtc) ||
                         ExternalCandidateAvailabilityChecker.IsKnownSearchUnavailable(provider))
                     {
                         continue;
                     }
 
-                    // A copy already received, or one already approved, leaves nothing to look for.
-                    if (await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken) ||
-                        await ProviderFormatHolds.IsHeldAsync(providerJobs, format.Id, clock.UtcNow, cancellationToken) ||
-                        !await admission.HasRoomToResumeAsync(format, cancellationToken))
+                    // Finding a copy is not downloading one, so a source that failed is still retried (within its bounds)
+                    // whatever else has happened. Only a first or refreshed search stops when a copy is already
+                    // received or approved, or when there is no room to take the format back.
+                    var isRetry = record is { CompletedAtUtc: null, FailedAttempts: > 0 };
+                    if (!isRetry &&
+                        (await requests.HasAcquiredArtifactAsync(format.Id, cancellationToken) ||
+                            await ProviderFormatHolds.IsHeldAsync(providerJobs, format.Id, clock.UtcNow, cancellationToken) ||
+                            !await admission.HasRoomToResumeAsync(format, cancellationToken)))
                     {
                         break;
                     }
 
-                    // The queue pause and the workflow limit apply to this as to any other search.
-                    using var slot = await workflows.TryStartAsync(format.Id, cancellationToken);
-                    if (!slot.Granted)
+                    if (!await CanStartDiscoveryAsync(format.Id, cancellationToken))
                     {
                         break;
                     }
@@ -102,7 +105,66 @@ public sealed class SupervisedSearchService(
             }
         }
 
+        return made + await ProcessDeferredSearchesAsync(supervised, cancellationToken);
+    }
+
+    /// <summary>
+    /// Completes discovery when an ordinary copy arrived first and retries errors within the same bounds.
+    /// </summary>
+    private async Task<int> ProcessDeferredSearchesAsync(ExternalProvider[] supervised, CancellationToken cancellationToken)
+    {
+        var searchable = supervised.Where(provider => !ExternalCandidateAvailabilityChecker.IsKnownSearchUnavailable(provider))
+            .ToDictionary(provider => provider.Id);
+        var made = 0;
+        foreach (var due in await searches.ListDeferredSearchesDueAsync(
+            searchable.Keys, clock.UtcNow, RetryBatchSize, cancellationToken))
+        {
+            var request = await requests.FindRequestForAdminAsync(due.RequestId, cancellationToken);
+            var format = request?.Formats.FirstOrDefault(candidate => candidate.Id == due.RequestFormatId);
+            if (request is null || format is null ||
+                request.Status is RequestStatus.Cancelled or RequestStatus.NotAvailable ||
+                format.Status is RequestFormatStatus.Cancelled or RequestFormatStatus.NotAvailable ||
+                CycleStartedAtUtc(request) != due.CycleStartedAtUtc)
+            {
+                continue;
+            }
+
+            if (await CanStartDiscoveryAsync(format.Id, cancellationToken) &&
+                await SearchAsync(request, format, searchable[due.ExternalProviderId], due.CycleStartedAtUtc, false, cancellationToken))
+            {
+                made++;
+            }
+        }
+
         return made;
+    }
+
+    private async Task<bool> CanStartDiscoveryAsync(Guid formatId, CancellationToken cancellationToken)
+    {
+        // Confirm the queue can accept work. The discovery worker and format lock bound the lookup itself, so a slow
+        // search does not reserve an ordinary download slot.
+        using var slot = await workflows.TryStartAsync(formatId, cancellationToken);
+        return slot.Granted;
+    }
+
+    /// <summary>Records discovery for new formats in the request transaction, even if an ordinary copy arrives first.</summary>
+    public async Task QueueAsync(
+        BookRequest request, IReadOnlyCollection<RequestMediaType> mediaTypes, CancellationToken cancellationToken)
+    {
+        if (request.RequiresManualFulfillment || mediaTypes.Count == 0)
+        {
+            return;
+        }
+
+        var supervised = await ListSupervisedProvidersAsync(cancellationToken);
+        var cycle = CycleStartedAtUtc(request);
+        foreach (var format in request.Formats.Where(format => mediaTypes.Contains(format.MediaType)))
+        {
+            foreach (var provider in supervised)
+            {
+                searches.Add(new SupervisedSearch(request.Id, format.Id, provider.Id, provider.ProviderId, cycle, clock.UtcNow));
+            }
+        }
     }
 
     /// <summary>
@@ -147,7 +209,8 @@ public sealed class SupervisedSearchService(
 
     /// <summary>
     /// An administrator chooses not to wait for what the restricted searches found, so an ordinary copy may download.
-    /// Nothing is deleted: the copies stay listed and can still be chosen.
+    /// Nothing is deleted: the copies stay listed and can still be chosen. The release belongs to the format for this
+    /// request cycle: a source that answers later, or is searched again, cannot hold the format again.
     /// </summary>
     public async Task<SupervisedSearchNowOutcome> ReleaseHoldAsync(
         Guid requestId, Guid requestFormatId, CancellationToken cancellationToken)
@@ -159,10 +222,16 @@ public sealed class SupervisedSearchService(
             return SupervisedSearchNowOutcome.NotFound;
         }
 
+        if (await gate.EvaluateAsync(request, format, cancellationToken) != RestrictedCopyGateDecision.HoldForAdministrator)
+        {
+            return SupervisedSearchNowOutcome.NotWanted;
+        }
+
         var cycle = CycleStartedAtUtc(request);
         var released = new List<string>();
         // Found one by one, as tracked records: the list the overview reads is not tracked and could not be saved.
-        foreach (var provider in await providers.ListEnabledAsync(cancellationToken))
+        // Every source that has answered, including one that has since been switched off, so the release outlives it.
+        foreach (var provider in await providers.ListAsync(cancellationToken))
         {
             var record = await searches.FindAsync(requestFormatId, provider.Id, cycle, cancellationToken);
             if (record is { CompletedAtUtc: not null, ReleasedAtUtc: null })
@@ -225,9 +294,18 @@ public sealed class SupervisedSearchService(
                         record.CompletedAtUtc,
                         record.LastError,
                         record.NextAttemptAtUtc,
-                        // Results are acted on only while the source is still allowed to be searched this way.
-                        supervised.Any(provider => provider.Id == record.ExternalProviderId),
-                        JsonSerializer.Deserialize<SupervisedCandidate[]>(record.CandidatesJson, CandidateJson) ?? []))
+                        // Results are acted on only while the source is still allowed to be searched this way; what a
+                        // source that is not allowed any more found stays readable.
+                        supervised.Any(provider => provider.Id == record.ExternalProviderId &&
+                            !record.IsStale(provider.FallbackSearchEnabledAtUtc)),
+                        RestrictedCopyGate.ReadCandidates(record.CandidatesJson)))
+                    // An eligible source that has not answered yet is listed, so every source can be seen.
+                    .Concat(wanted && format.Status == RequestFormatStatus.Requested
+                        ? supervised.Where(provider => records.All(record =>
+                                record.RequestFormatId != format.Id || record.ExternalProviderId != provider.Id))
+                            .Select(provider => new SupervisedSourceOverview(
+                                provider.ProviderId, provider.Id, provider.DisplayName, null, null, null, true, []))
+                        : [])
                     .OrderBy(source => source.ProviderName, StringComparer.OrdinalIgnoreCase)
                     .ToArray()))
                 .ToArray());
@@ -252,7 +330,7 @@ public sealed class SupervisedSearchService(
         format.Status == RequestFormatStatus.Requested;
 
     private async Task<ExternalProvider[]> ListSupervisedProvidersAsync(CancellationToken cancellationToken) =>
-        (await providers.ListEnabledAsync(cancellationToken))
+        (await providers.ListEnabledSnapshotsAsync(cancellationToken))
             .Where(SupervisedSearchRules.IsSearchable)
             .ToArray();
 
@@ -266,9 +344,17 @@ public sealed class SupervisedSearchService(
         if (record is not null)
         {
             await searches.ReloadAsync(record, cancellationToken);
-            if (!administratorInitiated && !record.IsDue(clock.UtcNow))
+            var stale = record.IsStale(provider.FallbackSearchEnabledAtUtc);
+            if (!administratorInitiated && !record.IsDue(clock.UtcNow) && !stale)
             {
                 return false;
+            }
+
+            // The source was switched back on since this was settled: what it holds may be out of date, so the search
+            // begins again in the same record. The old answer stays readable until the new one replaces it.
+            if (stale)
+            {
+                record.Restart(clock.UtcNow);
             }
         }
 
@@ -280,10 +366,16 @@ public sealed class SupervisedSearchService(
 
         if (record is null)
         {
-            record = new SupervisedSearch(request.Id, format.Id, provider.Id, provider.ProviderId, cycle, clock.UtcNow);
-            searches.Add(record);
+            var pending = new SupervisedSearch(request.Id, format.Id, provider.Id, provider.ProviderId, cycle, clock.UtcNow);
+            await searches.EnqueueIfMissingAsync(pending, cancellationToken);
+            record = await searches.FindAsync(format.Id, provider.Id, cycle, cancellationToken);
+            if (record is null)
+            {
+                return false;
+            }
         }
 
+        record.RecordSearchConfiguration(provider.FallbackSearchEnabledAtUtc);
         var identity = new BookIdentity(
             work.Title, work.PrimaryAuthor, work.Isbn13s, work.Authors, work.Series, work.Language,
             work.PublicationYear, work.Publisher, work.AlternateTitles);
@@ -302,7 +394,7 @@ public sealed class SupervisedSearchService(
             }
             else
             {
-                var candidates = Choose(request, format, provider, options);
+                var candidates = Choose(request, format, provider, options, work.Language);
                 found = candidates.Length;
                 record.Complete(JsonSerializer.Serialize(candidates, CandidateJson), found, clock.UtcNow);
             }
@@ -312,8 +404,12 @@ public sealed class SupervisedSearchService(
             var wait = limited.RetryAfter is { } asked && asked > RetryDelay ? asked : RetryDelay;
             record.Fail("The source asked to be searched later.", wait, clock.UtcNow);
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            record.Fail("The source search timed out.", RetryDelay, clock.UtcNow);
+        }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
-            exception is HttpRequestException or OperationCanceledException or ExternalProviderProtocolException
+            exception is HttpRequestException or ExternalProviderProtocolException
                 or JsonException or InvalidOperationException or CryptographicException)
         {
             // The exception's own message can carry the provider's address, so it is not stored.
@@ -334,7 +430,8 @@ public sealed class SupervisedSearchService(
     /// request are left out, as are parts of a multi-part set, which one approval cannot cover.
     /// </summary>
     private static SupervisedCandidate[] Choose(
-        BookRequest request, RequestFormat format, ExternalProvider provider, IReadOnlyList<FulfillmentOption> options)
+        BookRequest request, RequestFormat format, ExternalProvider provider, IReadOnlyList<FulfillmentOption> options,
+        string? requestedLanguage)
     {
         var exclusions = ExternalCandidateExclusions.From(request.DeclinedCandidates, provider.ProviderId, format.Id);
         return CandidateConfidence.Rank(
@@ -362,7 +459,8 @@ public sealed class SupervisedSearchService(
                 option.AcquisitionTerms?.Cost?.Summary,
                 option.AcquisitionTerms?.Cost?.Bytes,
                 option.AcquisitionTerms?.Cost?.ObservedAtUtc,
-                CandidateConfidence.Classify(option) == CandidateConfidenceTier.Strong))
+                // Whether it may hold an ordinary download back. Uncertain results are listed all the same.
+                RestrictedCopyMatch.IsSure(option, requestedLanguage)))
             .ToArray();
     }
 }
@@ -395,7 +493,7 @@ public sealed record SupervisedCandidate(
     string? CostSummary,
     long? CostBytes,
     DateTimeOffset? CostObservedAtUtc = null,
-    bool SureMatch = false);
+    bool? SureMatch = null);
 
 public sealed record SupervisedSearchOverview(bool Available, IReadOnlyList<SupervisedFormatOverview> Formats);
 

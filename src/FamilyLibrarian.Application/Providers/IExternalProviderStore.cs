@@ -8,6 +8,10 @@ public interface IExternalProviderStore
 
     Task<IReadOnlyList<ExternalProvider>> ListEnabledAsync(CancellationToken cancellationToken);
 
+    /// <summary>Reads current provider settings without returning an earlier tracked entity.</summary>
+    Task<IReadOnlyList<ExternalProvider>> ListEnabledSnapshotsAsync(CancellationToken cancellationToken) =>
+        ListEnabledAsync(cancellationToken);
+
     Task<ExternalProvider?> FindAsync(Guid id, CancellationToken cancellationToken);
 
     Task<ExternalProvider?> FindByProviderIdAsync(string providerId, CancellationToken cancellationToken);

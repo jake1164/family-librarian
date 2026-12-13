@@ -27,7 +27,7 @@ public sealed class NotificationService(
         UpsertAsync(
             NotificationAudience.AdminBroadcast, null, NotificationCategories.RequestNeedsReview, NotificationSeverity.Warning,
             $"\"{workTitle}\": a copy needs your approval",
-            "A copy that needs your approval was found. Open the request to look at it. Nothing has been downloaded.",
+            "A restricted copy needs your approval. Open the request to review it and see the current download status.",
             NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
 
     /// <summary>

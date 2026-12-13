@@ -71,6 +71,10 @@
                                         @(source.Candidates.Count == 0 ? "Nothing was found." : "")
                                     </MudText>
                                 }
+                                @if (source.SearchedAtUtc is null && source.Error is null)
+                                {
+                                    <MudText Typo="Typo.caption">Not searched yet. It is searched in the background.</MudText>
+                                }
                                 @if (source.Error is not null)
                                 {
                                     <MudText Typo="Typo.body2">

@@ -31,7 +31,8 @@ public sealed class BookRequestService(
     IWorkFulfillmentOptionsService fulfillmentOptions,
     IDeliveryTargetRepository deliveryTargets,
     AcquisitionAdmissionService admission,
-    IAutomaticFulfillmentSignal? fulfillmentSignal = null)
+    IAutomaticFulfillmentSignal? fulfillmentSignal = null,
+    SupervisedSearchService? discovery = null)
 {
     /// <summary>
     /// The status changes a requester may make. Moving a request to
@@ -183,6 +184,8 @@ public sealed class BookRequestService(
                 {
                     shared.Join(userId, requestedFormats, note, clock.UtcNow, chosenKindles);
                     ChargeNewFormats(userId, shared, accepted);
+                    if (discovery is not null)
+                        await discovery.QueueAsync(shared, accepted, token);
                     await repository.SaveChangesAsync(token);
                     var joined = await repository.FindViewAsync(shared.Id, userId, token);
                     return CreateBookRequestResult.Created(joined!);
@@ -193,6 +196,8 @@ public sealed class BookRequestService(
                     request.RequireVersionReview(versionKind!, versionDetails!, userId, clock.UtcNow);
                 repository.AddRequest(request);
                 ChargeNewFormats(userId, request, accepted);
+                if (discovery is not null)
+                    await discovery.QueueAsync(request, accepted, token);
                 await repository.SaveChangesAsync(token);
 
                 var created = await repository.FindViewAsync(request.Id, userId, token);
@@ -276,14 +281,17 @@ public sealed class BookRequestService(
                     new AdmissionDemand(userId, added.Length, reopened), userId, token);
                 if (restriction is not null)
                     return BookRequestCommandResult.Restricted(restriction);
-                if (shared is null)
+                var reopenedCycle = shared is null;
+                if (reopenedCycle)
                 {
                     request.TransitionTo(RequestStatus.PendingAcquisition, userId, reason, clock.UtcNow);
                     shared = request;
                 }
-                shared.Join(userId, formats, participant.Note, clock.UtcNow,
+                shared!.Join(userId, formats, participant.Note, clock.UtcNow,
                     participant.DeliveryTargets.Select(link => link.DeliveryTargetId).ToArray());
                 ChargeNewFormats(userId, shared, added);
+                if (discovery is not null)
+                    await discovery.QueueAsync(shared, reopenedCycle ? formats : added, token);
                 requestId = shared.Id;
             }
             await repository.SaveChangesAsync(token);
@@ -384,7 +392,11 @@ public sealed class BookRequestService(
                     return BookRequestCommandResult.Restricted(restriction);
             }
 
+            var reopensCycle = !request.IsActive && to == RequestStatus.PendingAcquisition;
             request.TransitionTo(to, userId, reason, clock.UtcNow);
+            if (reopensCycle && discovery is not null)
+                await discovery.QueueAsync(request, request.Formats.Where(format => format.Status == RequestFormatStatus.Requested)
+                    .Select(format => format.MediaType).ToArray(), token);
             await repository.SaveChangesAsync(token);
             await audit.WriteAsync(
                 AuditActions.BookRequestStatusChanged,

@@ -11,7 +11,16 @@ public sealed class ExternalProviderStore(AppDbContext database) : IExternalProv
         await database.ExternalProviders.OrderBy(provider => provider.DisplayName).ToArrayAsync(cancellationToken);
 
     public async Task<IReadOnlyList<ExternalProvider>> ListEnabledAsync(CancellationToken cancellationToken) =>
-        await database.ExternalProviders.Where(provider => provider.IsEnabled).ToArrayAsync(cancellationToken);
+        // A fixed order (oldest registered first), so the first source asked, and the one a tie goes to, never depends on
+        // where the database happens to have stored a row that was edited since.
+        await EnabledInSearchOrder().ToArrayAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<ExternalProvider>> ListEnabledSnapshotsAsync(CancellationToken cancellationToken) =>
+        await EnabledInSearchOrder().AsNoTracking().ToArrayAsync(cancellationToken);
+
+    private IQueryable<ExternalProvider> EnabledInSearchOrder() =>
+        database.ExternalProviders.Where(provider => provider.IsEnabled)
+            .OrderBy(provider => provider.CreatedAtUtc).ThenBy(provider => provider.ProviderId);
 
     public Task<ExternalProvider?> FindAsync(Guid id, CancellationToken cancellationToken) =>
         database.ExternalProviders.FirstOrDefaultAsync(provider => provider.Id == id, cancellationToken);

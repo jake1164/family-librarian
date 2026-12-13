@@ -55,4 +55,25 @@ public sealed class LiveChangesCaptureTests
         // The request is refreshed, and so is the Sources panel, which shows whether a source is currently being used.
         Assert.AreEqual(LiveUpdateTopics.Requests | LiveUpdateTopics.Sources, changes.AdminTopics);
     }
+
+    [TestMethod]
+    public void RestrictedSearchResultsRefreshOnlyTheAdministratorRequestView()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=localhost;Database=unused;Username=unused;Password=unused")
+            .Options;
+        using var database = new AppDbContext(options);
+        var now = DateTimeOffset.UtcNow;
+        var search = new SupervisedSearch(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "example-source", now, now);
+        database.SupervisedSearches.Add(search);
+        database.ChangeTracker.AcceptAllChanges();
+        search.Complete("[]", 0, now);
+
+        var changes = LiveChanges.Capture(database);
+
+        Assert.AreEqual(LiveUpdateTopics.Requests, changes.AdminTopics);
+        Assert.AreEqual(LiveUpdateTopics.None, changes.SharedTopics);
+        Assert.IsEmpty(changes.UserTopics);
+        Assert.IsEmpty(changes.RequestIds);
+    }
 }

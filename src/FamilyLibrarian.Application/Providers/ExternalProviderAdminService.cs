@@ -12,7 +12,8 @@ public sealed class ExternalProviderAdminService(
     IExternalProviderClient client,
     IAuditWriter audit,
     ICurrentUser currentUser,
-    IClock clock)
+    IClock clock,
+    Acquisition.IAutomaticFulfillmentSignal? fulfillmentSignal = null)
 {
     public async Task<IReadOnlyList<ExternalProviderStatus>> ListAsync(CancellationToken cancellationToken) =>
         (await store.ListAsync(cancellationToken)).Select(ToStatus).ToArray();
@@ -62,6 +63,8 @@ public sealed class ExternalProviderAdminService(
         await audit.WriteAsync(
             isEnabled ? AuditActions.ExternalProviderEnabled : AuditActions.ExternalProviderDisabled,
             AuditSubjectTypes.ExternalProvider, id.ToString(), new { provider.ProviderId }, cancellationToken);
+        // A restricted source going away (or coming back) changes what an ordinary download is waiting for.
+        fulfillmentSignal?.Request();
 
         return ExternalProviderCommandResult.Success(ToStatus(provider));
     }
@@ -156,6 +159,7 @@ public sealed class ExternalProviderAdminService(
             AuditActions.ExternalProviderFallbackSearchChanged,
             AuditSubjectTypes.ExternalProvider, id.ToString(),
             new { provider.ProviderId, Enabled = enabled, GraceMinutes = graceMinutes }, cancellationToken);
+        fulfillmentSignal?.Request();
 
         return ExternalProviderCommandResult.Success(ToStatus(provider));
     }

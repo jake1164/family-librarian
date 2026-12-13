@@ -11,7 +11,8 @@ public sealed class AcquisitionPolicyService(
     IPolicyProfileRegistry registry,
     IAuditWriter audit,
     ICurrentUser currentUser,
-    IClock clock)
+    IClock clock,
+    Acquisition.IAutomaticFulfillmentSignal? fulfillmentSignal = null)
 {
     /// <summary>
     /// The profile that governs recommendations right now. Currently always
@@ -66,6 +67,8 @@ public sealed class AcquisitionPolicyService(
                 "ask-when-restricted-copy-exists",
                 new { Ask = ask },
                 cancellationToken);
+            // Turning the question off lets what it held back resume; a latency hint, the periodic sweep is the guarantee.
+            fulfillmentSignal?.Request();
         }
 
         return AcquisitionPolicyCommandResult.Success(ToStatus(settings));

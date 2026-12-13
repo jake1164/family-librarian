@@ -2,6 +2,47 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [v1.0.0-alpha.7.9] — 2026-12-13
+
+Book requests compare eligible copies across sources, and administrators can
+decide when a restricted match should pause an automatic download.
+
+### Changes
+
+- **Restricted copies appear on the admin request page.** Eligible restricted sources
+  are searched when a book is requested. Their results appear as they arrive, even
+  if an ordinary copy has already downloaded.
+- **Choose when to wait.** Under **Settings → Acquisition policy**,
+  **Ask me when a restricted copy exists** is on by default. When on, the app waits
+  for ordinary and restricted searches to finish, fail, or time out. A verified,
+  usable restricted match then holds the download for the administrator. When off,
+  the app waits for ordinary searches and downloads the best eligible copy it
+  found. With zero eligible restricted sources, both settings use the ordinary flow.
+- **Automatic downloads compare eligible built-in and external copies.** The app
+  compares sources due for the requested format in one bounded search round.
+
+### Fixes
+
+- Release-name matches need strong title evidence to hold a download. The admin
+  can still review uncertain matches.
+- Turning off the policy or disabling the last restricted source releases requests
+  held by that policy on the next pass. Re-enabling a source triggers a fresh search.
+  **Let the ordinary copy download** applies to the requested format for that
+  request cycle, including if another restricted source answers later.
+
+### Security
+
+- Updated Identity Entity Framework Core, Identity Core, BCL Cryptography, and
+  Extensions Validation to their .NET 10.0.16 security releases.
+
+### Upgrading
+
+- [Back up PostgreSQL](docs/06-deployment-and-recovery.md#back-up-postgresql) before
+  upgrading. The `RestrictedCopyChoice` and `RestrictedCopyHoldMarker` migrations
+  add the policy setting and record hold releases, deferred attempts, and the
+  source configuration used by restricted searches. To roll back, use the
+  previous image with its database backup.
+
 ## [v1.0.0-alpha.7.8] — 2026-12-09
 
 People can add several Kindles, book pages lead with the copy the library already has,

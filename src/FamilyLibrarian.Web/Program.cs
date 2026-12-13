@@ -76,6 +76,7 @@ if (!builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddHostedService<LibriVoxDownloadWorkspaceCleanupHostedService>();
     builder.Services.AddHostedService<OrphanedWorkRetirementHostedService>();
     builder.Services.AddHostedService<AutomaticRequestFulfillmentHostedService>();
+    builder.Services.AddHostedService<RestrictedSearchHostedService>();
     builder.Services.AddHostedService<StorageMaintenanceHostedService>();
     builder.Services.AddHostedService<DatabaseRetentionHostedService>();
     builder.Services.AddHostedService<LibraryUpgradeHostedService>();
