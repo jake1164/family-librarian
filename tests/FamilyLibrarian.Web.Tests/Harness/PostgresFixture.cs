@@ -38,6 +38,9 @@ internal static class PostgresFixture
     // A copy of these small templates takes milliseconds.
     private static readonly SemaphoreSlim CloneGate = new(1, 1);
 
+    // Upper bound on removing the container at the end of the run.
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(60);
+
     private static PostgreSqlContainer? _container;
     private static bool _seededTemplateReady;
 
@@ -121,15 +124,33 @@ internal static class PostgresFixture
         return TestConnectionStringFor(databaseName);
     }
 
+    /// <summary>
+    /// Removes the container, best effort. By this point every test has already
+    /// reported its result, so a slow or unresponsive Docker daemon must not turn a
+    /// green run red: the removal is bounded, and a failure is logged rather than
+    /// thrown. The Testcontainers resource reaper removes the container if this
+    /// removal does not finish.
+    /// </summary>
     internal static async Task StopAsync()
     {
-        if (_container is not null)
+        var container = _container;
+        _container = null;
+        UnavailableReason = "The PostgreSQL test container has been stopped.";
+
+        if (container is null)
         {
-            await _container.DisposeAsync();
-            _container = null;
+            return;
         }
 
-        UnavailableReason = "The PostgreSQL test container has been stopped.";
+        try
+        {
+            await container.DisposeAsync().AsTask().WaitAsync(StopTimeout);
+        }
+        catch (Exception exception)
+        {
+            await Console.Error.WriteLineAsync(
+                $"The PostgreSQL test container could not be removed within {StopTimeout.TotalSeconds:0}s and was left for the resource reaper: {exception.GetType().Name}: {exception.Message}");
+        }
     }
 
     /// <summary>
