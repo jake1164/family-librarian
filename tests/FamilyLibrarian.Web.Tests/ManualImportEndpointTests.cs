@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text;
 using FamilyLibrarian.Contracts.Acquisition;
 using FamilyLibrarian.Contracts.Catalog;
@@ -182,14 +181,14 @@ public sealed class ManualImportEndpointTests
         var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var id = result!.MediaAssetId;
 
-        var origin = await Assert.ThrowsAsync<Exception>(() => database.Database.ExecuteSqlInterpolatedAsync(
+        var origin = await Assert.ThrowsAsync<Exception>(() => database.Database.ExecuteSqlAsync(
             $"UPDATE acquisition.media_assets SET origin = {"BuiltInProvider"} WHERE id = {id}"));
         StringAssert.Contains(origin.ToString(), "immutable");
-        var user = await Assert.ThrowsAsync<Exception>(() => database.Database.ExecuteSqlInterpolatedAsync(
+        var user = await Assert.ThrowsAsync<Exception>(() => database.Database.ExecuteSqlAsync(
             $"UPDATE acquisition.media_assets SET origin_user_id = NULL WHERE id = {id}"));
         StringAssert.Contains(user.ToString(), "immutable");
 
-        var allowed = await database.Database.ExecuteSqlInterpolatedAsync(
+        var allowed = await database.Database.ExecuteSqlAsync(
             $"UPDATE acquisition.media_assets SET identity_hold_code = {"identity.hold.content_inconclusive"} WHERE id = {id}");
         Assert.AreEqual(1, allowed, "Only the origin is protected; other columns update as before.");
         database.ChangeTracker.Clear();

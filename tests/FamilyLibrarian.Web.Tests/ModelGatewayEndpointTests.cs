@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Authentication;
 using FamilyLibrarian.Contracts.ModelGateway;
 using FamilyLibrarian.Web.Tests.Harness;
@@ -60,7 +59,7 @@ public sealed class ModelGatewayEndpointTests
         using var scope = factory.Services.CreateScope();
         var database = scope.ServiceProvider.GetRequiredService<FamilyLibrarian.Infrastructure.Persistence.AppDbContext>();
         Assert.IsTrue(database.AuditEvents.Where(a => a.Action == "model_gateway.settings_changed").AsEnumerable()
-            .Any(a => a.Detail != null && System.Text.Json.JsonDocument.Parse(a.Detail).RootElement.TryGetProperty("AllowModelHoldRelease", out var allow) && allow.GetBoolean()));
+            .Any(a => a.Detail != null && System.Text.Json.JsonElement.Parse(a.Detail).TryGetProperty("AllowModelHoldRelease", out var allow) && allow.GetBoolean()));
         await admin.PutAsJsonAsync($"{BasePath}/", command with { AllowModelHoldRelease = false });
     }
 

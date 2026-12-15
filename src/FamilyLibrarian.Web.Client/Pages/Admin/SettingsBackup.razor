@@ -92,7 +92,17 @@
                 return;
             }
 
-            await JS.InvokeVoidAsync("familyLibrarian.download", result.Filename, result.Archive);
+            try
+            {
+                await JS.InvokeVoidAsync("familyLibrarian.download", result.Filename, result.Archive);
+            }
+            catch (JSException)
+            {
+                // Keep the passphrase so the export can be tried again.
+                Snackbar.Failed("The archive was created but the browser could not start the download. Try again.");
+                return;
+            }
+
             exportPassphrase = null;
             Snackbar.Add("Encrypted settings archive downloaded.", Severity.Success);
         }

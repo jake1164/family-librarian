@@ -19,7 +19,7 @@ These documents are intended to be living specifications and should be updated a
 
 ## Development startup
 
-Family Librarian targets .NET 10/C# 14 and runs locally through Docker Compose.
+Family Librarian targets .NET 11/C# 15 and runs locally through Docker Compose.
 
 ```bash
 cp .env.example .env
@@ -345,7 +345,7 @@ Server-side and Docker-container debugging continue to work from WSL.
 
 ## Tests
 
-Tests use MSTest (pinned in `global.json`) with .NET 10's Microsoft Testing Platform.
+Tests use MSTest (pinned in `global.json`) with .NET 11's Microsoft Testing Platform.
 For routine development, run the fast lane, which needs no PostgreSQL or Docker:
 
 ```bash
@@ -390,7 +390,7 @@ Compose deployment. After building the test project, install Chromium once using
 the Playwright script copied to its output directory:
 
 ```bash
-pwsh tests/FamilyLibrarian.Web.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
+pwsh tests/FamilyLibrarian.Web.Tests/bin/Debug/net11.0/playwright.ps1 install chromium
 ```
 
 Start `docker compose up --build` with a bootstrap administrator, then provide

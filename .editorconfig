@@ -32,3 +32,11 @@ dotnet_diagnostic.IDE0005.severity = none
 # fail the build on every `dotnet ef migrations add` that touches a composite
 # index, so it is exempt here alongside IDE0005.
 dotnet_diagnostic.CA1861.severity = none
+
+# CA1830 (prefer the strongly typed StringBuilder.Append overload) is new in the .NET 11 analyzers and
+# flags `result.Append(rune.ToString())` here. This file is one of the sources whose hash
+# ModelTuning/Corpus/v1/contracts.json pins, so editing it changes the tuning contract identity and
+# invalidates stored calibration. A behaviour-neutral style fix is not worth that, so the finding is
+# exempt for this one file until the contract is next revised on purpose.
+[src/FamilyLibrarian.Application/ModelTuning/TuningResults.cs]
+dotnet_diagnostic.CA1830.severity = none

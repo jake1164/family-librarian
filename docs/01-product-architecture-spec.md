@@ -339,7 +339,7 @@ Browser/PWA device delivery should be prototyped separately before becoming a ha
 
 ### Core
 
-- .NET 10 / C# 14 / ASP.NET Core
+- .NET 11 / C# 15 / ASP.NET Core
 - Hosted Blazor WebAssembly with MudBlazor
 - Entity Framework Core
 - PostgreSQL

@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 
 namespace FamilyLibrarian.Web.Client.Authentication;
 

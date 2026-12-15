@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using Bunit;
 using FamilyLibrarian.Contracts.Requests;
 using FamilyLibrarian.Web.Client.Authentication;

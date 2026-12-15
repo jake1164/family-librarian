@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using FamilyLibrarian.Contracts.Authentication;
 using FamilyLibrarian.Contracts.ModelGateway;
@@ -212,7 +211,7 @@ public sealed class DecisionCaptureEndpointTests
             var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             Assert.AreEqual(ModelRole.SearchGuidance, (await database.DecisionSnapshots.SingleAsync()).Role);
             var audits = database.AuditEvents.Where(a => a.Action == "decision_capture.purged").AsEnumerable().Select(a => a.Detail!).ToList();
-            Assert.IsTrue(audits.Select(d => JsonDocument.Parse(d).RootElement).Any(d =>
+            Assert.IsTrue(audits.Select(d => JsonElement.Parse(d)).Any(d =>
                 d.GetProperty("Role").GetString() == "CandidateTriage" && d.GetProperty("Snapshots").GetInt32() == 1), string.Join(" | ", audits));
             Assert.IsFalse(audits.Any(d => d.Contains(Sentinel, StringComparison.Ordinal)), "The audit holds counts, never content.");
         }

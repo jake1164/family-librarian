@@ -263,11 +263,6 @@ app.UseForwardedHeaders(forwardedHeadersOptions);
 // the SPA's HTML shell as JSON — see F8 in the architecture review.
 app.UseExceptionHandler();
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseWebAssemblyDebugging();
-}
-
 app.UseHttpsRedirection();
 
 if (!app.Environment.IsDevelopment())

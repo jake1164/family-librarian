@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Security.Claims;
 using FamilyLibrarian.Contracts.Catalog;
 using FamilyLibrarian.Web.Client.Catalog;
@@ -471,7 +470,9 @@ public sealed class CatalogBrowseNavigationTests
         public override Task<AuthenticationState> GetAuthenticationStateAsync() =>
             Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity())));
 
+        #pragma warning disable BL0013 // The fake raises the notification itself, so there is no subscriber to be stale.
         public void Change() => NotifyAuthenticationStateChanged(GetAuthenticationStateAsync());
+        #pragma warning restore BL0013
     }
 
     [TestMethod]

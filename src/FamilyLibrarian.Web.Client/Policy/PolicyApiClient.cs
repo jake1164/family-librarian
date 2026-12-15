@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Policy;
 using FamilyLibrarian.Web.Client.Authentication;
 

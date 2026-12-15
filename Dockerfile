@@ -16,7 +16,7 @@ COPY . .
 ARG APP_VERSION=
 RUN dotnet publish "src/FamilyLibrarian.Web/FamilyLibrarian.Web.csproj" --configuration Release --no-restore --output /app/publish /p:UseAppHost=false ${APP_VERSION:+/p:Version=$APP_VERSION}
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime-base
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime-base
 WORKDIR /app
 ENV ASPNETCORE_URLS=http://+:8080
 # Deliberately not ASPNETCORE_FORWARDEDHEADERS_ENABLED=true: that setting
@@ -35,9 +35,10 @@ ENV ASPNETCORE_URLS=http://+:8080
 # libgssapi_krb5.so.2" straight to stderr on every startup (Npgsql falls
 # back automatically either way, but the noise obscures real warnings).
 #
-# Upgrade these installed packages because the base image can lag Ubuntu fixes:
-# apt/libapt-pkg6.0t64: CVE-2026-109518, fixed in 2.8.4ubuntu0.1;
-# libc6/libc-bin: CVE-2026-136270, fixed in 2.39-0ubuntu8.13.
+# Upgrade these installed packages because the base image can lag Ubuntu fixes.
+# The .NET 11 base image is Ubuntu 26.04, where the apt library package is
+# libapt-pkg7.0 (libapt-pkg6.0t64 only exists on 24.04, so naming it fails the build).
+# Re-check the package names whenever the base image moves to a new Ubuntu release.
 # CI Trivy gates on fixable HIGH/CRITICAL findings. --only-upgrade is a
 # no-op once the base image already ships the fixed version.
 # Use Ubuntu's Azure mirror over HTTPS, retaining Ubuntu's signing keys.
@@ -53,7 +54,7 @@ RUN sed -i \
         'APT::Update::Error-Mode "any";' \
         > /etc/apt/apt.conf.d/80-family-librarian-build \
     && apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade apt libapt-pkg6.0t64 libc6 libc-bin \
+    && apt-get install -y --no-install-recommends --only-upgrade apt libapt-pkg7.0 libc6 libc-bin \
     && apt-get install -y --no-install-recommends bzip2 libgssapi-krb5-2 \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data/family-librarian \

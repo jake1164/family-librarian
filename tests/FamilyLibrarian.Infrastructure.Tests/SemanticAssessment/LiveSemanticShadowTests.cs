@@ -66,7 +66,7 @@ public sealed class LiveSemanticShadowTests
         var finding = store.Findings.Single();
         TestContext.WriteLine(
             $"{what}: model={record.Model} reasoning={reasoning} outcome={finding.Outcome} verdict={finding.Verdict ?? "-"} " +
-            $"claims={(finding.ClaimsJson is null ? 0 : JsonDocument.Parse(finding.ClaimsJson).RootElement.GetArrayLength())} " +
+            $"claims={(finding.ClaimsJson is null ? 0 : JsonElement.Parse(finding.ClaimsJson).GetArrayLength())} " +
             $"latency_ms={record.LatencyMilliseconds} tokens(prompt/completion/total)={record.ReportedPromptTokens}/{record.ReportedCompletionTokens}/{record.ReportedTotalTokens} charged={record.ChargedTokens} estimated={record.UsageEstimated}");
     }
 

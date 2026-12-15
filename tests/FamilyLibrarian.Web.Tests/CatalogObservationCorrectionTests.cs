@@ -58,7 +58,7 @@ public sealed class CatalogObservationCorrectionTests
         CollectionAssert.AreEqual(new[] { EnglishIsbn }, (await lookup.FindAsync(english, CancellationToken.None))!.Isbn13s.ToArray());
         Assert.IsEmpty((await lookup.FindAsync(created.Id, CancellationToken.None))!.Isbn13s, "The family's ISBNs reach no consumer's identity.");
 
-        var snapshot = JsonDocument.Parse((await rig.ObservationsAsync(created.Id)).Single().Snapshot).RootElement;
+        var snapshot = JsonElement.Parse((await rig.ObservationsAsync(created.Id)).Single().Snapshot);
         var unattached = snapshot.GetProperty("unattachedEditions").EnumerateArray().ToArray();
         Assert.HasCount(2, unattached, "Both translations are kept as evidence only.");
         Assert.IsTrue(unattached.All(edition => edition.GetProperty("exclusion").GetString() == "LanguageConflict"));

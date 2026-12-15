@@ -4,7 +4,6 @@ using FamilyLibrarian.Application.Catalog.Discovery;
 using System.Data.Common;
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Catalog;

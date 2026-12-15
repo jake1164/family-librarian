@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Accounts;
 using FamilyLibrarian.Contracts.Authentication;
 using FamilyLibrarian.Web.Tests.Harness;

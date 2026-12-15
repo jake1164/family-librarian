@@ -74,7 +74,9 @@
         {
             // MudSwitch has to be rendered with the clicked state once, otherwise returning to the saved value is not a
             // change to it. Blazor batches renders while an event is being handled, so yield to let this one happen.
+#pragma warning disable BL0012 // Deliberate: an extra render mid-handler, see the comment above.
             StateHasChanged();
+#pragma warning restore BL0012
             await Task.Yield();
 
             if (wanted && ConfirmOn is not null &&

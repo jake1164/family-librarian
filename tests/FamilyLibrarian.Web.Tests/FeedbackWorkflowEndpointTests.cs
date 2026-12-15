@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Catalog;
 using FamilyLibrarian.Contracts.Feedback;
 using FamilyLibrarian.Web.Tests.Harness;
