@@ -148,6 +148,19 @@
                         @request.Request.VersionKind: @request.Request.VersionDetails
                         This request is excluded from automatic acquisition and bulk rechecks. Review the requested difference before selecting a copy.
                     </MudAlert>
+                    @if (request.Request.VersionKind == "Replacement" && request.Request.Status == "NeedsReview")
+                    {
+                        <MudAlert Severity="Severity.Info" Class="request-replacement">
+                            Approving removes the delivered copy from the library, rules that release out, and puts the book back in
+                            the queue to be found again. If the library will not confirm it can remove the copy, nothing is changed.
+                            <div class="mt-2">
+                                <MudButton Variant="Variant.Filled" Color="Color.Warning" Disabled="@isBusy"
+                                           OnClick="ApproveReplacementAsync" Class="request-replacement-approve">
+                                    Approve replacement
+                                </MudButton>
+                            </div>
+                        </MudAlert>
+                    }
                 }
                 @if (!string.IsNullOrWhiteSpace(request.Request.Note))
                 {
@@ -798,6 +811,33 @@
         catch (HttpRequestException)
         {
             errorMessage = "The note could not be saved. Please try again.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task ApproveReplacementAsync()
+    {
+        isBusy = true;
+        errorMessage = null;
+        try
+        {
+            var outcome = await Requests.ApproveReplacementAsync(RequestId);
+            if (outcome.Succeeded)
+            {
+                Snackbar.Add("The wrong copy was removed and the book is back in the queue.", Severity.Success);
+                await LoadAsync(preserveDraft: true);
+            }
+            else
+            {
+                errorMessage = outcome.Error;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "The replacement could not be approved. Please try again.";
         }
         finally
         {

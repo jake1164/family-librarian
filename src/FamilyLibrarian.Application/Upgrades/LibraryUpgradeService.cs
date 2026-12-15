@@ -140,6 +140,34 @@ public sealed class LibraryUpgradeService(
         return string.IsNullOrWhiteSpace(await OldItemIdAsync(delivered, cancellationToken)) ? "The old copy's place in Audiobookshelf is not on record." : null;
     }
 
+    /// <summary>
+    /// Whether this delivered copy can be taken out of the library: the destination is configured, its credential may delete, and the
+    /// copy's own place in it is on record. Null means it can; anything else is the reason it cannot.
+    /// </summary>
+    public Task<string?> CheckRetractableAsync(MediaAsset delivered, CancellationToken cancellationToken) =>
+        CheckReadinessAsync(delivered, cancellationToken);
+
+    /// <summary>
+    /// Removes a delivered copy from the library on an administrator's say-so. A copy already gone counts as removed. Call
+    /// <see cref="CheckRetractableAsync"/> first; this refuses, with the reason, rather than leave the library half changed.
+    /// </summary>
+    public async Task<string?> RetractAsync(MediaAsset delivered, CancellationToken cancellationToken)
+    {
+        if (await CheckReadinessAsync(delivered, cancellationToken) is { } reason) return reason;
+        if (delivered.MediaType == RequestMediaType.Ebook)
+        {
+            var settings = await cwaSettings.FindAsync(cancellationToken);
+            var import = await cwaImports.FindByAssetIdAsync(delivered.Id, cancellationToken);
+            var credentials = settings is null ? null : CwaCredentials(settings);
+            if (settings is null || credentials is null || import?.ExternalBookId is null) return "CWA can no longer remove the copy.";
+            var removed = await cwaSession.DeleteBookAsync(settings, credentials.Value.Username, credentials.Value.Password, import.ExternalBookId, cancellationToken);
+            return removed.Succeeded || removed.AlreadyGone ? null : "CWA would not remove the copy (" + removed.Message + ").";
+        }
+
+        var itemId = await OldItemIdAsync(delivered, cancellationToken);
+        return itemId is not null && await abs.DeleteItemHardAsync(itemId, cancellationToken) ? null : "Audiobookshelf would not remove the copy.";
+    }
+
     private async Task<string?> OldItemIdAsync(MediaAsset delivered, CancellationToken cancellationToken)
     {
         var delivery = delivered.BundleId is { } bundleId

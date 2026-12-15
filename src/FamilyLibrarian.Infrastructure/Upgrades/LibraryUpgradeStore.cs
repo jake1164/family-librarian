@@ -65,6 +65,24 @@ public sealed class LibraryUpgradeStore(AppDbContext database) : ILibraryUpgrade
         return subjects;
     }
 
+    public async Task<DeliveredCopy?> FindDeliveredCopyAsync(Guid workId, RequestMediaType mediaType, CancellationToken cancellationToken)
+    {
+        var copy = await (
+            from asset in database.MediaAssets.AsNoTracking()
+            join format in database.RequestFormats.AsNoTracking() on asset.AssociatedRequestFormatId equals format.Id
+            join request in database.BookRequests.AsNoTracking() on format.RequestId equals request.Id
+            where asset.StorageState == MediaAssetStorageState.Archived && request.WorkId == workId &&
+                format.MediaType == mediaType && format.Status == RequestFormatStatus.Available
+            orderby asset.CreatedAtUtc descending
+            select new { asset.Id, FormatId = format.Id, RequestId = request.Id }).FirstOrDefaultAsync(cancellationToken);
+        if (copy is null) return null;
+        // The release that was fetched for this format most recently is the one in the library.
+        var job = await database.ProviderAcquisitionJobs.AsNoTracking().Where(item => item.RequestFormatId == copy.FormatId)
+            .OrderByDescending(item => item.CreatedAtUtc)
+            .Select(item => new { item.ProviderId, item.CandidateReference, item.CandidateFingerprint }).FirstOrDefaultAsync(cancellationToken);
+        return new DeliveredCopy(copy.RequestId, copy.FormatId, copy.Id, job?.ProviderId, job?.CandidateReference, job?.CandidateFingerprint);
+    }
+
     public Task MarkScannedAsync(Guid requestFormatId, DateTimeOffset atUtc, CancellationToken cancellationToken) =>
         database.RequestFormats.Where(format => format.Id == requestFormatId)
             .ExecuteUpdateAsync(set => set.SetProperty(format => format.UpgradeScannedAtUtc, atUtc), cancellationToken);

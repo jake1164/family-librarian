@@ -60,6 +60,7 @@ public static class AuditActions
     public const string LibraryUpgradeSettingsChanged = "library_upgrade.settings_changed";
     public const string LibraryUpgradeCompleted = "library_upgrade.completed";
     public const string LibraryUpgradeFailed = "library_upgrade.failed";
+    public const string WrongCopyReplaced = "wrong_copy.replaced";
     public const string DatabaseRetentionRun = "storage.database_retention_run";
     public const string AssetMalwareDestroyed = "asset.malware_destroyed";
     public const string AssetMalwareDestructionFailed = "asset.malware_destruction_failed";

@@ -41,8 +41,14 @@ public sealed record UpgradeSubject(
 /// <summary>A proposal with what an administrator needs to recognise the book. Titles appear only here, on administrator pages.</summary>
 public sealed record LibraryUpgradeView(LibraryUpgrade Upgrade, string WorkTitle, RequestMediaType MediaType);
 
+/// <summary>The copy of a book that is in the library now, and the release it came from (when that is on record).</summary>
+public sealed record DeliveredCopy(Guid RequestId, Guid RequestFormatId, Guid AssetId, string? ProviderId, string? CandidateReference, string? Fingerprint);
+
 public interface ILibraryUpgradeStore
 {
+    /// <summary>The newest delivered (archived) copy of the work in this media type whose format is still marked available, or null.</summary>
+    Task<DeliveredCopy?> FindDeliveredCopyAsync(Guid workId, RequestMediaType mediaType, CancellationToken cancellationToken);
+
     /// <summary>Proposals whose automatic start was put off by a pause or the workflow limit, oldest first.</summary>
     Task<IReadOnlyList<LibraryUpgrade>> ListDeferredStartsAsync(int maximumCount, CancellationToken cancellationToken);
 

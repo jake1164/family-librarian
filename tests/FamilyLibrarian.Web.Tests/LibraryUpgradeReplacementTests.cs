@@ -826,4 +826,50 @@ public sealed class LibraryUpgradeReplacementTests
         await using var scope = a.Factory.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<LibraryUpgradeService>().StartAsync(a.UpgradeId, approved, CancellationToken.None);
     }
+
+    private static async Task<Guid> ReportWrongCopyAsync(Arranged a, RequestMediaType type)
+    {
+        var created = await a.Admin.PostAsJsonAsync("/api/v1/requests/",
+            new CreateBookRequestRequest(a.WorkId, [type.ToString()], null, true, true, "Replacement", "This is the Swedish edition."));
+        created.EnsureSuccessStatusCode();
+        return (await created.Content.ReadFromJsonAsync<BookRequestResponse>())!.Id;
+    }
+
+    [TestMethod]
+    [DataRow(RequestMediaType.Ebook)]
+    [DataRow(RequestMediaType.Audiobook)]
+    public async Task ApprovingAWrongCopyReportRemovesTheCopyRulesItOutAndPutsTheBookBackInTheQueue(RequestMediaType type)
+    {
+        await using var a = await ArrangeAsync(type, acquiring: false);
+        var reportId = await ReportWrongCopyAsync(a, type);
+
+        var response = await a.Admin.PostAsync($"/api/v1/admin/requests/{reportId}/approve-replacement", content: null);
+
+        Assert.AreEqual(System.Net.HttpStatusCode.NoContent, response.StatusCode, await response.Content.ReadAsStringAsync());
+        CollectionAssert.Contains(a.Calls.Log, type == RequestMediaType.Ebook ? "cwa.delete:" + OldBookId : "abs.delete:" + OldItemId);
+        var old = await a.WithDb(db => db.MediaAssets.AsNoTracking().SingleAsync(x => x.Id == a.OldAssetId));
+        Assert.AreEqual(MediaAssetStorageState.Destroyed, old.StorageState);
+        Assert.IsNotNull(old.RuledOutAtUtc, "The wrong release is ruled out.");
+        var original = await a.WithDb(db => db.BookRequests.AsNoTracking().Include(r => r.Formats).SingleAsync(r => r.Id == a.RequestId));
+        Assert.AreEqual(RequestStatus.PendingAcquisition, original.Status);
+        Assert.AreEqual(RequestFormatStatus.Requested, original.Formats.Single().Status);
+        var report = await a.WithDb(db => db.BookRequests.AsNoTracking().SingleAsync(r => r.Id == reportId));
+        Assert.AreEqual(RequestStatus.Cancelled, report.Status, "The report is closed; it never enters automatic acquisition.");
+    }
+
+    [TestMethod]
+    public async Task IfTheLibraryCredentialCannotDeleteTheApprovalIsRefusedAndNothingChanges()
+    {
+        await using var a = await ArrangeAsync(RequestMediaType.Ebook, withDeleteAccount: false, acquiring: false);
+        var reportId = await ReportWrongCopyAsync(a, RequestMediaType.Ebook);
+
+        var response = await a.Admin.PostAsync($"/api/v1/admin/requests/{reportId}/approve-replacement", content: null);
+
+        Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "cannot be removed");
+        Assert.IsFalse(a.Calls.Log.Any(call => call.Contains("delete", StringComparison.Ordinal)));
+        Assert.AreEqual(MediaAssetStorageState.Archived, (await a.WithDb(db => db.MediaAssets.AsNoTracking().SingleAsync(x => x.Id == a.OldAssetId))).StorageState);
+        Assert.AreEqual(RequestStatus.Available, (await a.WithDb(db => db.BookRequests.AsNoTracking().SingleAsync(r => r.Id == a.RequestId))).Status);
+        Assert.AreEqual(RequestStatus.NeedsReview, (await a.WithDb(db => db.BookRequests.AsNoTracking().SingleAsync(r => r.Id == reportId))).Status);
+    }
 }

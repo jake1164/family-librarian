@@ -31,6 +31,27 @@ public sealed class RequestDetailLayoutTests
     private static readonly DateTimeOffset Now = new(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task OnlyAWrongCopyReportOffersToApproveTheReplacement(bool report)
+    {
+        replacementReport = report;
+        try
+        {
+            await using var context = NewContext();
+
+            var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+            cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Provider history"));
+
+            Assert.AreEqual(report, cut.Markup.Contains("Approve replacement", StringComparison.Ordinal));
+        }
+        finally
+        {
+            replacementReport = false;
+        }
+    }
+
+    [TestMethod]
     public async Task DecisionsAndActionsComeFirstThenTheLatestOutcomesAndTheHistoryAndDiagnosticsAreCollapsedLast()
     {
         await using var context = NewContext();
@@ -113,6 +134,8 @@ public sealed class RequestDetailLayoutTests
         return context;
     }
 
+    private static bool replacementReport;
+
     private static AdminBookRequestResponse Request()
     {
         var attention = new FormatAttentionResponse(
@@ -121,7 +144,9 @@ public sealed class RequestDetailLayoutTests
         var request = new BookRequestResponse(
             RequestId, WorkId, "The Hobbit", ["J. R. R. Tolkien"], null, "NeedsReview", "Needs approval", true, [format],
             null, null, Now, Now, ["Cancelled"], 1,
-            NeedsReview: new NeedsReviewResponse("PreferenceAmbiguity", [], "Several copies need a look."));
+            NeedsReview: new NeedsReviewResponse("PreferenceAmbiguity", [], "Several copies need a look."),
+            RequiresManualFulfillment: replacementReport, VersionKind: replacementReport ? "Replacement" : null,
+            VersionDetails: replacementReport ? "It is the Swedish edition." : null);
         return new AdminBookRequestResponse(
             request, "Reader", "reader@example.test", [new BookRequestStatusHistoryResponse(null, "PendingAcquisition", null, Now)],
             ReviewCandidates:

@@ -335,6 +335,7 @@ public static class DependencyInjection
         services.AddScoped<FamilyLibrarian.Application.Upgrades.LibraryUpgradeAdminService>();
         services.AddScoped<FamilyLibrarian.Application.Upgrades.LibraryUpgradeLeftoverCleaner>();
         services.AddScoped<FamilyLibrarian.Application.Upgrades.LibraryUpgradeService>();
+        services.AddScoped<FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService>();
         services.AddScoped<FamilyLibrarian.Application.Upgrades.IUpgradeCopyPublisher, FamilyLibrarian.Application.Upgrades.LibraryUpgradeCopyPublisher>();
         services.AddSingleton<FamilyLibrarian.Application.DecisionCapture.IDecisionCaptureWriter, FamilyLibrarian.Infrastructure.DecisionCapture.DecisionCaptureWriter>();
         services.AddSingleton<FamilyLibrarian.Application.DecisionCapture.IDecisionCaptureLog, FamilyLibrarian.Infrastructure.DecisionCapture.LoggingDecisionCaptureLog>();
