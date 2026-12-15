@@ -107,13 +107,16 @@ public sealed class IdentityVerifierFactsTests
     }
 
     [TestMethod]
-    public async Task AnM4bWithNoTagsReportsNoFactsAndStaysUnmatched()
+    public async Task AnM4bWithNoTagsReportsATagsAbsentFactAndStaysUnmatched()
     {
         using var empty = M4b_();
         var result = await M4b.VerifyAsync(Asset(RequestMediaType.Audiobook, ".m4b"), empty, CancellationToken.None);
 
         Assert.IsFalse(result.IsMatch, "A04 baseline: unchanged.");
-        Assert.IsEmpty(result.Facts, "Unreadable is inconclusive, not a contradiction.");
+        // Every audio format reports an untagged file the same way: one unknown observation, never a contradiction.
+        var fact = result.Facts.Single(f => f.Dimension == EvidenceDimension.IdentityCorroboration);
+        Assert.AreEqual(EvidenceReasonCodes.ArtifactIdentityCorroboration.TagsAbsent, fact.Code);
+        Assert.AreEqual(EvidencePolarity.Unknown, fact.Polarity);
     }
 
     private static MemoryStream M4b_(params (string Name, string Value)[] tags) => CharacterizationFixtures.M4b(tags);

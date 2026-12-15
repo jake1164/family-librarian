@@ -44,6 +44,11 @@
             <MudText Typo="Typo.body2">
                 Started by @request.RequesterDisplayName (@request.RequesterEmail)
             </MudText>
+            @* The work page keeps the catalog record and its sources, so the record a request was made from stays reachable
+               whatever the request's status or whether a copy is still in the library. *@
+            <MudLink Href="@($"works/{request.Request.WorkId}")" Class="request-work-record" Typo="Typo.body2">
+                View the book record and its catalog sources
+            </MudLink>
         </div>
 
         @if (request.Participants is not null)

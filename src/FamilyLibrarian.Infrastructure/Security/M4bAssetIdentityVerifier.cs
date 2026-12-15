@@ -86,108 +86,18 @@ public sealed class M4bAssetIdentityVerifier(
         if (tags.TryGetValue("©mvn", out var series)) profile.Add("mvnm", series[0]);
         if (tags.TryGetValue("©mvi", out var position)) profile.Add("mvin", position[0]);
         var profileFacts = profile.Facts();
-        var titles = Collect(tags, TitleTags);
         var authors = Collect(tags, AuthorTags);
-        if (titles.Count == 0 && authors.Count == 0)
-        {
-            return AssetIdentityVerificationResult.Unmatched(
-                Id, "The audiobook has no embedded title or author tags, so it can't be compared with the catalog entry.", profileFacts);
-        }
-
-        var expectedTitles = new[] { expected.Title }
-            .Concat(expected.AlternateTitles ?? [])
-            .Where(title => !string.IsNullOrWhiteSpace(title))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        // This is a trust boundary: the title must be the same work, not merely
-        // start with it ("Dune" must not accept "Dune Messiah"). The strict
-        // comparison is exact on the normalized title. It requires an author on
-        // both sides, so the expected author stands in for the observed one here
-        // -- the author tags are judged separately below, and a file with none
-        // is judged on its exact title alone.
-        var titleAuthor = string.IsNullOrWhiteSpace(expected.PrimaryAuthor) ? "Unknown" : expected.PrimaryAuthor;
-        var editions = titles.Select(AudioEditionMarker.Strip).ToArray();
-        // A trailing series designation ("Fourth Wing: Fourth Wing, Book 1") is packaging, not a different title, as
-        // long as its number agrees with the catalog's series position; the remaining title must still be exact.
-        // Part-of-set and dramatization markers are packaging, not title: see AudioPackagingMarkers.
-        var packaging = titles.Select(title => AudioPackagingMarkers.Read(title, asset.BundleTrackCount)).ToArray();
-        var titleMatches = packaging.Any(packaged =>
-        {
-            var core = AudioEditionMarker.Strip(packaged.CoreTitle).CoreTitle;
-            var withoutSeries = AudioSeriesDesignation.StripConsistentWith(core, expected.Series ?? []);
-            return expectedTitles.Any(expectedTitle =>
-                bookMatcher.StrictTitleAuthorMatches(expectedTitle, titleAuthor, core, titleAuthor) ||
-                (withoutSeries is not null &&
-                 bookMatcher.StrictTitleAuthorMatches(expectedTitle, titleAuthor, withoutSeries, titleAuthor)));
-        });
-        var authorChecked = authors.Count > 0 && !string.IsNullOrWhiteSpace(expected.PrimaryAuthor);
-        // A co-authored book may name any of its authors in the tags.
-        var credited = CreditedAuthors.Names(expected.PrimaryAuthor, expected.Authors);
-        var authorMatches = !authorChecked || authors.Any(author => credited.Any(name => bookMatcher.AuthorMatches(name, author)));
-
-        // A02: the audio track's own declared language (standard container field only) must not contradict
-        // the language accepted for this request. A missing, undetermined, unrecognized or unreadable
-        // value is unknown and is never treated as either a match or a mismatch.
+        // A02: the audio track's own declared language (standard container field only). A missing, undetermined, unrecognized or
+        // unreadable value is unknown and is never treated as either a match or a mismatch.
         var declaredLanguages = await ReadDeclaredLanguagesSafelyAsync(content, cancellationToken);
-        var request = requestFulfillment is null ? null : await requestFulfillment.FindByFormatIdAsync(asset.AssociatedRequestFormatId, cancellationToken);
-        var format = request?.Formats.SingleOrDefault(f => f.Id == asset.AssociatedRequestFormatId);
-        var acceptedLanguage = format?.AcceptedLanguage;
-        var languageAccepted = declaredLanguages is not { Count: > 0 } ||
-            declaredLanguages.Any(language => LanguageAcceptance.IsAcceptedOrUnspecified(language, acceptedLanguage));
-
-        var facts = new List<IdentityFact>
-        {
-            IdentityFacts.Title(titles.Count > 0, titleMatches),
-            IdentityFacts.Author(authorChecked, authorMatches)
-        };
-        if (declaredLanguages is not null)
-        {
-            facts.Add(IdentityFacts.Language(declaredLanguages, languageAccepted));
-        }
-        facts.AddRange(profileFacts);
-        if (authorChecked && !authorMatches && titleMatches &&
-            ArtifactProfileComparer.HasCorroboration(facts, expected.Series ?? [], expected.Isbn13s) &&
-            authors.Any(author => AuthorSpelling.IsVariant(expected.PrimaryAuthor, author)))
-        {
-            authorMatches = true;
-            facts[facts.FindIndex(f => f.FindingId == "ev-author")] = new IdentityFact("ev-author", EvidenceDimension.IdentityCorroboration,
-                EvidenceReasonCodes.ArtifactIdentityCorroboration.AuthorSpellingVariant, EvidencePolarity.Weak);
-        }
-        facts.AddRange(editions.SelectMany(edition => edition.Facts(acceptedLanguage)).Distinct());
-        var markerLanguageConflict = editions.Any(edition => edition.IsGerman) &&
-            !LanguageAcceptance.IsAcceptedOrUnspecified("de", acceptedLanguage);
-        languageAccepted &= !markerLanguageConflict;
-
-        if (titleMatches && authorMatches && languageAccepted && packaging.Any(packaged => packaged.IsDramatized) &&
-            format?.AcceptedVariantKind != FamilyLibrarian.Domain.Requests.AcquisitionQuestionKind.DramatizedOnly)
-        {
-            // The right book, but a different production. Held in reserve, so the search looks for the narrated
-            // audiobook; if none is found the request reaches a person, who can release this one.
-            return AssetIdentityVerificationResult.Unmatched(
-                Id,
-                "This is a dramatized adaptation of the requested book (a full-cast production with several actors, music " +
-                "and sound effects), not the narrated audiobook. It is kept in reserve while a narrated copy is looked for; " +
-                "if none is found, a librarian can release this one.",
-                facts) with { HoldCode = EvidenceReasonCodes.IdentityHold.DramatizedAdaptation };
-        }
-
-        if (titleMatches && authorMatches && languageAccepted)
-        {
-            return AssetIdentityVerificationResult.Match(Id, facts);
-        }
-
-        var reason = titleMatches && authorMatches
-            ? string.Empty
-            : DescribeMismatch(expectedTitles, expected.PrimaryAuthor, titles, authors, titleMatches, authorMatches);
-        if (!languageAccepted)
-        {
-            var languageReason = (markerLanguageConflict ? "The audiobook's German edition marker conflicts with the language " :
-                $"The audiobook's declared language ({string.Join(", ", declaredLanguages!)}) doesn't match the language ") +
-                $"accepted for this request{(string.IsNullOrWhiteSpace(acceptedLanguage) ? string.Empty : $" ({acceptedLanguage})")}.";
-            reason = reason.Length == 0 ? languageReason : $"{reason} {languageReason}";
-        }
-
-        return AssetIdentityVerificationResult.Unmatched(Id, reason, facts);
+        var terms = await AcceptedFormatTerms.FindAsync(requestFulfillment, asset.AssociatedRequestFormatId, cancellationToken);
+        // In an MP4 audiobook the title item names the book, so both it and the album are judged, by the same comparison every other
+        // audio format uses (this is a trust boundary: the title must be the same work, not merely start with it).
+        var itemTitles = Collect(tags, ["©nam"]);
+        var albums = Collect(tags, ["©alb"]);
+        var audioTags = new AudioTags("mp4-tags", itemTitles.Count > 0 ? itemTitles[0] : null, albums.Count > 0 ? albums[0] : null,
+            authors, declaredLanguages ?? [], null, null, profileFacts, TitleNamesBook: true, LanguageUnreadable: declaredLanguages is null);
+        return AudioTagIdentity.Evaluate(Id, asset, expected, audioTags, terms, bookMatcher);
     }
 
     /// <summary>
@@ -476,31 +386,6 @@ public sealed class M4bAssetIdentityVerifier(
             .SelectMany(name => tags[name])
             .Distinct(StringComparer.Ordinal)
             .ToList();
-
-    private static string DescribeMismatch(
-        IReadOnlyList<string> expectedTitles,
-        string? expectedAuthor,
-        List<string> foundTitles,
-        List<string> foundAuthors,
-        bool titleMatches,
-        bool authorMatches)
-    {
-        var parts = new List<string>();
-        if (!titleMatches)
-        {
-            parts.Add(foundTitles.Count == 0
-                ? $"the file has no embedded title (catalog expects \"{string.Join("\" / \"", expectedTitles)}\")"
-                : $"the file's embedded title is \"{string.Join("\" / \"", foundTitles)}\" but the catalog expects one of \"{string.Join("\" / \"", expectedTitles)}\"");
-        }
-
-        if (!authorMatches)
-        {
-            parts.Add($"the file's embedded author/artist is \"{string.Join("\" / \"", foundAuthors)}\" but the catalog expects \"{expectedAuthor}\" " +
-                "(audiobook tags sometimes hold only the narrator)");
-        }
-
-        return $"Embedded audiobook tags didn't match the catalog entry: {string.Join("; ", parts)}.";
-    }
 
     /// <summary>
     /// Returns the UTF-8 text values of every <c>ilst</c> item, keyed by atom

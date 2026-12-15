@@ -27,6 +27,7 @@ public sealed class RequestDetailLayoutTests
 {
     private static readonly Guid RequestId = Guid.NewGuid();
     private static readonly Guid Ebook = Guid.NewGuid();
+    private static readonly Guid WorkId = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
@@ -78,6 +79,19 @@ public sealed class RequestDetailLayoutTests
         Assert.HasCount(1, cut.FindAll("[data-latest-row]"));
     }
 
+    [TestMethod]
+    public async Task TheRequestLinksBackToTheBookRecordSoWhatWasRequestedCanAlwaysBeReopened()
+    {
+        await using var context = NewContext();
+
+        var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "The Hobbit"));
+
+        var link = cut.Find("a.request-work-record");
+        Assert.AreEqual($"works/{WorkId}", link.GetAttribute("href"));
+        StringAssert.Contains(link.TextContent, "book record");
+    }
+
     private static BunitContext NewContext()
     {
         var context = new BunitContext();
@@ -105,7 +119,7 @@ public sealed class RequestDetailLayoutTests
             "AwaitingApproval", "Administrator", "Approval", "A copy is waiting for your approval.", "Needs approval", 1, 0, [], []);
         var format = new BookRequestFormatResponse(Ebook, "Ebook", "Requested", "AwaitingApproval", "Needs approval", null, attention);
         var request = new BookRequestResponse(
-            RequestId, Guid.NewGuid(), "The Hobbit", ["J. R. R. Tolkien"], null, "NeedsReview", "Needs approval", true, [format],
+            RequestId, WorkId, "The Hobbit", ["J. R. R. Tolkien"], null, "NeedsReview", "Needs approval", true, [format],
             null, null, Now, Now, ["Cancelled"], 1,
             NeedsReview: new NeedsReviewResponse("PreferenceAmbiguity", [], "Several copies need a look."));
         return new AdminBookRequestResponse(

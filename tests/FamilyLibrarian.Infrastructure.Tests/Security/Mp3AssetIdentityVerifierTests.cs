@@ -319,12 +319,15 @@ public sealed class Mp3AssetIdentityVerifierTests
     }
 
     [TestMethod]
-    public async Task AMatchingAlbumWithNoAuthorTagDoesNotClear()
+    public async Task AnExactAlbumWithNoAuthorTagIsJudgedOnTheExactTitle()
     {
+        // The same rule as an M4B: audiobook tools often omit or repurpose the artist tag, so an exact title with no author
+        // tag clears. An author tag that is present but wrong is still held (see the author-mismatch tests).
         var result = await VerifyAsync(CreateVerifier("The Terminal List", "Jack Carr"),
             Mp3(Id3.Tag(3, Id3.Text("TALB", "The Terminal List"))));
 
-        Assert.AreEqual(ArtifactEvidenceRecorder.NoVerifierId, result.VerifierId);
+        Assert.IsTrue(result.IsMatch);
+        Assert.AreEqual("mp3-id3-tags", result.VerifierId);
         Assert.IsTrue(result.Facts.Any(fact => fact.FindingId == "ev-title" && fact.Polarity == EvidencePolarity.Positive));
         Assert.IsTrue(result.Facts.Any(fact => fact.FindingId == "ev-author" && fact.Polarity == EvidencePolarity.Unknown));
     }
@@ -425,7 +428,9 @@ public sealed class Mp3AssetIdentityVerifierTests
             Assert.AreNotEqual(ArtifactEvidenceRecorder.NoVerifierId, result.VerifierId);
             Assert.IsFalse(result.IsMatch);
             StringAssert.Contains(result.Reason, "written in another language (de)");
-            Assert.IsTrue(result.Facts.Any(fact => fact.FindingId == "ev-title" && fact.Polarity == EvidencePolarity.Positive));
+            // A translated edition appends its own title to the English one: extra words, which are never a match by themselves.
+            Assert.IsTrue(result.Facts.Any(fact => fact.FindingId == "ev-title" &&
+                fact.Code == EvidenceReasonCodes.ArtifactIdentityCorroboration.TitleDiffers && fact.Polarity == EvidencePolarity.Unknown));
             Assert.IsTrue(result.Facts.Any(fact => fact.FindingId == "ev-author" && fact.Polarity == EvidencePolarity.Positive));
             var inferred = result.Facts.Single(fact => fact.FindingId == "ev-language-inferred");
             Assert.AreEqual("inferred:de", inferred.Value);

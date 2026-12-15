@@ -485,6 +485,7 @@ public static class DependencyInjection
         services.AddSingleton<IAssetValidator, MobiEncryptionValidator>();
         services.AddSingleton<IAssetValidator, AudioValidator>();
         services.AddScoped<IAssetIdentityVerifier, EpubAssetIdentityVerifier>();
+        services.AddScoped<IAssetIdentityVerifier, MobiAssetIdentityVerifier>();
         services.AddScoped<IAssetIdentityVerifier, M4bAssetIdentityVerifier>();
         services.AddScoped<IAssetIdentityVerifier, Mp3AssetIdentityVerifier>();
         services.AddScoped<IAssetIdentityVerifier, OggAssetIdentityVerifier>();

@@ -1,3 +1,4 @@
+using FamilyLibrarian.Application.Matching;
 using FamilyLibrarian.Application.Security;
 using FamilyLibrarian.Domain.Evidence;
 
@@ -15,6 +16,19 @@ internal static class IdentityFacts
             : agrees
                 ? new("ev-title", EvidenceDimension.IdentityCorroboration, EvidenceReasonCodes.ArtifactIdentityCorroboration.TitleAgrees, EvidencePolarity.Positive)
                 : new("ev-title", EvidenceDimension.IdentityCorroboration, EvidenceReasonCodes.ArtifactIdentityCorroboration.TitleDiffers, EvidencePolarity.Negative);
+
+    /// <summary>
+    /// The one title fact every verifier records. "Extra words" reuses TitleDiffers with Unknown polarity (held for a person, never
+    /// a contradiction) because a new catalog code would change the calibrated contract identity.
+    /// </summary>
+    public static IdentityFact Title(TitleAgreement agreement) => agreement.Kind switch
+    {
+        TitleAgreementKind.Absent => Title(declared: false, agrees: false),
+        TitleAgreementKind.Equal => Title(declared: true, agrees: true),
+        TitleAgreementKind.ExtraWords => new("ev-title", EvidenceDimension.IdentityCorroboration,
+            EvidenceReasonCodes.ArtifactIdentityCorroboration.TitleDiffers, EvidencePolarity.Unknown),
+        _ => Title(declared: true, agrees: false)
+    };
 
     public static IdentityFact Author(bool declared, bool agrees) =>
         !declared

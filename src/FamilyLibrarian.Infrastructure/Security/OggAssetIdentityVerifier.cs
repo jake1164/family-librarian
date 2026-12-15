@@ -33,7 +33,7 @@ public sealed class OggAssetIdentityVerifier(
         }
 
         var tags = await OggCommentReader.ReadAsync(content, cancellationToken);
-        var acceptedLanguage = await AcceptedLanguage.FindAsync(requestFulfillment, asset.AssociatedRequestFormatId, cancellationToken);
-        return AudioTagIdentity.Evaluate(Id, asset, expected, tags, acceptedLanguage, bookMatcher);
+        var terms = await AcceptedFormatTerms.FindAsync(requestFulfillment, asset.AssociatedRequestFormatId, cancellationToken);
+        return AudioTagIdentity.Evaluate(Id, asset, expected, tags, terms, bookMatcher);
     }
 }
