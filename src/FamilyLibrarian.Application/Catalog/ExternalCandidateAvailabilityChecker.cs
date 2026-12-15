@@ -193,7 +193,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
         var candidatesWithVerdicts = candidates.Select(candidate =>
         {
             var verdict = verdicts.GetValueOrDefault(candidate.ProviderReference, Providers.ExternalProviderMatchVerdict.Unconfirmed);
-            var releaseVerdict = Providers.ExternalReleasePolicy.Evaluate(candidate.Release, mediaType, verdict.AudiobookPart, verdict.IdentityAssessment);
+            var policyVerdict = Providers.ExternalReleasePolicy.Evaluate(candidate.Release, mediaType, verdict.AudiobookPart, verdict.IdentityAssessment);
+            var releaseVerdict = Providers.UnexplainedReleaseWords.Apply(policyVerdict, candidate, verdict);
             // The same release without its part marker: if that is acceptable,
             // being a fragment is the *only* thing wrong with it.
             var partlessVerdict = Providers.ExternalReleasePolicy.Evaluate(candidate.Release, mediaType, audiobookPart: null, verdict.IdentityAssessment);

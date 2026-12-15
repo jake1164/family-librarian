@@ -15,6 +15,11 @@ public static class LanguageCueWords
         ("de", ["UNGEKÜRZT"]), ("de", ["UNGEKUERZT"]), ("de", ["GEKÜRZT"]), ("de", ["GEKUERZT"]),
         ("de", ["HÖRBUCH"]), ("de", ["HOERBUCH"]), ("de", ["HÖRSPIEL"]), ("de", ["HOERSPIEL"]),
         ("fr", ["LIVRE", "AUDIO"]), ("fr", ["LU", "PAR"]), ("fr", ["INTÉGRALE"]),
+        // A language named in its own tongue ("Svensk Utgåva" is the Swedish edition).
+        ("sv", ["SVENSK"]), ("sv", ["SVENSKA"]), ("sv", ["UTGÅVA"]), ("sv", ["UTGAVA"]), ("sv", ["UTGAAVA"]),
+        ("de", ["DEUTSCH"]), ("fr", ["FRANÇAIS"]), ("fr", ["FRANCAIS"]), ("es", ["ESPAÑOL"]), ("es", ["ESPANOL"]),
+        ("it", ["ITALIANO"]), ("pt", ["PORTUGUÊS"]), ("pt", ["PORTUGUES"]), ("nl", ["NEDERLANDS"]),
+        ("pl", ["POLSKI"]), ("da", ["DANSK"]), ("nb", ["NORSK"]), ("fi", ["SUOMI"]),
     ];
 
     /// <summary>The first cue found in <paramref name="tokens"/> that is not already <paramref name="consumed"/>.</summary>

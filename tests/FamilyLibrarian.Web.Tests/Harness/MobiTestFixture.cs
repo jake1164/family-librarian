@@ -18,3 +18,10 @@ public static class MobiTestFixture
         return bytes;
     }
 }
+
+/// <summary>A minimal FictionBook file: an ebook format that has no content verifier.</summary>
+public static class Fb2TestFixture
+{
+    public static byte[] Build() =>
+        System.Text.Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?><FictionBook><body><section><p>Example</p></section></body></FictionBook>");
+}
