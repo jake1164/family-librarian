@@ -160,6 +160,20 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
             new ChangeBookRequestStatusRequest(status, reason, expectedVersion),
             cancellationToken);
 
+    /// <summary>
+    /// Approves a wrong-copy report: the delivered copy is removed from the library and the book goes back in the queue. A refusal
+    /// (the library will not confirm it can remove the copy) comes back with its reason, and nothing has changed.
+    /// </summary>
+    public async Task<AdminRequestActionOutcome> ApproveReplacementAsync(Guid requestId, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"api/v1/admin/requests/{requestId}/approve-replacement");
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode
+            ? new AdminRequestActionOutcome(true, null, null)
+            : new AdminRequestActionOutcome(false, null, await ReadErrorAsync(response, cancellationToken));
+    }
+
     /// <summary>Asks for a format's pending withdrawal to be tried again now.</summary>
     public async Task<WithdrawalRetryOutcome> RetryWithdrawalAsync(
         Guid requestId, Guid formatId, CancellationToken cancellationToken = default)

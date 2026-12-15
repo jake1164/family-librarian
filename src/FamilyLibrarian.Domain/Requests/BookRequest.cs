@@ -623,6 +623,29 @@ public sealed class BookRequest
     }
 
     /// <summary>
+    /// Puts delivered formats back in the acquisition queue because the delivered copy was the wrong book. Only an administrator's
+    /// approval does this, after the old copy has been taken out of the library; the formats then go through the ordinary search
+    /// again. The caller records the wrong release as ruled out so it is not chosen a second time.
+    /// </summary>
+    public void ReopenForReplacement(IReadOnlyCollection<Guid> requestFormatIds, Guid actorUserId, string reason, DateTimeOffset atUtc)
+    {
+        ArgumentNullException.ThrowIfNull(requestFormatIds);
+        if (Status != RequestStatus.Available || RequiresManualFulfillment)
+            throw new InvalidOperationException("Only a delivered request can be reopened for a replacement.");
+        var formats = requestFormatIds.Distinct().Select(id => _formats.SingleOrDefault(format => format.Id == id)
+            ?? throw new ArgumentException("The format does not belong to this request.", nameof(requestFormatIds))).ToArray();
+        if (formats.Length == 0 || formats.Any(format => format.Status != RequestFormatStatus.Available))
+            throw new InvalidOperationException("Only a delivered format can be replaced.");
+        var note = CleanNote(reason, MaxReasonLength, nameof(reason));
+        foreach (var format in formats) format.SetStatus(RequestFormatStatus.Requested, atUtc);
+        var from = Status;
+        Status = RequestStatus.PendingAcquisition;
+        StatusChangedAtUtc = atUtc;
+        UpdatedAtUtc = atUtc;
+        _statusHistory.Add(new RequestStatusHistory(Id, from, RequestStatus.PendingAcquisition, actorUserId, note, atUtc));
+    }
+
+    /// <summary>
     /// Records a single requested format as available. The request itself only
     /// completes once every requested format is available.
     /// </summary>

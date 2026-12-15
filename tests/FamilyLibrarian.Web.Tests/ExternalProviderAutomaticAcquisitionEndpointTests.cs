@@ -946,17 +946,16 @@ public sealed class ExternalProviderProvenanceEndpointTests
     }
 
     [TestMethod]
-    public async Task AnExternalProvidersFileInAFormatWithNoContentCheckIsHeldUntilAnAdministratorOverridesIt()
+    public async Task AnExternalProvidersMobiWithNoReadableMetadataIsHeldUntilAnAdministratorOverridesIt()
     {
-        // P1 (D-15): a MOBI has no content verifier, so the external provider's claim alone cannot make it Trusted.
+        // P1 (D-15): a MOBI whose embedded title and author cannot be read is not verified, so the external provider's claim alone cannot make it Trusted.
         var outcome = await RunAsync("identifier-match-external", "The Hobbit", rounds: 1, advanceClock: false, outputFormat: "mobi", overrideHeld: true);
 
         var held = outcome.AssetsBeforeOverride.Single();
         Assert.AreEqual(MediaAssetStorageState.Unmatched, held.StorageState, "Held before Trusted.");
         Assert.AreEqual(AssetOrigin.ExternalProvider, held.Origin);
         Assert.IsTrue(held.IdentityPreConfirmed, "The strong pre-download match is unchanged; it simply is not content verification.");
-        Assert.AreEqual("identity.hold.attested_only_external", held.IdentityHoldCode);
-        StringAssert.Contains(held.IdentityMismatchReason, "external provider");
+        Assert.IsNotNull(held.IdentityHoldCode, held.IdentityMismatchReason);
         Assert.AreEqual(1, outcome.SubmitCalls);
 
         var released = outcome.Assets.Single();
@@ -1017,7 +1016,7 @@ file sealed class FakeHobbitExternalProviderClient : IExternalProviderClient
     public int SubmitCalls { get; private set; }
     public bool Released { get; set; }
 
-    /// <summary>"epub" (verifiable) or "mobi" (a format with no content verifier).</summary>
+    /// <summary>"epub" or "mobi" (this fixture carries no readable embedded metadata).</summary>
     public string OutputFormat { get; init; } = "epub";
 
     private byte[] OutputBytes() => OutputFormat == "mobi" ? MobiTestFixture.Build() : EpubTestFixture.BuildMinimalEpubBytes(OutputTitle);

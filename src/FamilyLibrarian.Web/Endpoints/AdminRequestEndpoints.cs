@@ -50,6 +50,7 @@ internal static class AdminRequestEndpoints
             "/{requestId:guid}/formats/{formatId:guid}/providers/{providerId}/debug-search",
             DebugSearchProviderAsync);
         adminRequests.MapPost("/{requestId:guid}/transitions", ChangeAdminRequestStatusAsync);
+        adminRequests.MapPost("/{requestId:guid}/approve-replacement", ApproveReplacementAsync);
         adminRequests.MapPost("/{requestId:guid}/needs-review/resolve", AdminResolveNeedsReviewAsync);
         adminRequests.MapPut("/{requestId:guid}/note", SetAdminRequestNoteAsync);
         adminRequests.MapPost("/{requestId:guid}/formats/{formatId:guid}/manual-import", ManualImportAsync);
@@ -789,6 +790,20 @@ internal static class AdminRequestEndpoints
             evidence.ReleaseEvidence.Part?.Number, evidence.ReleaseEvidence.Part?.Total,
             evidence.Findings.Select(finding => new AdminCandidateEvidenceFindingResponse(
                 finding.Id, finding.Code, finding.Polarity.ToString(), finding.Text)).ToArray());
+    }
+
+    /// <summary>Approves a wrong-copy report: removes the delivered copy from the library and puts the book back in the queue.</summary>
+    private static async Task<IResult> ApproveReplacementAsync(
+        Guid requestId, FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService replacement, CancellationToken cancellationToken)
+    {
+        var result = await replacement.ApproveAsync(requestId, cancellationToken);
+        return result switch
+        {
+            { Succeeded: true } => Results.NoContent(),
+            { Forbidden: true } => Results.StatusCode(StatusCodes.Status403Forbidden),
+            { NotFound: true } => Results.NotFound(),
+            _ => Results.Problem(detail: result.Error, statusCode: StatusCodes.Status400BadRequest)
+        };
     }
 
     private static async Task<IResult> ChangeAdminRequestStatusAsync(

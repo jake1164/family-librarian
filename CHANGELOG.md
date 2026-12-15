@@ -2,6 +2,42 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [v1.0.0-alpha.7.11] — 2026-12-15
+
+A delivered copy that turns out to be the wrong book can be replaced. Audiobook and
+ebook files are now checked the same way whatever their file type, and ambiguous
+copies are left for a person to choose.
+
+### Changes
+
+- **Replace a wrong copy.** An administrator can approve a "wrong book" report
+  from its request page. Family Librarian removes the delivered copy from
+  Calibre-Web Automated or Audiobookshelf, rules that release out, and puts the
+  book back in the queue. If the library will not confirm it can remove the
+  copy, the approval is refused with the reason and nothing changes.
+- **Open the book record from a request.** The request page links back to the
+  book's catalog record.
+- **Check Kindle-format books.** MOBI, AZW, AZW3 and PRC files are now checked
+  against the requested title, author and language. Before, they were accepted on
+  the source's word alone.
+
+### Fixes
+
+- **Check every audiobook and ebook the same way.** The file type no longer
+  changes whether a copy is accepted. MP3, OGG, M4B and M4A audiobooks share one
+  check, and EPUB, MOBI and the other Kindle formats share another.
+- **Hold copies whose title has extra words.** A file titled "Dune Messiah" no
+  longer passes for "Dune", and a different product such as an audio-immersion
+  season is held for an administrator instead of being accepted. A classic
+  "Title; Or, Another Title" is still accepted.
+- **Stop accepting the wrong language edition.** Release names written in the
+  language itself, such as "Svensk Utgåva", are now read as another language, so
+  the copy goes to the requester's pick list instead of downloading by itself.
+- **Choose between copies with unexplained words.** A release known only by its
+  name, with words beside the title that cannot be placed, is offered to the
+  requester to choose instead of downloading automatically. Restricted-source
+  copies still wait for an administrator.
+
 ## [v1.0.0-alpha.7.10] — 2026-12-13
 
 Administrators can see why an acquisition is stuck, open the affected copy or

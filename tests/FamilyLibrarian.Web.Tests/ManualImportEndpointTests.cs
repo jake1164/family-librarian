@@ -237,7 +237,7 @@ public sealed class ManualImportEndpointTests
 
         var response = await admin.PostAsync(
             $"/api/v1/admin/requests/{requestId}/formats/{formatId}/manual-import",
-            BuildUpload(MobiTestFixture.Build(), "book.mobi"));
+            BuildUpload(Fb2TestFixture.Build(), "book.fb2"));
         var result = await response.Content.ReadFromJsonAsync<ManualImportResultResponse>();
 
         await using var scope = fixture.Services.CreateAsyncScope();

@@ -45,8 +45,10 @@ public static class MediaAssetStorageTransitions
             MediaAssetStorageState.Rejected,
             MediaAssetStorageState.Destroyed
         ],
-        [MediaAssetStorageState.Rejected] = [MediaAssetStorageState.Destroyed]
-        // Archived and Destroyed are terminal.
+        [MediaAssetStorageState.Rejected] = [MediaAssetStorageState.Destroyed],
+        // A delivered copy an administrator found to be the wrong book is taken out of the library and no longer counts as delivered.
+        [MediaAssetStorageState.Archived] = [MediaAssetStorageState.Destroyed]
+        // Destroyed is terminal.
     };
 
     public static bool IsAllowed(MediaAssetStorageState from, MediaAssetStorageState to) =>

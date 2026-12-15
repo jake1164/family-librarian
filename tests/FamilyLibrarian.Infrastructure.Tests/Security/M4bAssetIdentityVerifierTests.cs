@@ -1,3 +1,4 @@
+using FamilyLibrarian.Domain.Evidence;
 using System.Buffers.Binary;
 using System.Text;
 using FamilyLibrarian.Application.Matching;
@@ -212,8 +213,11 @@ public sealed class M4bAssetIdentityVerifierTests
             CreateVerifier("Fourth Wing", "Rebecca Yarros"),
             BuildM4b(Tag("ART", "Rebecca Yarros")));
 
+        // Judged like every other audio format: with no title there is nothing to compare, so the file is not matched
+        // and says so as an unknown observation, not as a contradiction.
         Assert.IsFalse(result.IsMatch);
-        StringAssert.Contains(result.Reason, "no embedded title");
+        Assert.AreEqual(EvidenceReasonCodes.ArtifactIdentityCorroboration.TitleAbsent, result.Facts.Single(f => f.FindingId == "ev-title").Code);
+        Assert.IsFalse(result.Facts.Any(f => f.Polarity == EvidencePolarity.Negative));
     }
 
     [TestMethod]
@@ -222,7 +226,7 @@ public sealed class M4bAssetIdentityVerifierTests
         var result = await VerifyAsync(CreateVerifier("Fourth Wing", "Rebecca Yarros"), BuildM4b());
 
         Assert.IsFalse(result.IsMatch);
-        StringAssert.Contains(result.Reason, "no embedded title or author");
+        Assert.AreEqual(EvidenceReasonCodes.ArtifactIdentityCorroboration.TagsAbsent, result.Facts.Single(f => f.FindingId == "ev-tags").Code);
     }
 
     [TestMethod]

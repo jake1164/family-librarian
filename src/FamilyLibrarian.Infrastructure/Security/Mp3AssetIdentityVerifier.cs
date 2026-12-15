@@ -30,19 +30,7 @@ public sealed class Mp3AssetIdentityVerifier(
         }
 
         var tags = await Id3TagReader.ReadAsync(content, cancellationToken);
-        var acceptedLanguage = await AcceptedLanguage.FindAsync(requestFulfillment, asset.AssociatedRequestFormatId, cancellationToken);
-        return AudioTagIdentity.Evaluate(Id, asset, expected, tags?.ToAudioTags(), acceptedLanguage, bookMatcher);
-    }
-}
-
-/// <summary>The language the requester accepted for one request format, if any.</summary>
-internal static class AcceptedLanguage
-{
-    public static async Task<string?> FindAsync(
-        IBookRequestFulfillmentStore? requestFulfillment, Guid requestFormatId, CancellationToken cancellationToken)
-    {
-        if (requestFulfillment is null) return null;
-        var request = await requestFulfillment.FindByFormatIdAsync(requestFormatId, cancellationToken);
-        return request?.Formats.SingleOrDefault(format => format.Id == requestFormatId)?.AcceptedLanguage;
+        var terms = await AcceptedFormatTerms.FindAsync(requestFulfillment, asset.AssociatedRequestFormatId, cancellationToken);
+        return AudioTagIdentity.Evaluate(Id, asset, expected, tags?.ToAudioTags(), terms, bookMatcher);
     }
 }
