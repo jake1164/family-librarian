@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using FamilyLibrarian.Domain.Communications;
+using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
