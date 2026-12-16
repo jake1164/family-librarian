@@ -33,7 +33,8 @@ public sealed record ProviderCandidateAcquisition(
     bool RequiresApproval,
     ProviderCandidateAvailability Availability,
     string? Reason = null,
-    ProviderCost? Cost = null);
+    ProviderCost? Cost = null,
+    bool RequiresVip = false);
 
 /// <summary>One thing an administrator may choose to approve.</summary>
 /// <param name="AllowsCost">Whether choosing this permits a download that costs something, or whose cost is unreadable.</param>

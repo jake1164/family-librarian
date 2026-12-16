@@ -972,6 +972,7 @@ API key can call these routes.
 | `availability` | `available`, `conditional`, `blocked` or `unknown`. Anything else reads as `unknown`. |
 | `reason` | Plain text, up to 300 characters. |
 | `cost` | `state` is `none`, `incurred` or `unknown`; anything else, and an unreadable cost, reads as `unknown`, never as free. `summary` is plain text up to 300 characters; `bytes` is optional. |
+| `requiresVip` | `true` when this release needs a VIP account. Optional. Family Librarian only uses it to list such copies first among those that are not `blocked`; enforcing it stays with you. |
 
 ### Job
 

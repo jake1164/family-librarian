@@ -109,7 +109,8 @@ public sealed partial class ExternalProviderClient
                 _ => ProviderCandidateAvailability.Unknown
             },
             SanitizeText(ReadText(acquisition["reason"]), MaxApprovalNoteLength),
-            ParseCost(acquisition["cost"]));
+            ParseCost(acquisition["cost"]),
+            ReadFlag(acquisition["requiresVip"]) ?? false);
     }
 
     internal static ProviderCost? ParseCost(JsonNode? node)
