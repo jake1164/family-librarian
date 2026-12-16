@@ -866,7 +866,9 @@ public sealed class LibraryUpgradeReplacementTests
         var response = await a.Admin.PostAsync($"/api/v1/admin/requests/{reportId}/approve-replacement", content: null);
 
         Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
-        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "cannot be removed");
+        // The reason must be under "errors", which is where the admin page reads it from; under "detail" it was lost.
+        using var problem = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        StringAssert.Contains(problem.RootElement.GetProperty("errors").GetProperty("request")[0].GetString(), "cannot be removed");
         Assert.IsFalse(a.Calls.Log.Any(call => call.Contains("delete", StringComparison.Ordinal)));
         Assert.AreEqual(MediaAssetStorageState.Archived, (await a.WithDb(db => db.MediaAssets.AsNoTracking().SingleAsync(x => x.Id == a.OldAssetId))).StorageState);
         Assert.AreEqual(RequestStatus.Available, (await a.WithDb(db => db.BookRequests.AsNoTracking().SingleAsync(r => r.Id == a.RequestId))).Status);

@@ -153,6 +153,15 @@ public sealed class DestinationClientContainerTests
         })).EnsureSuccessStatusCode();
         var limited = AbsClient(baseUrl, libraryId, folderId, await LoginAsync("limited", "pv-limited"));
         Assert.IsFalse(await limited.CanDeleteAsync(CancellationToken.None), "No delete permission is reported as such.");
+
+        // An admin-type account whose delete flag was switched off cannot delete either, so the type alone must not say it can.
+        (await admin.PostAsJsonAsync("/api/users", new
+        {
+            username = "admin-no-delete", password = "pv-admin-no-delete", type = "admin", isActive = true,
+            permissions = new { download = true, update = false, delete = false, upload = true, accessAllLibraries = true, accessAllTags = true }
+        })).EnsureSuccessStatusCode();
+        var adminWithoutDelete = AbsClient(baseUrl, libraryId, folderId, await LoginAsync("admin-no-delete", "pv-admin-no-delete"));
+        Assert.IsFalse(await adminWithoutDelete.CanDeleteAsync(CancellationToken.None), "An admin account with delete switched off may not delete.");
         Assert.IsFalse(await limited.DeleteItemHardAsync(oldId, CancellationToken.None), "Delete without the permission fails closed.");
         Assert.AreEqual(oldId, await client.FindItemIdByExactTitleAsync(RealTitle, CancellationToken.None), "The old item is untouched.");
 

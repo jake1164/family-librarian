@@ -74,6 +74,10 @@ public sealed class ProviderCopyCardsTests
     [DataRow("PublishingNeedsAttention", "PublishingFailed", ProviderCopyAlternatives.Closed)]
     [DataRow("SecurityCheckFailed", "NotUsed", ProviderCopyAlternatives.Open)]
     [DataRow("FileRemoved", "NotUsed", ProviderCopyAlternatives.Open)]
+    // The format is being looked for again (for example after a wrong copy was replaced): the old file no longer holds it.
+    [DataRow("AwaitingNextCheck", "NotUsed", ProviderCopyAlternatives.Open)]
+    [DataRow("AwaitingSource", "NotUsed", ProviderCopyAlternatives.Open)]
+    [DataRow("PolicyBlocked", "NotUsed", ProviderCopyAlternatives.Open)]
     public void AReceivedFileFollowsTheFormatsOwnProgress(string code, string stage, ProviderCopyAlternatives alternatives)
     {
         var job = Completed();

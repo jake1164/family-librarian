@@ -332,6 +332,14 @@ public static class MediaTypeVisuals
         _ => Color.Default
     };
 
+    /// <summary>Whether a source marked a copy that needs approval as downloadable when it was searched.</summary>
+    public static string DownloadLabel(bool downloadable) => downloadable ? "Downloadable" : "Not downloadable yet";
+
+    public static Color DownloadColor(bool downloadable) => downloadable ? Color.Success : Color.Info;
+
+    public static string DownloadIcon(bool downloadable) =>
+        downloadable ? Icons.Material.Filled.ArrowDownward : Icons.Material.Filled.HourglassEmpty;
+
     /// <summary>"Free" is claimed only for a public-domain copy; any other obtainable copy is described neutrally.</summary>
     public static string OptionKindLabel(string optionKind, bool isPublicDomain) => optionKind switch
     {

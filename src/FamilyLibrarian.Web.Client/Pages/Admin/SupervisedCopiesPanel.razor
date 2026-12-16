@@ -96,7 +96,8 @@
 
                             var alternatives = ProviderCopyRules.Alternatives(Copies, format.RequestFormatId);
                             var chosen = permitted.Where(candidate => ChosenCopy(format, source, candidate) is not null).ToArray();
-                            var others = permitted.Except(chosen).ToArray();
+                            // Copies the source marked downloadable come first; otherwise the source's own order stands.
+                            var others = permitted.Except(chosen).OrderByDescending(IsDownloadable).ToArray();
 
                             @foreach (var candidate in chosen)
                             {
@@ -152,7 +153,7 @@
                             }
 
                             @* Blocked copies keep their source, release details and reason, but have no action at all. *@
-                            <BlockedCandidateGroup Count="@blocked.Length">
+                            <BlockedCandidateGroup Count="@blocked.Length" Expanded="true">
                                 @foreach (var candidate in blocked)
                                 {
                                     <MudPaper Outlined="true" Class="pa-2">
@@ -325,6 +326,16 @@
         SupervisedFormatResponse format, SupervisedSourceResponse source, SupervisedCandidateResponse candidate,
         string alternatives) => @<MudPaper Outlined="true" Class="pa-2">
         <MudStack Spacing="1">
+            @if (candidate.RequiresApproval)
+            {
+                <div>
+                    <MudChip T="string" Size="Size.Small" data-download-state
+                             Color="@MediaTypeVisuals.DownloadColor(IsDownloadable(candidate))"
+                             Icon="@MediaTypeVisuals.DownloadIcon(IsDownloadable(candidate))">
+                        @MediaTypeVisuals.DownloadLabel(IsDownloadable(candidate))
+                    </MudChip>
+                </div>
+            }
             @CandidateDetails(candidate)
             @foreach (var line in Notes(candidate))
             {
@@ -336,7 +347,7 @@
                     <MudButton Variant="Variant.Outlined" Size="Size.Small"
                                Disabled="@(busy || !CanRequest(format, source, candidate))"
                                OnClick="@(() => ChooseAsync(format, source, candidate))">
-                        @(candidate.RequiresApproval ? "Review for approval" : "Download this copy")
+                        @RequestLabel(candidate)
                     </MudButton>
                 </div>
             }
@@ -382,6 +393,15 @@
 
     private static bool IsBlocked(SupervisedCandidateResponse candidate) =>
         BlockedCandidateGroup.IsBlocked(candidate.Availability);
+
+    // The source states no cost only for a copy it marked downloadable when it was searched.
+    private static bool IsDownloadable(SupervisedCandidateResponse candidate) =>
+        string.Equals(candidate.CostState, "None", StringComparison.OrdinalIgnoreCase);
+
+    private static string RequestLabel(SupervisedCandidateResponse candidate) =>
+        !candidate.RequiresApproval ? "Download this copy"
+        : IsDownloadable(candidate) ? "Request this copy"
+        : "Request and wait";
 
     private static bool CanRequest(
         SupervisedFormatResponse format, SupervisedSourceResponse source, SupervisedCandidateResponse candidate) =>

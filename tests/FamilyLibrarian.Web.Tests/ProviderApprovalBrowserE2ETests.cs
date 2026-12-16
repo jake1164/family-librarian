@@ -86,7 +86,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
 
         // Reviewing the copy and closing it again asks the source for nothing.
         var approvalHeading = page.GetByRole(AriaRole.Heading, new() { Name = "Acquisition and approval", Exact = true });
-        await copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }).ClickAsync();
+        await copies.GetByRole(AriaRole.Button, new() { NameRegex = new System.Text.RegularExpressions.Regex("^(Request this copy|Request and wait)$") }).ClickAsync();
         await Assertions.Expect(page.GetByText("That approves nothing and downloads nothing", new() { Exact = false }))
             .ToBeVisibleAsync();
         await page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }).ClickAsync();
@@ -100,7 +100,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
             ContentType = "application/json",
             Body = """{"message":"The selected result has changed.","searchAgain":true}"""
         }));
-        await copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }).ClickAsync();
+        await copies.GetByRole(AriaRole.Button, new() { NameRegex = new System.Text.RegularExpressions.Regex("^(Request this copy|Request and wait)$") }).ClickAsync();
         await page.GetByRole(AriaRole.Button, new() { Name = "Get approval choices" }).ClickAsync();
         await Assertions.Expect(page.GetByText("The selected result has changed.")).ToBeVisibleAsync();
         await page.GetByRole(AriaRole.Link, new() { Name = "Go to search results" }).ClickAsync();
@@ -131,7 +131,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         await WaitForTextAsync(page, "The approval expired.", 150_000);
         await page.Locator("summary").Filter(new() { HasText = "Provider history" }).ClickAsync();
         await Assertions.Expect(page.Locator(".mud-chip-content").GetByText("Approval ended", new() { Exact = true }).First).ToBeVisibleAsync();
-        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" })).ToBeEnabledAsync();
+        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { NameRegex = new System.Text.RegularExpressions.Regex("^(Request this copy|Request and wait)$") })).ToBeEnabledAsync();
         Assert.IsFalse(await page.GetByText("Failed", new() { Exact = true }).IsVisibleAsync(),
             "An approval that ends before anything downloads is not shown as a failure.");
 
@@ -148,7 +148,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         await Assertions.Expect(page.GetByText("Cancellation pending. Waiting for the source to confirm.")).ToBeVisibleAsync();
         await WaitForTextAsync(page, "The source confirmed the withdrawal.", 90_000);
         await Assertions.Expect(card).ToHaveAttributeAsync("data-copy-stage", "Withdrawn");
-        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }))
+        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { NameRegex = new System.Text.RegularExpressions.Regex("^(Request this copy|Request and wait)$") }))
             .ToBeEnabledAsync(new() { Timeout = 30_000 });
 
         // 5. A family member can reach none of it, and the page says nothing about it.
@@ -182,7 +182,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
 
     private static async Task RequestChoicesAsync(IPage page, ILocator copies)
     {
-        await copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }).ClickAsync();
+        await copies.GetByRole(AriaRole.Button, new() { NameRegex = new System.Text.RegularExpressions.Regex("^(Request this copy|Request and wait)$") }).ClickAsync();
         await page.GetByRole(AriaRole.Button, new() { Name = "Get approval choices" }).ClickAsync();
         var anyway = page.GetByRole(AriaRole.Button, new() { Name = "Request anyway" });
         var choices = page.GetByRole(AriaRole.Button, new() { Name = "Approve when eligible" });

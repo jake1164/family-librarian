@@ -802,7 +802,11 @@ internal static class AdminRequestEndpoints
             { Succeeded: true } => Results.NoContent(),
             { Forbidden: true } => Results.StatusCode(StatusCodes.Status403Forbidden),
             { NotFound: true } => Results.NotFound(),
-            _ => Results.Problem(detail: result.Error, statusCode: StatusCodes.Status400BadRequest)
+            // The same shape every other admin action uses: the client reads the reason from "errors", not from "detail".
+            _ => Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["request"] = [result.Error ?? "That request could not be updated."]
+            })
         };
     }
 

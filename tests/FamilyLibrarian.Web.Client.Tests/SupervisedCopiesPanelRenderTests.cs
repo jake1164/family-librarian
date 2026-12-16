@@ -43,7 +43,8 @@ public sealed class SupervisedCopiesPanelRenderTests
         StringAssert.Contains(html, "Copies that need your approval");
         StringAssert.Contains(html, "Search again");
         StringAssert.Contains(html, "Example Source");
-        StringAssert.Contains(html, "Review for approval");
+        StringAssert.Contains(html, "Request this copy");
+        StringAssert.Contains(html, "Downloadable");
         StringAssert.Contains(html, "Reported free for this account.");
         StringAssert.Contains(html, "Cost read ");
         StringAssert.Contains(html, "4 KiB", "A small file is not shown as 0 MiB.");
@@ -55,7 +56,7 @@ public sealed class SupervisedCopiesPanelRenderTests
     }
 
     [TestMethod]
-    public async Task BlockedCopiesAreCollapsedUnderAnAccurateCountWithTheirSourceDetailsAndReasons()
+    public async Task BlockedCopiesAreListedUnderAnAccurateCountWithTheirSourceDetailsAndReasons()
     {
         var html = await RenderAsync(Response(
             Candidate("Permitted one", requiresApproval: true, availability: "Conditional", cost: null),
@@ -69,7 +70,7 @@ public sealed class SupervisedCopiesPanelRenderTests
         var blocked = Blocked(html);
         StringAssert.Contains(html, "<summary>3 copies blocked by the source&#x27;s policy</summary>");
         StringAssert.Contains(html, "data-blocked-candidates=\"3\"");
-        Assert.IsFalse(IsOpen(html), "Blocked copies start collapsed.");
+        Assert.IsTrue(IsOpen(html), "Every match is listed, blocked ones included.");
 
         // Permitted copies stay prominent, outside the disclosure and with their actions.
         Assert.IsFalse(blocked.Contains("Permitted", StringComparison.Ordinal));
@@ -91,7 +92,7 @@ public sealed class SupervisedCopiesPanelRenderTests
         StringAssert.Contains(blocked, "Blocked: the source gave no reason.");
         StringAssert.Contains(blocked, "Reported ");
         StringAssert.Contains(blocked, "the source decides again whenever a request is made");
-        Assert.IsFalse(blocked.Contains("Review for approval", StringComparison.Ordinal));
+        Assert.IsFalse(blocked.Contains("Request and wait", StringComparison.Ordinal));
         Assert.IsFalse(blocked.Contains("Download this copy", StringComparison.Ordinal));
         Assert.IsFalse(blocked.Contains("<button", StringComparison.OrdinalIgnoreCase));
     }
@@ -201,7 +202,7 @@ public sealed class SupervisedCopiesPanelRenderTests
 
     /// <summary>Request/download buttons only; "Search again" is not an action on a copy.</summary>
     private static int ActionButtons(string html) =>
-        Regex.Count(html, "Review for approval|Download this copy");
+        Regex.Count(html, "Request this copy|Request and wait|Download this copy");
 
     /// <summary>The markup inside the blocked disclosure, or empty when there is none.</summary>
     private static string Blocked(string html) =>

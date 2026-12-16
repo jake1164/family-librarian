@@ -320,6 +320,10 @@ public static class ProviderCopyCards
             "SecurityCheckFailed" => NotUsed("Rejected", "The received file did not pass its checks."),
             "FileRemoved" => NotUsed("Removed", "The received file was removed before delivery."),
             "NoAcceptableCopy" or "AcquisitionRetrying" => NotUsed("Not used", "The received file was not acceptable."),
+            // These say the format itself is being looked for again, which the lifecycle only says once no file of it is
+            // in play (for example after a wrong copy was replaced). The old copy must not keep the others closed.
+            RequestFormatLifecycle.AwaitingNextCheck or "AwaitingSource" or RequestFormatLifecycle.PolicyBlocked =>
+                NotUsed("Not used", "The received file is no longer in use. This format is being looked for again."),
             "AwaitingPublishing" => Closed("Publishing", "Waiting to publish", "The file passed its checks and waits to be published."),
             "Publishing" => Closed("Publishing", "Publishing", "The file is being published to the family library."),
             "AwaitingLibraryVerification" => Closed(

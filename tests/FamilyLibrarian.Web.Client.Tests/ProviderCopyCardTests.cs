@@ -286,7 +286,7 @@ public sealed class ProviderCopyCardTests
             .Add(panel => panel.ReviewRequested, value => draft = value));
         cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Second copy"));
 
-        cut.FindAll("button").First(button => button.TextContent.Trim() == "Review for approval").Click();
+        cut.FindAll("button").First(button => button.TextContent.Trim() is "Request this copy" or "Request and wait").Click();
 
         Assert.AreEqual("copy-1", draft?.Candidate.ProviderResultId);
         Assert.AreEqual(FormatId, draft?.RequestFormatId);

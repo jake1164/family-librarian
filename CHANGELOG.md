@@ -2,6 +2,26 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [Unreleased]
+
+### Changes
+
+- **Copies that need your approval show what can be downloaded.** Each copy is
+  marked "Downloadable" or "Not downloadable yet", downloadable ones are listed
+  first, and copies blocked by the source's policy are listed openly below them.
+  The button reads "Request this copy" or "Request and wait".
+
+### Fixes
+
+- **Buttons missing after a replacement.** A format that was back to being looked
+  for no longer hides the buttons on every found copy.
+- **Language tags no longer hold a release.** In a tag such as `[ENG / M4B]`, the
+  code is read as the release's language instead of as an unexplained word, so a
+  foreign-language tag is also recognized as one.
+- **Replacing a copy checks delete permission correctly**, including for an
+  Audiobookshelf administrator account that is not allowed to delete, and a
+  refused approval now shows the reason.
+
 ## [v1.0.0-alpha.7.11] — 2026-12-15
 
 A delivered copy that turns out to be the wrong book can be replaced. Audiobook and
