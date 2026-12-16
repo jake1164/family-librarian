@@ -948,6 +948,9 @@
             }
             else
             {
+                // One of several may already be removed and back in the queue; only what is still delivered is left to do.
+                await LoadAsync(preserveDraft: true);
+                wrongFormats.IntersectWith(DeliveredFormats.Select(format => format.FormatId));
                 errorMessage = outcome.Error;
             }
         }

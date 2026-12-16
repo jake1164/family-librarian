@@ -162,7 +162,9 @@ public sealed class SupervisedSearchService(
         {
             foreach (var provider in supervised)
             {
-                searches.Add(new SupervisedSearch(request.Id, format.Id, provider.Id, provider.ProviderId, cycle, clock.UtcNow));
+                // A format put back while the request was still open keeps its cycle, and the search already made in it.
+                if (await searches.FindAsync(format.Id, provider.Id, cycle, cancellationToken) is null)
+                    searches.Add(new SupervisedSearch(request.Id, format.Id, provider.Id, provider.ProviderId, cycle, clock.UtcNow));
             }
         }
     }

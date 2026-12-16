@@ -48,6 +48,8 @@ public sealed class LibraryUpgradeReplacementTests
 
         public CwaDeleteResult DeleteResult { get; set; } = new(true, null);
 
+        public bool OnlyFirstDeleteWorks { get; set; }
+
         /// <summary>Stands in for the host stopping mid-way: the call fails after everything before it was saved.</summary>
         public bool ThrowOnDelete { get; set; }
 
@@ -77,7 +79,9 @@ public sealed class LibraryUpgradeReplacementTests
         {
             calls.Log.Add("cwa.delete:" + cwaBookId);
             if (ThrowOnDelete) throw new InvalidOperationException("interrupted");
-            return Task.FromResult(DeleteResult);
+            return Task.FromResult(OnlyFirstDeleteWorks && calls.Log.Count(call => call.Contains(".delete:", StringComparison.Ordinal)) > 1
+                ? new CwaDeleteResult(false, "refused")
+                : DeleteResult);
         }
 
         public Task<CwaEreaderSendResult> SendSelectedAsync(CwaSettings settings, string serviceAccountUsername, string serviceAccountPassword, string cwaBookId, string bookFormat, bool convert, string recipientEmail, CancellationToken cancellationToken) =>
@@ -92,6 +96,9 @@ public sealed class LibraryUpgradeReplacementTests
         public bool CanDelete { get; set; } = true;
 
         public bool DeleteWorks { get; set; } = true;
+
+        /// <summary>Lets the first removal through, whichever library it is in, and refuses the next.</summary>
+        public bool OnlyFirstDeleteWorks { get; set; }
 
         public bool ThrowOnDelete { get; set; }
 
@@ -113,7 +120,7 @@ public sealed class LibraryUpgradeReplacementTests
         {
             calls.Log.Add("abs.delete:" + itemId);
             if (ThrowOnDelete) throw new InvalidOperationException("interrupted");
-            return Task.FromResult(DeleteWorks);
+            return Task.FromResult(DeleteWorks && !(OnlyFirstDeleteWorks && calls.Log.Count(call => call.Contains(".delete:", StringComparison.Ordinal)) > 1));
         }
 
         public Task<bool> RenameItemAsync(string itemId, string title, CancellationToken cancellationToken)
@@ -151,7 +158,8 @@ public sealed class LibraryUpgradeReplacementTests
         public Task<LibraryUpgrade> UpgradeAsync() => WithDb(db => db.LibraryUpgrades.AsNoTracking().SingleAsync(u => u.Id == UpgradeId));
     }
 
-    private static async Task<Arranged> ArrangeAsync(RequestMediaType type, bool withDeleteAccount = true, bool acquiring = true, Action<UpgradeProviderClient>? configure = null)
+    private static async Task<Arranged> ArrangeAsync(RequestMediaType type, bool withDeleteAccount = true, bool acquiring = true, Action<UpgradeProviderClient>? configure = null,
+        bool bothFormats = false)
     {
         var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         var calls = new Calls();
@@ -185,9 +193,9 @@ public sealed class LibraryUpgradeReplacementTests
         (await admin.PutAsJsonAsync($"/api/v1/admin/external-providers/{registered.Id}/enabled", new SetExternalProviderEnabledRequest(true))).EnsureSuccessStatusCode();
         var resolve = await admin.PostAsync("/api/v1/catalog/candidates/demo/the-hobbit/resolve", content: null);
         var work = (await resolve.Content.ReadFromJsonAsync<CatalogWorkResponse>())!;
-        var created = await admin.PostAsJsonAsync("/api/v1/requests/", new CreateBookRequestRequest(work.Id, [type.ToString()], null, false, false));
+        var created = await admin.PostAsJsonAsync("/api/v1/requests/", new CreateBookRequestRequest(work.Id, bothFormats ? ["Ebook", "Audiobook"] : [type.ToString()], null, false, false));
         var request = (await created.Content.ReadFromJsonAsync<BookRequestResponse>())!;
-        var formatId = request.Formats.Single().FormatId;
+        var formatId = request.Formats.Single(format => format.MediaType == type.ToString()).FormatId;
 
         await using var scope = factory.Services.CreateAsyncScope();
         var sp = scope.ServiceProvider;
@@ -880,6 +888,132 @@ public sealed class LibraryUpgradeReplacementTests
             "Approving it later would remove the good copy.");
         Assert.IsTrue(await a.WithDb(db => db.NotificationEvents.AnyAsync(n =>
             n.SubjectId == a.RequestId.ToString() && n.Title.Contains("wrong copy was removed"))), "The requester is told.");
+    }
+
+    /// <summary>Delivers the audiobook of a request arranged with both formats, whose ebook is already delivered.</summary>
+    private static async Task<(Guid FormatId, Guid AssetId)> DeliverAudiobookAsync(Arranged a)
+    {
+        await using var scope = a.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var now = DateTimeOffset.UtcNow;
+        var formatId = await db.RequestFormats.Where(f => f.RequestId == a.RequestId && f.MediaType == RequestMediaType.Audiobook).Select(f => f.Id).SingleAsync();
+        await db.RequestFormats.Where(f => f.Id == formatId).ExecuteUpdateAsync(set => set.SetProperty(f => f.Status, RequestFormatStatus.Available));
+        var asset = DeliveredAsset(a.WorkId, RequestMediaType.Audiobook, formatId, 'b', now);
+        db.MediaAssets.Add(asset);
+        var delivery = new AudiobookshelfDelivery(asset.Id, now);
+        delivery.MarkVerifying();
+        delivery.MarkDelivered(OldItemId, now);
+        db.Deliveries.Add(delivery);
+        await db.SaveChangesAsync();
+        return (formatId, asset.Id);
+    }
+
+    private static MediaAsset DeliveredAsset(Guid workId, RequestMediaType type, Guid formatId, char hash, DateTimeOffset now)
+    {
+        var asset = new MediaAsset(workId, null, type, type == RequestMediaType.Ebook ? ".epub" : ".mp3", "copy", "stored-" + Guid.NewGuid().ToString("N"), 10,
+            new string(hash, 64), "application/octet-stream", formatId, null, now, origin: AssetOrigin.ExternalProvider);
+        asset.TransitionStorageState(MediaAssetStorageState.Processing, now);
+        asset.TransitionStorageState(MediaAssetStorageState.Trusted, now);
+        asset.TransitionStorageState(MediaAssetStorageState.Archived, now);
+        return asset;
+    }
+
+    private static Task<BookRequest> RequestAsync(Arranged a, Guid id) =>
+        a.WithDb(db => db.BookRequests.AsNoTracking().Include(r => r.Formats).SingleAsync(r => r.Id == id));
+
+    private static Task<MediaAssetStorageState> AssetStateAsync(Arranged a, Guid id) =>
+        a.WithDb(db => db.MediaAssets.AsNoTracking().Where(x => x.Id == id).Select(x => x.StorageState).SingleAsync());
+
+    private static async Task<Guid> ReportBothFormatsAsync(Arranged a)
+    {
+        var created = await a.Admin.PostAsJsonAsync("/api/v1/requests/",
+            new CreateBookRequestRequest(a.WorkId, ["Ebook", "Audiobook"], null, true, true, "Replacement", "Both are another book."));
+        created.EnsureSuccessStatusCode();
+        return (await created.Content.ReadFromJsonAsync<BookRequestResponse>())!.Id;
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WhenTheSecondFormatCannotBeRemovedTheFirstIsAlreadyLookedForAgainAndTheRestCanBeFinished(bool fromReport)
+    {
+        await using var a = await ArrangeAsync(RequestMediaType.Ebook, acquiring: false, bothFormats: true);
+        var audio = await DeliverAudiobookAsync(a);
+        // Formats have no fixed order, so whichever library is asked second refuses.
+        a.Abs.OnlyFirstDeleteWorks = true;
+        a.Cwa.OnlyFirstDeleteWorks = true;
+        var reportId = fromReport ? await ReportBothFormatsAsync(a) : Guid.Empty;
+        Task<HttpResponseMessage> ReplaceAsync(bool byHand, params Guid[] formats) => fromReport
+            ? a.Admin.PostAsync($"/api/v1/admin/requests/{reportId}/approve-replacement?removedByHand={byHand}", content: null)
+            : a.Admin.PostAsJsonAsync($"/api/v1/admin/requests/{a.RequestId}/replace-copy?removedByHand={byHand}", new ReplaceWrongCopyRequest(formats));
+
+        var first = await ReplaceAsync(false, a.FormatId, audio.FormatId);
+
+        Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, first.StatusCode);
+        var body = await first.Content.ReadAsStringAsync();
+        StringAssert.Contains(body, "copy was removed. The ");
+        StringAssert.Contains(body, "canConfirmRemoved");
+        var ebookGone = await AssetStateAsync(a, a.OldAssetId) == MediaAssetStorageState.Destroyed;
+        Assert.AreNotEqual(ebookGone, await AssetStateAsync(a, audio.AssetId) == MediaAssetStorageState.Destroyed, "Exactly one was removed.");
+        var (goneId, leftId) = ebookGone ? (a.FormatId, audio.FormatId) : (audio.FormatId, a.FormatId);
+        var request = await RequestAsync(a, a.RequestId);
+        Assert.AreEqual(RequestStatus.PendingAcquisition, request.Status);
+        Assert.AreEqual(RequestFormatStatus.Requested, request.Formats.Single(f => f.Id == goneId).Status, "The removed format is looked for again.");
+        Assert.AreEqual(RequestFormatStatus.Available, request.Formats.Single(f => f.Id == leftId).Status);
+
+        var second = await ReplaceAsync(true, leftId);
+
+        Assert.AreEqual(System.Net.HttpStatusCode.NoContent, second.StatusCode, await second.Content.ReadAsStringAsync());
+        request = await RequestAsync(a, a.RequestId);
+        Assert.IsTrue(request.Formats.All(f => f.Status == RequestFormatStatus.Requested));
+        Assert.AreEqual(MediaAssetStorageState.Destroyed, await AssetStateAsync(a, a.OldAssetId));
+        Assert.AreEqual(MediaAssetStorageState.Destroyed, await AssetStateAsync(a, audio.AssetId));
+        if (fromReport) Assert.AreEqual(RequestStatus.Cancelled, (await RequestAsync(a, reportId)).Status);
+    }
+
+    [TestMethod]
+    public async Task ApprovingAReportLeavesAGoodCopyThatHasReplacedTheReportedOneSince()
+    {
+        await using var a = await ArrangeAsync(RequestMediaType.Ebook, acquiring: false, bothFormats: true);
+        var audio = await DeliverAudiobookAsync(a);
+        var reportId = await ReportBothFormatsAsync(a);
+        (await a.Admin.PostAsJsonAsync($"/api/v1/admin/requests/{a.RequestId}/replace-copy", new ReplaceWrongCopyRequest([a.FormatId]))).EnsureSuccessStatusCode();
+        var good = DeliveredAsset(a.WorkId, RequestMediaType.Ebook, a.FormatId, 'c', DateTimeOffset.UtcNow);
+        await a.WithDb(async db =>
+        {
+            db.MediaAssets.Add(good);
+            await db.RequestFormats.Where(f => f.Id == a.FormatId).ExecuteUpdateAsync(set => set.SetProperty(f => f.Status, RequestFormatStatus.Available));
+            return await db.SaveChangesAsync();
+        });
+
+        var response = await a.Admin.PostAsync($"/api/v1/admin/requests/{reportId}/approve-replacement", content: null);
+
+        Assert.AreEqual(System.Net.HttpStatusCode.NoContent, response.StatusCode, await response.Content.ReadAsStringAsync());
+        Assert.AreEqual(MediaAssetStorageState.Archived, await AssetStateAsync(a, good.Id));
+        Assert.AreEqual(MediaAssetStorageState.Destroyed, await AssetStateAsync(a, audio.AssetId));
+    }
+
+    [TestMethod]
+    public async Task AFormatCanBeReplacedWhileItsRequestStillWaitsOnTheOtherAndASourceWasAlreadySearched()
+    {
+        await using var a = await ArrangeAsync(RequestMediaType.Ebook, acquiring: false, bothFormats: true);
+        await using (var scope = a.Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.BookRequests.Where(r => r.Id == a.RequestId).ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, RequestStatus.PendingAcquisition));
+            await db.ExternalProviders.ExecuteUpdateAsync(set => set
+                .SetProperty(p => p.FallbackSearchEnabled, true).SetProperty(p => p.CachedCapabilities, "features:fallback-search"));
+            var request = await db.BookRequests.Include(r => r.Formats).Include(r => r.StatusHistory).SingleAsync(r => r.Id == a.RequestId);
+            await scope.ServiceProvider.GetRequiredService<SupervisedSearchService>()
+                .QueueAsync(request, [RequestMediaType.Ebook, RequestMediaType.Audiobook], CancellationToken.None);
+            await db.SaveChangesAsync();
+            Assert.AreEqual(2, await db.SupervisedSearches.CountAsync(), "Each format was already queued for the source.");
+        }
+
+        var response = await a.Admin.PostAsJsonAsync($"/api/v1/admin/requests/{a.RequestId}/replace-copy", new ReplaceWrongCopyRequest([a.FormatId]));
+
+        Assert.AreEqual(System.Net.HttpStatusCode.NoContent, response.StatusCode, await response.Content.ReadAsStringAsync());
+        Assert.AreEqual(RequestFormatStatus.Requested, (await RequestAsync(a, a.RequestId)).Formats.Single(f => f.Id == a.FormatId).Status);
     }
 
     [TestMethod]

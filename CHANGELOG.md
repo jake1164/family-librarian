@@ -56,6 +56,10 @@ The database is upgraded, so back it up first.
 
 - **A wrong copy the library will not delete no longer stops the replacement.**
   Delete it in your library, then choose **I've removed it - continue**.
+- **Replacing both formats no longer loses one when the second cannot be
+  removed.** The first is already being looked for again, and only the other is
+  left to do. Approving an older report no longer removes a copy that has
+  replaced the wrong one since.
 - After a delivered copy was removed, the request no longer says a file was
   removed "before delivery". It shows what happens next.
 - **Buttons missing after a replacement.** A format that was back to being looked
