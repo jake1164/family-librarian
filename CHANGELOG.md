@@ -2,13 +2,21 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
-## [Unreleased]
+## [v1.0.0-alpha.7.12] — 2026-12-16
 
-The database is upgraded, so back it up first.
+Copies that need approval show what can be downloaded, take one press when they
+cannot count against the account, and pause instead of failing when the source
+does not allow them in time. Replacing a wrong copy works from the original request.
+
+The database is upgraded, so back it up first. Update a companion provider that
+needs approvals at the same time.
 
 ### Changes
 
-- **A copy that is not allowed to download in time is now paused, not ended.** Its card and the request show **Paused** with **Resume waiting** and cancel, and administrators are told once, in the app and by email or Matrix. Needs a provider that pauses; with the newer FLP-Fetch this happens after an hour.
+- **A copy that is not allowed to download in time is now paused, not ended.**
+  Its card and the request show **Paused** with **Resume waiting** and cancel, and
+  administrators are told once, in the app and by email or Matrix. The provider
+  decides how long to wait, and must support pausing.
 - **The "Ask me when a restricted copy exists" switch saves as soon as it is
   clicked**, with no Save button, and its explanation now says that the ordinary
   copy is held even when the restricted one cannot be downloaded yet.
@@ -18,12 +26,10 @@ The database is upgraded, so back it up first.
   saved together, so a restart between them can no longer lose the alert. A
   source's own words are repeated as one short line, and left out if they contain
   a link.
-
 - **Administrators are told when a waiting copy can be chosen again.** If a
   source could not offer a copy for a while, for example because the account was
   at its unsatisfied limit, one alert per request says when it can be approved or
   resumed. Nothing is approved by itself.
-
 - **Trust your home connection for source links.** Under the browser link
   settings, an administrator can turn on **Trust my home connection
   automatically**: browsers on the local network, or coming from the home
@@ -42,13 +48,11 @@ The database is upgraded, so back it up first.
   asks the source and approves only a choice that cannot count against the
   account, so no separate review and tick is needed. A choice that counts still
   waits on the copy's card, and so does one where the source asks you to confirm
-  something, so nothing is agreed to that you were not shown. FLP-Fetch needs its
-  matching update for one press to approve.
-
+  something, so nothing is agreed to that you were not shown. The
+  companion provider needs its matching update for one press to approve.
 - **Ratio before you choose.** A copy that could count against the account shows
   what the ratio would become, with a warning when it would drop below 1.0. It
   appears when the source reports one account and its upload and download totals.
-
 - **Fix a wrong copy from the user's request.** An administrator can remove a
   delivered copy that is the wrong book and search again, on the request of the
   person who asked for it. From that book's record, the administrator is sent
