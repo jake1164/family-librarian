@@ -786,7 +786,9 @@ format. A late result does not start another automatic download.
 
 One global setting, on the Acquisition policy page and on by default, decides
 what an ordinary (unrestricted) external download does while a restricted
-source may have a usable copy. A usable copy is a sure title-and-author match
+source may have a usable copy. The switch saves as soon as it is clicked. A
+restricted copy never downloads until an administrator chooses it, in either
+position, and one that cannot be downloaded yet holds the ordinary copy too. A usable copy is a sure title-and-author match
 that the source does not block and nobody has ruled out for this request.
 Uncertain, unrelated, blocked or ruled-out results never hold anything back.
 "Sure" is decided when the search is recorded: the copy must be a strong match

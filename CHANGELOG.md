@@ -9,6 +9,9 @@ The database is upgraded, so back it up first.
 ### Changes
 
 - **A copy that is not allowed to download in time is now paused, not ended.** Its card and the request show **Paused** with **Resume waiting** and cancel, and administrators are told once, in the app and by email or Matrix. Needs a provider that pauses; with the newer FLP-Fetch this happens after an hour.
+- **The "Ask me when a restricted copy exists" switch saves as soon as it is
+  clicked**, with no Save button, and its explanation now says that the ordinary
+  copy is held even when the restricted one cannot be downloaded yet.
 - **Administrators are told by email and Matrix when an approval ends.** It
   was only shown inside Family Librarian. Each administrator gets it through the
   channels set up for them, after their quiet hours.
