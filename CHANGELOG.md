@@ -44,6 +44,8 @@ The database is upgraded, so back it up first.
 
 ### Fixes
 
+- After a delivered copy was removed, the request no longer says a file was
+  removed "before delivery". It shows what happens next.
 - **Buttons missing after a replacement.** A format that was back to being looked
   for no longer hides the buttons on every found copy.
 - **Language tags no longer hold a release.** In a tag such as `[ENG / M4B]`, the

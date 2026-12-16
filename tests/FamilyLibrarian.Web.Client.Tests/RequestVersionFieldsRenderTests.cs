@@ -15,7 +15,7 @@ public sealed class RequestVersionFieldsRenderTests
             .Add(component => component.RequireSpecificVersion, true)
             .Add(component => component.Kind, VersionKinds.WrongCopy));
 
-        StringAssert.Contains(fields.Markup, "What&#x27;s wrong?", StringComparison.Ordinal);
+        StringAssert.Contains(fields.Markup, "What's wrong?", StringComparison.Ordinal);
         Assert.IsEmpty(fields.FindAll(".mud-select"));
     }
 

@@ -301,6 +301,8 @@ public static class RequestFormatLifecycle
                 return Needs(code, RequestAttentionReason.ReadinessAction, text);
             case "NoAcceptableCopy":
                 return Needs(code, RequestAttentionReason.MatchReview, text);
+            // A file that is gone says nothing about what happens next, for example after a wrong copy was replaced.
+            case RequestFormatProgress.FileRemovedCode:
             case null:
                 return Quiet(AwaitingNextCheck, "Waiting for the next scheduled check.");
             default:
@@ -347,6 +349,8 @@ public static class RequestFormatLifecycle
         ArgumentNullException.ThrowIfNull(attention);
         return attention.Code switch
         {
+            AwaitingNextCheck when baseProgress?.Code == RequestFormatProgress.FileRemovedCode =>
+                Requester(AwaitingNextCheck, "Waiting for the next scheduled check."),
             AwaitingApproval => Requester(LibrarianReviewing, "A librarian is reviewing this."),
             ApprovedWaiting or ApprovedHeld or ApprovedHeldAction or PendingReconciliation => Requester(BeingArranged, "This is being arranged."),
             _ => baseProgress

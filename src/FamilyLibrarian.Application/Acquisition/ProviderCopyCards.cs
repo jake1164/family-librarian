@@ -318,7 +318,7 @@ public static class ProviderCopyCards
                 "The received file could not be matched to this book. Review the evidence under Security scans or choose a different copy.",
                 ProviderCopyAlternatives.Open, ProgressCode: code),
             "SecurityCheckFailed" => NotUsed("Rejected", "The received file did not pass its checks."),
-            "FileRemoved" => NotUsed("Removed", "The received file was removed before delivery."),
+            RequestFormatProgress.FileRemovedCode => NotUsed("Removed", "The received file was removed."),
             "NoAcceptableCopy" or "AcquisitionRetrying" => NotUsed("Not used", "The received file was not acceptable."),
             // These say the format itself is being looked for again, which the lifecycle only says once no file of it is
             // in play (for example after a wrong copy was replaced). The old copy must not keep the others closed.
