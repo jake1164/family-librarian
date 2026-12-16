@@ -1027,9 +1027,11 @@ status with a code of your own. It says nothing against the copy.
 A provider that stops waiting for a download to be allowed should pause rather
 than end. Keep the job `waiting`, set `phase` to `paused` (or `paused-<reason>`),
 report `authorization.state` `ended`, and offer the choices again under a new
-`offerId`, labelled so that choosing one reads as resuming. Family Librarian
-shows the copy as paused, tells administrators once when the pause begins, and
-offers the choices and a cancel. Nothing is counted as a failed attempt.
+`offerId`, labelled so that choosing one reads as resuming. Keep reporting
+`paused` until a person resumes or cancels the job, even while no choice can be
+offered: a job that leaves the phase and returns to it is announced again. Family
+Librarian shows the copy as paused, tells administrators once when the pause
+begins, and offers the choices and a cancel. Nothing is counted as a failed attempt.
 
 A `failed` or `cancelled` status that still reports `authorization.state`
 `uncertain` contradicts itself, so Family Librarian does not end the job: it keeps

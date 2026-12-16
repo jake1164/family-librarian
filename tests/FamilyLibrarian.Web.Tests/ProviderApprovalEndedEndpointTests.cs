@@ -183,6 +183,16 @@ public sealed class ProviderApprovalEndedEndpointTests
             Phase = "paused"
         };
         await scenario.PollAsync();
+
+        // For a while it cannot be resumed, and then it can again. It is the same pause throughout.
+        var resumable = scenario.Client.StatusOverride;
+        scenario.Client.StatusOverride = id => ApprovalScenario.Offering(
+            id, "offer-2", scenario.Link, [], authorization: ProviderAuthorizationState.Ended) with
+        {
+            Phase = "paused"
+        };
+        await scenario.PollAsync();
+        scenario.Client.StatusOverride = resumable;
         await scenario.PollAsync();
 
         var job = await scenario.ReloadJobAsync();

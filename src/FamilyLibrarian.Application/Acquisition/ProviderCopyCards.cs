@@ -218,10 +218,15 @@ public static class ProviderCopyCards
 
             if (ProviderJobPause.IsPaused(live is null ? job.Phase : live.Phase ?? job.Phase))
             {
+                // Answered, and offering no choices: the source's own message, shown with the card, says why.
+                var cannotResume = live is { Unreachable: false } && !offered;
                 return new(
                     "ApprovalPaused", "Paused",
                     "The source did not allow the download in time, so it has stopped checking. Nothing downloaded and " +
-                    "nothing was ruled out. Resume waiting, or cancel this copy.",
+                    "nothing was ruled out. " +
+                    (cannotResume
+                        ? "The source does not offer to resume it right now. You can still cancel this copy."
+                        : "Resume waiting, or cancel this copy."),
                     ProviderCopyAlternatives.Open, ProgressCode: RequestFormatLifecycle.ApprovalPaused, CanCancel: true);
             }
 
