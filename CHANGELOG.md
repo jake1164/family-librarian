@@ -21,7 +21,14 @@ The database is upgraded, so back it up first.
 - **Copies that need your approval show what can be downloaded.** Each copy is
   marked "Downloadable" or "Not downloadable yet", downloadable ones are listed
   first, and copies blocked by the source's policy are listed openly below them.
-  The button reads "Request this copy" or "Request and wait".
+  One button does the rest: **Download**, or **Download when available**. It
+  asks the source and approves only a choice that cannot count against the
+  account, so no separate review and tick is needed. A choice that counts still
+  waits on the copy's card.
+
+- **Ratio before you choose.** A copy that could count against the account shows
+  what the ratio would become, with a warning when it would drop below 1.0. It
+  appears when the source reports one account and its upload and download totals.
 
 ### Fixes
 

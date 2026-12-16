@@ -1,8 +1,11 @@
 @using FamilyLibrarian.Contracts.Acquisition
+@using FamilyLibrarian.Contracts.Providers
 @using FamilyLibrarian.Web.Client.Acquisition
 @using FamilyLibrarian.Web.Client.Formatting
+@using FamilyLibrarian.Web.Client.Providers
 @inject SupervisedSearchApiClient Searches
 @inject MediaAssetsApiClient MediaAssets
+@inject ExternalProviderApiClient Providers
 @inject ISnackbar Snackbar
 
 @* Copies a source reserves for use after normal options. Administrator only; hidden until a source is set up for it,
@@ -198,6 +201,8 @@
     private SupervisedSearchResponse? overview;
     private (Guid RequestId, int Revision)? loaded;
     private PendingConfirmation? pending;
+    // By source id. Only a source reporting exactly one account: a found copy does not say which account it uses.
+    private Dictionary<string, ProviderAccountResponse> accounts = [];
     private bool busy;
     private string? errorMessage;
 
@@ -227,6 +232,9 @@
             if (requestId == RequestId)
             {
                 overview = response;
+                // The copies are shown first; a slow account read only adds the ratio lines afterwards.
+                StateHasChanged();
+                await LoadAccountsAsync();
             }
         }
         catch (HttpRequestException)
@@ -234,6 +242,45 @@
             // The rest of the page stands on its own; whatever was shown stays.
         }
     }
+
+    private async Task LoadAccountsAsync()
+    {
+        var wanted = overview?.Formats.SelectMany(format => format.Sources)
+            .Where(source => source.Candidates.Any(CouldCount))
+            .Select(source => source.ProviderId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (wanted is not { Count: > 0 })
+        {
+            return;
+        }
+
+        var found = new Dictionary<string, ProviderAccountResponse>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var provider in (await Providers.GetProvidersAsync()).Where(item => wanted.Contains(item.ProviderId)))
+            {
+                if (await Providers.GetAccountsAsync(provider.Id) is
+                    { State: "Available", NotShown: 0, CountVerified: true, Accounts: [{ Facts: not null } only] })
+                {
+                    found[provider.ProviderId] = only;
+                }
+            }
+        }
+        catch (Exception exception) when (exception is HttpRequestException or NotSupportedException
+            or System.Text.Json.JsonException)
+        {
+            // The ratio is extra information; the copies stand without it.
+        }
+
+        accounts = found;
+    }
+
+    private static bool CouldCount(SupervisedCandidateResponse candidate) =>
+        candidate is { RequiresApproval: true, SizeBytes: > 0 } && !IsDownloadable(candidate) && !IsBlocked(candidate);
+
+    private RatioProjection? Ratio(SupervisedSourceResponse source, SupervisedCandidateResponse candidate) =>
+        CouldCount(candidate) && accounts.TryGetValue(source.ProviderId, out var account)
+            ? RatioProjection.For(account, candidate.SizeBytes!.Value)
+            : null;
 
     private async Task ReleaseHoldAsync(Guid formatId)
     {
@@ -337,6 +384,14 @@
                 </div>
             }
             @CandidateDetails(candidate)
+            @if (Ratio(source, candidate) is { } ratio)
+            {
+                <MudText Typo="Typo.caption" data-ratio>@ratio.Text</MudText>
+                @if (ratio.Warning is not null)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" data-ratio-warning>@ratio.Warning</MudAlert>
+                }
+            }
             @foreach (var line in Notes(candidate))
             {
                 <MudText Typo="Typo.caption">@line</MudText>
@@ -400,8 +455,8 @@
 
     private static string RequestLabel(SupervisedCandidateResponse candidate) =>
         !candidate.RequiresApproval ? "Download this copy"
-        : IsDownloadable(candidate) ? "Request this copy"
-        : "Request and wait";
+        : IsDownloadable(candidate) ? "Download"
+        : "Download when available";
 
     private static bool CanRequest(
         SupervisedFormatResponse format, SupervisedSourceResponse source, SupervisedCandidateResponse candidate) =>
