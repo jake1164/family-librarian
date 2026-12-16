@@ -536,8 +536,9 @@
         });
     }
 
-    // The button press stands for the confirmation only where nothing else is asked: one choice that cannot count,
-    // with no statement to accept and no warning to read. Otherwise the card's own choices wait.
+    // The button press stands for the confirmation only where nothing else is asked: one choice that cannot count, with
+    // no warning to read and no statement to accept, the source's own confirmation included. It arrives after the press,
+    // so agreeing to it here would record words nobody was shown. Otherwise the card's own choices wait.
     private async Task ApproveWithoutCostAsync(Guid? jobId)
     {
         var approval = summary?.Approvals.FirstOrDefault(item => item.JobId == jobId);
@@ -545,7 +546,8 @@
             action is { ConfirmsHold: false, AllowsCost: false, Warnings.Count: 0 } &&
             string.IsNullOrWhiteSpace(action.Acknowledgement)).ToArray();
 
-        if (approval is { CanApprove: true } && !string.IsNullOrWhiteSpace(approval.OfferId) && free is [var only])
+        if (approval is { CanApprove: true } && string.IsNullOrWhiteSpace(approval.Confirmation) &&
+            !string.IsNullOrWhiteSpace(approval.OfferId) && free is [var only])
         {
             Settle(await Approvals.ApproveAsync(approval.JobId, new(approval.OfferId, only.Id, true, false)),
                 "Approved. It downloads when the source allows.");

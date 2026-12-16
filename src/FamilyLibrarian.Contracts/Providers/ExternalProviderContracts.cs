@@ -74,7 +74,7 @@ public sealed record ProviderHomeConnectionRequest(bool Trusted);
 
 /// <param name="Address">The address Family Librarian sees this browser coming from, when it can tell.</param>
 /// <param name="Reason">
-/// <c>ListedNetwork</c>, <c>LocalNetwork</c> or <c>HomeAddress</c> (trusted); <c>NotTrusted</c> or <c>Undetermined</c>.
+/// <c>ListedNetwork</c>, <c>LocalNetwork</c> or <c>HomeAddress</c> (trusted); <c>NotTrusted</c>, <c>SharedGateway</c> or <c>Undetermined</c>.
 /// </param>
 public sealed record ProviderBrowserStatusResponse(bool Trusted, string? Address, string Reason);
 

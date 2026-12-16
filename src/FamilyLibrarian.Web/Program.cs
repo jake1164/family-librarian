@@ -41,6 +41,7 @@ builder.Services.ConfigureDbContext<AppDbContext>((services, options) =>
 });
 builder.Services.AddScoped<SystemReadinessService>();
 builder.Services.AddScoped<ProviderBrowserTrust>();
+builder.Services.AddSingleton<ServerGateways>();
 builder.Services.AddScoped<ProviderBrowserLinks>();
 builder.Services.AddSingleton<AvailabilityRunCoordinator>();
 builder.Services.AddHostedService<AvailabilityRunHostedService>();

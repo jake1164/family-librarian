@@ -117,7 +117,8 @@ public sealed class ProviderBrowserLinkEndpointTests
         };
         await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
         await VariantScenario.RunAsync(fixture, providerClient, ProviderId,
-            configureServices: services => services.AddSingleton<IStartupFilter, TestConnectionAddress>(),
+            configureServices: services => services.AddSingleton<IStartupFilter, TestConnectionAddress>()
+                .AddSingleton<ServerGateways, TestGateway>(),
             afterwards: async (_, admin, request) =>
             {
                 var path = $"/api/v1/admin/requests/{request.Id:D}";
@@ -150,7 +151,9 @@ public sealed class ProviderBrowserLinkEndpointTests
                 foreach (var (address, reason, opens) in new[]
                          {
                              ("192.168.1.20", "LocalNetwork", true), ("fd00::20", "LocalNetwork", true),
-                             ("203.0.113.9", "HomeAddress", true), ("203.0.113.10", "NotTrusted", false)
+                             ("203.0.113.9", "HomeAddress", true), ("203.0.113.10", "NotTrusted", false),
+                             // Docker can deliver every visitor, outside ones included, from the container's gateway.
+                             (TestGateway.Address, "SharedGateway", false)
                          })
                 {
                     var seen = await FromAsync(address);
@@ -161,10 +164,22 @@ public sealed class ProviderBrowserLinkEndpointTests
                 Assert.IsTrue(shown.TrustHomeConnection);
                 Assert.AreEqual("203.0.113.9", shown.HomeAddresses!.Single().Address);
 
+                // An administrator who knows better can still list it.
+                (await admin.PutAsJsonAsync($"{Settings}/networks",
+                    new ProviderBrowserNetworksRequest($"{TestGateway.Address}/32"))).EnsureSuccessStatusCode();
+                Assert.AreEqual("ListedNetwork", (await FromAsync(TestGateway.Address)).Browser.Reason);
+
                 using var user = await fixture.CreateUserClientAsync();
                 using var denied = await user.PutAsJsonAsync($"{Settings}/home-connection", new ProviderHomeConnectionRequest(false));
                 Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
             });
+    }
+
+    private sealed class TestGateway : ServerGateways
+    {
+        internal const string Address = "172.18.0.1";
+
+        internal override bool MayBe(IPAddress address) => address.Equals(IPAddress.Parse(Address));
     }
 
     private sealed class TestConnectionAddress : IStartupFilter

@@ -366,7 +366,8 @@ public static class DependencyInjection
         services.AddSingleton<IConversationDiagnostics, ConversationDiagnostics>();
         services.AddScoped<IConversationSessionStore, EfConversationSessionStore>();
         services.AddScoped<IConversationEventLog, EfConversationEventLog>();
-        services.AddScoped<IConversationTransaction, EfConversationTransaction>();
+        services.AddScoped<IConversationTransaction, EfUnitOfWork>();
+        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped<SeriesPositionService>();
         services.AddScoped<IConversationTools, ConversationBookTools>();
         services.AddScoped<IConversationService, ConversationService>();

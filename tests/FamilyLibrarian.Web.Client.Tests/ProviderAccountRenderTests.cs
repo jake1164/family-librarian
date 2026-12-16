@@ -180,6 +180,7 @@ public sealed class ProviderAccountRenderTests
     [TestMethod]
     [DataRow("HomeAddress", true, "is trusted: it uses your home address.")]
     [DataRow("NotTrusted", false, "is not trusted.")]
+    [DataRow("SharedGateway", false, "that outside visitors may share")]
     public async Task TheLinkSettingsSayWhetherThisBrowserIsTrusted(string reason, bool trusted, string expected)
     {
         var server = new Server

@@ -74,28 +74,7 @@ internal sealed class ProviderBrowserLinks(
     }
 
     internal string? Text(string providerId, string? value, string? replacement = null) =>
-        IsRestricted(providerId) ? SafeText(value, replacement) : value;
-
-    internal static string? SafeText(string? value, string? replacement = null)
-    {
-        if (string.IsNullOrEmpty(value)) return value;
-        var decoded = value;
-        for (var i = 0; i < 3; i++)
-        {
-            var next = Uri.UnescapeDataString(System.Net.WebUtility.HtmlDecode(decoded));
-            if (next == decoded) break;
-            decoded = next;
-        }
-
-        // Provider prose is informational and may be auto-linked in clients. Preserve ordinary
-        // text, but never emit path/URL syntax from a restricted source.
-        return decoded.Contains("://", StringComparison.Ordinal) ||
-               decoded.Contains("//", StringComparison.Ordinal) ||
-               decoded.Contains("www.", StringComparison.OrdinalIgnoreCase) ||
-               decoded.Contains('\\')
-            ? replacement
-            : value;
-    }
+        IsRestricted(providerId) ? ProviderText.WithoutLinks(value, replacement) : value;
 
     internal static bool TryNormalizeInspectionBase(string? value, out string? normalized)
     {

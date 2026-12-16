@@ -95,10 +95,12 @@ public sealed class ProviderCopyCardTests
     }
 
     [TestMethod]
-    [DataRow(true, null, null)]
-    [DataRow(false, "I accept.", null)]
-    [DataRow(false, null, "Check the account first.")]
-    public async Task OnePressNeverApprovesAChoiceThatCountsOrAsksForMore(bool allowsCost, string? statement, string? warning)
+    [DataRow(true, null, null, null)]
+    [DataRow(false, "I accept.", null, null)]
+    [DataRow(false, null, "Check the account first.", null)]
+    [DataRow(false, null, null, "I have checked that my account can take this download now.")]
+    public async Task OnePressNeverApprovesAChoiceThatCountsOrAsksForMore(
+        bool allowsCost, string? statement, string? warning, string? confirmation)
     {
         var waiting = Waiting("offer-1");
         var server = new Server
@@ -109,6 +111,7 @@ public sealed class ProviderCopyCardTests
                 [
                     waiting.Approvals[0] with
                     {
+                        Confirmation = confirmation,
                         Actions =
                         [
                             new ProviderApprovalActionResponse(

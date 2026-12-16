@@ -25,8 +25,8 @@
                    Disabled="@busy" />
         <MudText Typo="Typo.caption" Class="d-block">
             Trusts browsers on the local network, and browsers reaching Family Librarian from a home address below. A local
-            browser using a VPN still counts as local. Leave this off if outside visitors can appear to Family Librarian with
-            a local address.
+            browser using a VPN still counts as local. This server's own gateway does not, because Docker can make every visitor
+            appear to come from it. Leave this off if outside visitors can appear with some other local address.
         </MudText>
         <MudText Typo="Typo.body2" Class="mt-1" data-home-addresses>
             @(homes.Count == 0
@@ -107,6 +107,7 @@
         { Reason: "ListedNetwork" } => $"This browser ({browser.Address}) is trusted: it is on a saved network.",
         { Reason: "LocalNetwork" } => $"This browser ({browser.Address}) is trusted: it is on the local network.",
         { Reason: "HomeAddress" } => $"This browser ({browser.Address}) is trusted: it uses your home address.",
+        { Reason: "SharedGateway" } => $"This browser is not trusted. It reaches this server through a gateway ({browser.Address}) that outside visitors may share, so its own address cannot be seen. Use a reverse proxy that passes the browser's address, or add that gateway below if only your household can reach this server.",
         { Reason: "NotTrusted" } => $"This browser ({browser.Address}) is not trusted.",
         _ => "This browser's address cannot be determined, so it is not trusted. Behind a reverse proxy, the server must be told to trust that proxy."
     };

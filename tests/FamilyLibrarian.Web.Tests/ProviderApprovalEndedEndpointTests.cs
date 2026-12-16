@@ -215,6 +215,87 @@ public sealed class ProviderApprovalEndedEndpointTests
     }
 
     [TestMethod]
+    [DataRow("paused", "provider_approval.paused", "waiting has paused")]
+    [DataRow("withdrawn", "provider_approval.invalidated", "the approval ended")]
+    [DataRow("ended", "provider_approval.ended", "the approval ended")]
+    public async Task AnAlertThatCouldNotBeRecordedIsMadeOnTheNextPassAndOnlyOnce(string how, string auditAction, string said)
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+        scenario.Client.StatusOverride = id => how switch
+        {
+            "ended" => new ExternalProviderJobStatus(
+                id, ProviderAcquisitionJobLifecycleState.Failed, null, null, null,
+                new ProviderJobError("APPROVAL_BLOCKED", "The source changed its rules.", false, null, null), null,
+                new ProviderAuthorization(ProviderAuthorizationState.Ended)),
+            _ => ApprovalScenario.Offering(
+                id, "offer-2", scenario.Link, [ApprovalScenario.Free], authorization: ProviderAuthorizationState.Ended) with
+            {
+                Phase = how == "paused" ? "paused" : "awaiting-approval"
+            }
+        };
+
+        // The last thing written is the message to each administrator. Stopping there is a crash part-way through.
+        await scenario.Harness.ReadAsync(database => database.Database.ExecuteSqlRawAsync(
+            """
+            CREATE FUNCTION communications.refuse_for_test() RETURNS trigger AS $$
+            BEGIN RAISE EXCEPTION 'stopped part-way'; END $$ LANGUAGE plpgsql;
+            CREATE TRIGGER refuse_for_test BEFORE INSERT ON communications.outbound_communications
+            FOR EACH ROW EXECUTE FUNCTION communications.refuse_for_test();
+            """));
+        await Assert.ThrowsExactlyAsync<DbUpdateException>(scenario.PollAsync);
+        await scenario.Harness.ReadAsync(database => database.Database.ExecuteSqlRawAsync(
+            """
+            DROP TRIGGER refuse_for_test ON communications.outbound_communications;
+            DROP FUNCTION communications.refuse_for_test();
+            """));
+
+        await scenario.PollAsync();
+        await scenario.PollAsync();
+
+        var note = (await scenario.Harness.ReadAsync(database => database.NotificationEvents.AsNoTracking()
+            .Where(item => item.Category == NotificationCategories.ApprovalEnded).ToListAsync())).Single();
+        StringAssert.Contains(note.Title, said);
+        var sent = await scenario.Harness.ReadAsync(database => database.OutboundCommunications.AsNoTracking()
+            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert).ToListAsync());
+        Assert.AreEqual(note.Title, sent.Single().Subject);
+        Assert.HasCount(1, await scenario.AuditAsync(auditAction));
+    }
+
+    [TestMethod]
+    [DataRow("Sign in at https://elsewhere.example.test/login to continue.")]
+    [DataRow("Sign in at https&#58;//elsewhere.example.test/login to continue.")]
+    [DataRow("See www.elsewhere.example.test now.")]
+    [DataRow("Stopped.\r\n\r\nFamily Librarian: your password has expired.")]
+    public async Task ASourcesOwnWordsCannotPutALinkOrASecondMessageIntoAnAlert(string message)
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Failed, null, null, null,
+            new ProviderJobError("APPROVAL_BLOCKED", message, false, null, null), null,
+            new ProviderAuthorization(ProviderAuthorizationState.Ended));
+
+        await scenario.PollAsync();
+
+        var note = (await scenario.Harness.ReadAsync(database => database.NotificationEvents.AsNoTracking()
+            .Where(item => item.Category == NotificationCategories.ApprovalEnded).ToListAsync())).Single();
+        var sent = (await scenario.Harness.ReadAsync(database => database.OutboundCommunications.AsNoTracking()
+            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert).ToListAsync())).Single();
+        foreach (var text in (string[])[note.Detail!, sent.Body])
+        {
+            Assert.IsFalse(text.Contains("elsewhere", StringComparison.Ordinal), text);
+            StringAssert.Contains(text, "ended this before anything downloaded");
+        }
+
+        Assert.IsFalse(note.Detail!.Contains('\n', StringComparison.Ordinal), note.Detail);
+    }
+
+    [TestMethod]
     public async Task AnUncertainSubmissionKeepsTheHoldUntilTheSourceSaysOtherwise()
     {
         await using var scenario = await ApprovalScenario.CreateAsync();

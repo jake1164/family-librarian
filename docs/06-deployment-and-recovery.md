@@ -956,6 +956,14 @@ the address it observes. Verify the ingress and direct-access paths before
 enabling this policy. The check uses the client address FL sees and cannot
 establish which route the browser uses for external traffic.
 
+**Trust my home connection automatically** does not count the gateway of FL's own
+container or host as local. With Docker Desktop, and some other Docker setups,
+every browser that uses the published port arrives from that gateway, including
+browsers outside the home. Put a reverse proxy in front as described above, or
+list the gateway as a trusted network only when nobody outside can reach the port.
+FL cannot detect another machine or container that relays visitors without a
+forwarded header, so leave the setting off in that case.
+
 Set `RemoteView__AllowedOrigins__0` (and `__1`, `__2`, ... for more than one)
 to this deployment's own public HTTPS origin(s) before enabling any
 provider's administrator-brokered remote view (HUMAN-ACQ-1 Phase 3).

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FamilyLibrarian.Web.Endpoints;
 
-internal enum BrowserTrustReason { Undetermined, NotTrusted, ListedNetwork, LocalNetwork, HomeAddress }
+internal enum BrowserTrustReason { Undetermined, NotTrusted, SharedGateway, ListedNetwork, LocalNetwork, HomeAddress }
 
 internal sealed record BrowserTrust(IPAddress? Address, BrowserTrustReason Reason)
 {
@@ -20,7 +20,8 @@ internal sealed record HomeConnection(string Source, IPAddress Address);
 /// Whether this browser may open restricted links: a saved network, or, when an administrator has turned it on, the
 /// local network or the home address an enabled source reports. Anything that cannot be told is not trusted.
 /// </summary>
-internal sealed class ProviderBrowserTrust(AppDbContext database, ProviderAccountService accounts)
+internal sealed class ProviderBrowserTrust(
+    AppDbContext database, ProviderAccountService accounts, ServerGateways gateways)
 {
     internal async Task<BrowserTrust> EvaluateAsync(HttpContext context, CancellationToken cancellationToken)
     {
@@ -36,7 +37,10 @@ internal sealed class ProviderBrowserTrust(AppDbContext database, ProviderAccoun
         }
 
         if (!settings.TrustHomeConnection) return new(client, BrowserTrustReason.NotTrusted);
-        if (ProviderBrowserNetwork.IsLocal(client)) return new(client, BrowserTrustReason.LocalNetwork);
+        if (ProviderBrowserNetwork.IsLocal(client))
+        {
+            return new(client, gateways.MayBe(client) ? BrowserTrustReason.SharedGateway : BrowserTrustReason.LocalNetwork);
+        }
 
         // Only an administrator can open a restricted link, so nobody else's page waits on a source.
         return context.User.IsInRole(RoleNames.Admin) &&

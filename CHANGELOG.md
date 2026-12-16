@@ -14,7 +14,10 @@ The database is upgraded, so back it up first.
   copy is held even when the restricted one cannot be downloaded yet.
 - **Administrators are told by email and Matrix when an approval ends.** It
   was only shown inside Family Librarian. Each administrator gets it through the
-  channels set up for them, after their quiet hours.
+  channels set up for them, after their quiet hours. The change and its alert are
+  saved together, so a restart between them can no longer lose the alert. A
+  source's own words are repeated as one short line, and left out if they contain
+  a link.
 
 - **Trust your home connection for source links.** Under the browser link
   settings, an administrator can turn on **Trust my home connection
@@ -22,7 +25,9 @@ The database is upgraded, so back it up first.
   address a source reports, may then open restricted source links without a
   typed network list. It is off until you turn it on, and the settings say
   whether your current browser is trusted. A VPN or proxy that reaches Family
-  Librarian from a local address counts as local.
+  Librarian from a local address counts as local. The server's own network
+  gateway does not, because Docker can make every visitor, outside ones
+  included, appear to come from it.
 - **VIP status on source accounts.** When a source reports it, the account
   information shows whether the account is VIP and when that ends.
 - **Copies that need your approval show what can be downloaded.** Each copy is
@@ -31,7 +36,9 @@ The database is upgraded, so back it up first.
   One button does the rest: **Download**, or **Download when available**. It
   asks the source and approves only a choice that cannot count against the
   account, so no separate review and tick is needed. A choice that counts still
-  waits on the copy's card.
+  waits on the copy's card, and so does one where the source asks you to confirm
+  something, so nothing is agreed to that you were not shown. FLP-Fetch needs its
+  matching update for one press to approve.
 
 - **Ratio before you choose.** A copy that could count against the account shows
   what the ratio would become, with a warning when it would drop below 1.0. It

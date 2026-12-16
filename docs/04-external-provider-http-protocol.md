@@ -989,7 +989,7 @@ then carry:
     "type": "approval",
     "message": "Choose how this copy may be downloaded.",
     "offerId": "offer-1",
-    "confirmation": "I have checked that my account can take this download now.",
+    "confirmation": null,
     "link": { "url": "https://source.example.test/items/abc123", "label": "Open the item page" },
     "nextCheckAt": null,
     "check": { "available": false, "availableAt": null, "remaining": null },
@@ -1013,7 +1013,7 @@ then carry:
 | `phase` | Suggested: `awaiting-approval`, `awaiting-eligibility`, `held`. An open string, as everywhere. |
 | `interaction.offerId` | Names the offer on screen. **Change it** after every approval, whenever an authorization ends, and whenever the item, a cost, a warning or the set of actions changes. |
 | `interaction.actions[]` | At most 5. `id`, `label` (80 characters) and a boolean `allowsCost` are required. `allowsCost: true` means choosing it permits a download that costs something or whose cost cannot be read; say so in its text. An action never permits more than it shows. |
-| `acknowledgement`, `warnings`, `confirmation` | Text the administrator agrees to: at most 500 characters each, at most 5 warnings. **An action with consent text that is too long or unreadable is not offered at all**; an unreadable `confirmation` withdraws the whole offer. Nothing is shortened, because shortened text would hide part of what is being accepted. |
+| `acknowledgement`, `warnings`, `confirmation` | Text the administrator agrees to: at most 500 characters each, at most 5 warnings. **An action with consent text that is too long or unreadable is not offered at all**; an unreadable `confirmation` withdraws the whole offer. Nothing is shortened, because shortened text would hide part of what is being accepted. Send a `confirmation` only when the administrator must confirm a fact: when there is none, and the only choice without `allowsCost` has no `warnings` or `acknowledgement`, Family Librarian's one-press download approves it. Otherwise the choice waits on the copy's card. |
 | identifiers | `offerId`, action `id`, `actionId`, event `id`, `type` and `origin` use only letters, digits, `.`, `_`, `:` and `-` (offer and event IDs up to 128 characters, the others 64). Two actions with one `id` withdraw the whole offer. |
 | `interaction.link` | Optional page where an external action is carried out. `http` or `https`, with no embedded credentials, **query string or fragment**, and never a download address. For administrators only, and treated as untrusted. A link that breaks a rule is dropped. This is not `actionUrl`, which never reaches a browser, nor the candidate's `inspectionUrl`. **Withheld from browser responses.** Describe what the administrator must do in `message` without adding URLs to the prose. |
 | `interaction.check` | Whether to offer "check now": `available`, with optional `availableAt` and `remaining`. |
@@ -1097,7 +1097,7 @@ already waiting for a condition: offer the new action under the new `offerId`.
 | `404` | | Unknown job. |
 | `409` | `OFFER_CHANGED` | `offerId` is not the current one, or a different action is sent for an offer already used. |
 | `409` | `ACTION_NOT_ALLOWED` | The action is not permitted. |
-| `409` | `APPROVAL_LIMIT_REACHED` | Another approval is already pending. |
+| `409` | `APPROVAL_LIMIT_REACHED` | Another approval is already pending. Say in `message` what is waiting. |
 | `409` | `NOT_WAITING` | The job is not waiting for anything. |
 
 **Replay is mandatory.** An approval is identified by job, `offerId` and
