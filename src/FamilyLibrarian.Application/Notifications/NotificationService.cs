@@ -13,7 +13,8 @@ namespace FamilyLibrarian.Application.Notifications;
 public sealed class NotificationService(
     INotificationRepository repository,
     ICurrentUser currentUser,
-    IClock clock)
+    IClock clock,
+    AdministratorAlerts? alerts = null)
 {
     public Task RecordAcquisitionQuestionAsync(Guid userId, Guid requestId, string workTitle, string question, CancellationToken cancellationToken) =>
         UpsertAsync(NotificationAudience.SingleUser, userId, NotificationCategories.AcquisitionQuestion, NotificationSeverity.Warning,
@@ -34,12 +35,43 @@ public sealed class NotificationService(
     /// A source ended an approval, or one that was given no longer applies, before anything downloaded. Said once per
     /// request, to administrators only, in the source's neutral terms; the source's own words are limited to its message.
     /// </summary>
-    public Task RecordApprovalEndedAsync(
-        Guid requestId, string workTitle, string detail, CancellationToken cancellationToken) =>
-        UpsertAsync(
+    public async Task RecordApprovalEndedAsync(
+        Guid requestId, string workTitle, string detail, CancellationToken cancellationToken)
+    {
+        var title = $"\"{workTitle}\": the approval ended";
+        await UpsertAsync(
             NotificationAudience.AdminBroadcast, null, NotificationCategories.ApprovalEnded, NotificationSeverity.Warning,
-            $"\"{workTitle}\": the approval ended", detail, NotificationSubjectTypes.BookRequest, requestId.ToString(),
-            cancellationToken);
+            title, detail, NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
+        if (alerts is not null)
+            await alerts.SendAsync(requestId, title, detail, cancellationToken);
+    }
+
+    /// <summary>
+    /// A source stopped waiting for an approved download to be allowed. It keeps the copy, so an administrator resumes
+    /// or cancels it.
+    /// </summary>
+    public async Task RecordApprovalPausedAsync(
+        Guid requestId, string workTitle, string detail, CancellationToken cancellationToken)
+    {
+        var title = $"\"{workTitle}\": waiting has paused";
+        await UpsertAsync(
+            NotificationAudience.AdminBroadcast, null, NotificationCategories.ApprovalEnded, NotificationSeverity.Warning,
+            title, detail, NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
+        if (alerts is not null)
+            await alerts.SendAsync(requestId, title, detail, cancellationToken);
+    }
+
+    /// <summary>A source that offered no choice for a waiting copy, as at an account limit, offers one again.</summary>
+    public async Task RecordApprovalAvailableAsync(
+        Guid requestId, string workTitle, string detail, CancellationToken cancellationToken)
+    {
+        var title = $"\"{workTitle}\": the waiting copy can be chosen again";
+        await UpsertAsync(
+            NotificationAudience.AdminBroadcast, null, NotificationCategories.ApprovalAvailable, NotificationSeverity.Warning,
+            title, detail, NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
+        if (alerts is not null)
+            await alerts.SendAsync(requestId, title, detail, cancellationToken);
+    }
 
     /// <summary>An approval was given while another copy of the same format was already downloading.</summary>
     public Task RecordApprovalConflictAsync(Guid requestId, string workTitle, CancellationToken cancellationToken) =>
@@ -98,6 +130,17 @@ public sealed class NotificationService(
             subjectType: NotificationSubjectTypes.BookRequest,
             subjectId: requestId.ToString(),
             cancellationToken);
+
+    /// <summary>Tells a requester their delivered copy was taken out as the wrong book and is being looked for again.</summary>
+    public Task RecordWrongCopyRemovedAsync(Guid userId, Guid requestId, string workTitle, CancellationToken cancellationToken) =>
+        UpsertAsync(
+            NotificationAudience.SingleUser,
+            userId,
+            NotificationCategories.RequestStatusChanged,
+            NotificationSeverity.Warning,
+            $"\"{workTitle}\": the wrong copy was removed",
+            "It is being looked for again. If you already have the wrong copy on a Kindle or another device, delete it there.",
+            NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
 
     public Task RecordRequestStatusForUserAsync(
         Guid userId, Guid requestId, string workTitle, RequestStatus to, CancellationToken cancellationToken)

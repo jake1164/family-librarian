@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using AngleSharp.Dom;
 using Bunit;
 using FamilyLibrarian.Contracts.Acquisition;
+using FamilyLibrarian.Contracts.Providers;
 using FamilyLibrarian.Web.Client.Acquisition;
 using FamilyLibrarian.Web.Client.Authentication;
 using FamilyLibrarian.Web.Client.Pages.Admin;
@@ -29,7 +30,7 @@ public sealed class ProviderCopyCardTests
     [DataRow(false)]
     public async Task ReviewingACopyExplainsTheWaitingJobAndClosingItSendsNothing(bool inspectionAllowed)
     {
-        var server = new Server();
+        var server = new Server { DirectConflict = new { message = "The selected result has changed.", searchAgain = true } };
         await using var context = NewContext(server);
         var closed = 0;
         const string inspectionPath = "/admin/provider-candidate/record-1";
@@ -48,9 +49,9 @@ public sealed class ProviderCopyCardTests
             .Add(panel => panel.Draft, draft with { Candidate = candidate })
             .Add(panel => panel.DraftClosed, () => closed++));
 
-        cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Review a copy from Example Source"));
-        StringAssert.Contains(cut.Markup, "the source first creates a waiting job");
-        StringAssert.Contains(cut.Markup, "That approves nothing and downloads nothing");
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "The selected result has changed."));
+        StringAssert.Contains(cut.Markup, "Requesting a copy from Example Source");
+        StringAssert.Contains(cut.Markup, "only if it does not count against the account");
         StringAssert.Contains(cut.Markup, "Reported free for this account.");
         StringAssert.Contains(cut.Markup, "Cost read ");
         if (inspectionAllowed)
@@ -69,27 +70,64 @@ public sealed class ProviderCopyCardTests
         Button(cut, "Close").Click();
 
         Assert.AreEqual(1, closed);
-        Assert.IsEmpty(server.Posts);
+        Assert.HasCount(1, server.Posts, "Only the request; nothing was approved.");
     }
 
     [TestMethod]
-    public async Task AskingForChoicesMakesOneWaitingJobAndApprovesNothing()
+    public async Task OnePressRequestsTheCopyAndApprovesTheChoiceThatCannotCount()
     {
-        var server = new Server();
+        var server = new Server { Response = Waiting("offer-1") };
         await using var context = NewContext(server);
         var closed = 0;
-        var cut = context.Render<ProviderApprovalPanel>(parameters => parameters
+        context.Render<ProviderApprovalPanel>(parameters => parameters
             .Add(panel => panel.RequestId, RequestId)
             .Add(panel => panel.Draft, Draft())
-            .Add(panel => panel.DraftClosed, () => closed++));
+            .Add(panel => panel.DraftClosed, () => closed++))
+            .WaitForAssertion(() => Assert.HasCount(2, server.Posts));
 
-        Button(cut, "Get approval choices").Click();
+        Assert.AreEqual(1, closed);
+        StringAssert.Contains(server.Posts[0], $"/formats/{FormatId}/direct-acquisitions/example-source/copy-1");
+        StringAssert.Contains(server.Posts[0], "supervisedSearch=True");
+        StringAssert.Contains(server.Posts[0], "acknowledgeCompetingDownload=False");
+        StringAssert.Contains(server.Posts[1], $"/provider-interactions/{JobId}/approve");
+        StringAssert.Contains(server.Bodies[1], "offer-1");
+        StringAssert.Contains(server.Bodies[1], "when-free");
+    }
 
-        cut.WaitForAssertion(() => Assert.AreEqual(1, closed));
-        var post = server.Posts.Single();
-        StringAssert.Contains(post, $"/formats/{FormatId}/direct-acquisitions/example-source/copy-1");
-        StringAssert.Contains(post, "supervisedSearch=True");
-        StringAssert.Contains(post, "acknowledgeCompetingDownload=False");
+    [TestMethod]
+    [DataRow(true, null, null, null)]
+    [DataRow(false, "I accept.", null, null)]
+    [DataRow(false, null, "Check the account first.", null)]
+    [DataRow(false, null, null, "I have checked that my account can take this download now.")]
+    public async Task OnePressNeverApprovesAChoiceThatCountsOrAsksForMore(
+        bool allowsCost, string? statement, string? warning, string? confirmation)
+    {
+        var waiting = Waiting("offer-1");
+        var server = new Server
+        {
+            Response = waiting with
+            {
+                Approvals =
+                [
+                    waiting.Approvals[0] with
+                    {
+                        Confirmation = confirmation,
+                        Actions =
+                        [
+                            new ProviderApprovalActionResponse(
+                                "choice", "Download it", allowsCost, null, null, warning is null ? [] : [warning], statement)
+                        ]
+                    }
+                ]
+            }
+        };
+        await using var context = NewContext(server);
+        var cut = context.Render<ProviderApprovalPanel>(parameters => parameters
+            .Add(panel => panel.RequestId, RequestId)
+            .Add(panel => panel.Draft, Draft()));
+
+        cut.WaitForAssertion(() => Button(cut, "Download it"));
+        Assert.HasCount(1, server.Posts, "Only the request; the choice waits on the card.");
     }
 
     [TestMethod]
@@ -114,10 +152,9 @@ public sealed class ProviderCopyCardTests
             .Add(panel => panel.Draft, Draft())
             .Add(panel => panel.DraftClosed, () => closed = true));
 
-        Button(cut, "Get approval choices").Click();
         cut.WaitForAssertion(() =>
         {
-            Assert.IsFalse(cut.FindAll("button").Any(button => button.TextContent.Contains("Get approval choices", StringComparison.Ordinal)));
+            Assert.IsFalse(cut.FindAll("button").Any(button => button.TextContent.Contains("Try again", StringComparison.Ordinal)));
             StringAssert.Contains(cut.Markup, staleResult ? "The selected result has changed." : "An earlier acquisition is still open.");
         });
 
@@ -276,6 +313,25 @@ public sealed class ProviderCopyCardTests
     }
 
     [TestMethod]
+    public async Task EachCopyThatCouldCountCarriesItsRatioAndAWarningBelowOne()
+    {
+        var server = new Server
+        {
+            Account = new ProviderAccountResponse(
+                "acct-1", "Example account", [], 0, true, new ProviderAccountObservationResponse("Current"),
+                new ProviderAccountFactsResponse(UploadedBytes: 3000, DownloadedBytes: 1000), null)
+        };
+        await using var context = NewContext(server);
+        var cut = context.Render<SupervisedCopiesPanel>(parameters => parameters.Add(panel => panel.RequestId, RequestId));
+
+        // Two permitted copies of 4096 bytes each; the blocked one has no line.
+        cut.WaitForAssertion(() => Assert.HasCount(2, cut.FindAll("[data-ratio]")));
+        StringAssert.Contains(cut.Find("[data-ratio]").TextContent, "Ratio 3.00 → 0.58 if counted.");
+        Assert.HasCount(2, cut.FindAll("[data-ratio-warning]"));
+        Assert.IsEmpty(server.Posts);
+    }
+
+    [TestMethod]
     public async Task ACopyThatNeedsApprovalIsOpenedForReviewWithoutAskingTheSource()
     {
         var server = new Server();
@@ -286,7 +342,7 @@ public sealed class ProviderCopyCardTests
             .Add(panel => panel.ReviewRequested, value => draft = value));
         cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Second copy"));
 
-        cut.FindAll("button").First(button => button.TextContent.Trim() == "Review for approval").Click();
+        cut.FindAll("button").First(button => button.TextContent.Trim() is "Download" or "Download when available").Click();
 
         Assert.AreEqual("copy-1", draft?.Candidate.ProviderResultId);
         Assert.AreEqual(FormatId, draft?.RequestFormatId);
@@ -434,6 +490,7 @@ public sealed class ProviderCopyCardTests
         context.Services.AddSingleton(new ProviderApprovalApiClient(http, antiforgery));
         context.Services.AddSingleton(new ProviderInteractionsApiClient(http, antiforgery));
         context.Services.AddSingleton(new SupervisedSearchApiClient(http, antiforgery));
+        context.Services.AddSingleton(new FamilyLibrarian.Web.Client.Providers.ExternalProviderApiClient(http, antiforgery));
         context.Render<MudBlazor.MudPopoverProvider>();
         return context;
     }
@@ -464,6 +521,8 @@ public sealed class ProviderCopyCardTests
         public ProviderApprovalsResponse Response { get; set; } = new([], []);
         public object? DirectConflict { get; init; }
 
+        public ProviderAccountResponse? Account { get; init; }
+
         public List<string> Posts { get; } = [];
 
         public List<string> Bodies { get; } = [];
@@ -484,6 +543,16 @@ public sealed class ProviderCopyCardTests
                         : path.EndsWith("/reconcile", StringComparison.Ordinal)
                             ? new HttpResponseMessage(HttpStatusCode.Accepted)
                         : new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            if (Account is not null && path.EndsWith("/external-providers/", StringComparison.Ordinal))
+            {
+                return Json(new[] { new { Id = Guid.Empty, ProviderId = "example-source" } });
+            }
+
+            if (Account is not null && path.EndsWith("/accounts", StringComparison.Ordinal))
+            {
+                return Json(new ProviderAccountsResponse("Available", [Account]));
             }
 
             if (path.EndsWith("/approvals", StringComparison.Ordinal))

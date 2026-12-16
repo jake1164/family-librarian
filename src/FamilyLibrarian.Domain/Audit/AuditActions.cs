@@ -117,6 +117,7 @@ public static class AuditActions
     public const string ExternalProviderTested = "external_provider.tested";
     public const string ExternalProviderRemoved = "external_provider.removed";
     public const string ProviderBrowserNetworksChanged = "provider.browser_networks_changed";
+    public const string ProviderBrowserHomeConnectionChanged = "provider.browser_home_connection_changed";
     public const string ProviderBrowserLinkRuleChanged = "provider.browser_link_rule_changed";
     public const string ExternalProviderRecheckScheduleChanged = "external_provider.recheck_schedule_changed";
     public const string ExternalProviderAutomaticAttemptLimitChanged = "external_provider.automatic_attempt_limit_changed";
@@ -137,6 +138,7 @@ public static class AuditActions
     public const string ProviderCheckRequested = "provider_approval.check_requested";
     /// <summary>The source ended a job before anything downloaded. Not a failed acquisition.</summary>
     public const string ProviderApprovalEnded = "provider_approval.ended";
+    public const string ProviderApprovalPaused = "provider_approval.paused";
     /// <summary>An approval that had been given no longer applies, and the job is waiting for a new one.</summary>
     public const string ProviderApprovalInvalidated = "provider_approval.invalidated";
     /// <summary>An entry of a provider's own record of a job's approvals, including ones made in its own interface.</summary>

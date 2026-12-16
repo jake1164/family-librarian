@@ -526,6 +526,15 @@ public static class ProviderJobStatusApplier
             return;
         }
 
+        // A wait that has just paused is announced, which belongs to the poller too: leave it to notice the change.
+        if (status.State == ProviderAcquisitionJobLifecycleState.Waiting && ProviderJobPause.IsPaused(status.Phase) &&
+            !ProviderJobPause.IsPaused(job.Phase))
+        {
+            ProviderFormatHolds.Apply(job, status, clock.UtcNow);
+            job.Reschedule(clock.UtcNow, clock.UtcNow);
+            return;
+        }
+
         job.ApplyStatus(
             status.State, status.Phase, status.Interaction?.Type, status.Interaction?.Message,
             status.Interaction?.ExpiresAtUtc, status.Interaction?.ResumeSupported, status.Interaction?.ActionUrl,

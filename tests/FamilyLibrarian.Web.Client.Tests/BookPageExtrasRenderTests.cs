@@ -22,7 +22,7 @@ public sealed class BookPageExtrasRenderTests
         StringAssert.Contains(html, "Add a comment");
         StringAssert.Contains(html, "Advanced options");
         Assert.IsFalse(html.Contains("Anything we should know?", StringComparison.Ordinal));
-        Assert.IsFalse(html.Contains("Which version do you need?", StringComparison.Ordinal));
+        Assert.IsFalse(html.Contains("What version do you need?", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -34,8 +34,7 @@ public sealed class BookPageExtrasRenderTests
             [nameof(RequestExtras.VersionDetails)] = "the illustrated one"
         });
 
-        StringAssert.Contains(html, "Which version do you need?");
-        StringAssert.Contains(html, "Describe the version needed");
+        StringAssert.Contains(html, "What version do you need?");
         Assert.IsFalse(html.Contains("Advanced options", StringComparison.Ordinal));
     }
 
@@ -44,7 +43,7 @@ public sealed class BookPageExtrasRenderTests
     {
         var html = await RenderAsync<RequestExtras>(new() { [nameof(RequestExtras.RequireSpecificVersion)] = true });
 
-        StringAssert.Contains(html, "Which version do you need?");
+        StringAssert.Contains(html, "What version do you need?");
     }
 
     [TestMethod]

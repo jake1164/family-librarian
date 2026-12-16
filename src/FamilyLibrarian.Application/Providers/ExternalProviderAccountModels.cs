@@ -41,6 +41,8 @@ public sealed record ProviderAccountObservation(
     string? Provenance = null);
 
 /// <param name="ObligationsObservedAtUtc">Dates the open count and limit only. Null when the source did not say.</param>
+/// <param name="HomeAddress">The public address of the source's own home connection. Never sent to the browser with the
+/// account facts; only the browser link settings use it.</param>
 /// <param name="Warnings">Null when the provider did not report warnings at all.</param>
 public sealed record ProviderAccountFacts(
     long? UploadedBytes = null,
@@ -56,7 +58,12 @@ public sealed record ProviderAccountFacts(
     IReadOnlyList<ProviderAccountWarning>? Warnings = null,
     int WarningsNotShown = 0,
     bool WarningsVerified = true,
-    DateTimeOffset? ObligationsObservedAtUtc = null);
+    DateTimeOffset? ObligationsObservedAtUtc = null,
+    string? HomeAddress = null,
+    ProviderAccountVip? Vip = null);
+
+/// <summary>Whether the source says the account is VIP now, and when that ends if it said.</summary>
+public sealed record ProviderAccountVip(bool Active, DateTimeOffset? UntilUtc = null);
 
 public sealed record ProviderAccountWarning(string? Code, string? Message);
 

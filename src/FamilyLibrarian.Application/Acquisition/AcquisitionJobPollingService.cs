@@ -36,13 +36,15 @@ public sealed class AcquisitionJobPollingService(
     ICredentialProtector protector,
     IAuditWriter audit,
     IClock clock,
+    IUnitOfWork unitOfWork,
     IAutomaticFulfillmentSignal? fulfillmentSignal = null,
     AudiobookPartSetFailureService? partSetFailures = null,
     ISecurityEvaluationRepository? assets = null,
     IDecisionOutcomeRecorder? outcomes = null,
     ProviderJobEventRecorder? providerEvents = null,
     Notifications.NotificationService? notifications = null,
-    ProviderJobWithdrawalService? withdrawals = null)
+    ProviderJobWithdrawalService? withdrawals = null,
+    RestrictedCopyGate? restrictedGate = null)
 {
     private const int BatchSize = 25;
     private static readonly TimeSpan DiskSpaceRecheckDelay = TimeSpan.FromMinutes(15);
@@ -349,6 +351,12 @@ public sealed class AcquisitionJobPollingService(
 
         if (status.State != ProviderAcquisitionJobLifecycleState.Completed)
         {
+            var approvalPaused = IsPausedWait(status) && !ProviderJobPause.IsPaused(job.Phase);
+            var asksForChoice = status.State == ProviderAcquisitionJobLifecycleState.Waiting &&
+                status.Interaction?.Type == "approval" &&
+                status.Authorization?.State is null or ProviderAuthorizationState.None or ProviderAuthorizationState.Ended;
+            var choicesReturned = job.ChoicesWithheld && asksForChoice && status.Interaction?.Approval is { Actions.Count: > 0 };
+            job.RecordChoicesWithheld(asksForChoice && !(status.Interaction?.Approval is { Actions.Count: > 0 }));
             RecordPauseTransition(job, status, job.Phase);
             job.ApplyStatus(
                 status.State,
@@ -364,8 +372,19 @@ public sealed class AcquisitionJobPollingService(
                 status.Progress?.Message,
                 clock.UtcNow.AddSeconds(status.PollAfterSeconds ?? 2),
                 clock.UtcNow);
-            await jobs.SaveChangesAsync(cancellationToken);
-            await attempts.SaveChangesAsync(cancellationToken);
+            if (!approvalPaused && !choicesReturned)
+            {
+                await jobs.SaveChangesAsync(cancellationToken);
+                await attempts.SaveChangesAsync(cancellationToken);
+                return;
+            }
+
+            await RecordWithAlertAsync(async token =>
+            {
+                await jobs.SaveChangesAsync(token);
+                await attempts.SaveChangesAsync(token);
+                await (approvalPaused ? RecordApprovalPausedAsync(job, token) : NotifyChoicesReturnedAsync(job, token));
+            }, cancellationToken);
             return;
         }
 
@@ -387,18 +406,21 @@ public sealed class AcquisitionJobPollingService(
         var held = job.HoldsFormat(clock.UtcNow);
         var wasApproved = held && job.FormatHold == ProviderJobFormatHold.Approved;
         ProviderFormatHolds.Apply(job, status, clock.UtcNow);
-        if (wasApproved && !job.HoldsFormat(clock.UtcNow) && status.State == ProviderAcquisitionJobLifecycleState.Waiting)
+        if (wasApproved && !job.HoldsFormat(clock.UtcNow) && status.State == ProviderAcquisitionJobLifecycleState.Waiting &&
+            !IsPausedWait(status))
         {
             // Still waiting, but no longer approved: the source withdrew it (a rule changed, or it was invalidated).
             // Nothing downloaded, the format is released, and the job awaits a new approval.
-            await audit.WriteAsync(
-                AuditActions.ProviderApprovalInvalidated, AuditSubjectTypes.ProviderInteraction, job.Id.ToString(),
-                new { job.Id, job.RequestId, job.RequestFormatId, job.ProviderId }, cancellationToken);
-            await NotifyAdministratorsAsync(job, (service, title) => service.RecordApprovalEndedAsync(
-                job.RequestId, title,
-                "The approval no longer applies, and nothing downloaded. The source is waiting for a new approval; " +
-                "normal acquisition continues meanwhile.", cancellationToken), cancellationToken);
-            fulfillmentSignal?.Request();
+            await RecordWithAlertAsync(async token =>
+            {
+                await audit.WriteAsync(
+                    AuditActions.ProviderApprovalInvalidated, AuditSubjectTypes.ProviderInteraction, job.Id.ToString(),
+                    new { job.Id, job.RequestId, job.RequestFormatId, job.ProviderId }, token);
+                await NotifyAdministratorsAsync(job, (service, title) => service.RecordApprovalEndedAsync(
+                    job.RequestId, title,
+                    "The approval no longer applies, and nothing downloaded. The source is waiting for a new approval; " +
+                    "normal acquisition continues meanwhile.", token), token);
+            }, cancellationToken);
         }
 
         if (held || !job.HoldsFormat(clock.UtcNow))
@@ -422,6 +444,56 @@ public sealed class AcquisitionJobPollingService(
                 job, (service, title) => service.RecordApprovalConflictAsync(job.RequestId, title, cancellationToken),
                 cancellationToken);
         }
+    }
+
+    private static bool IsPausedWait(ExternalProviderJobStatus status) =>
+        status.State == ProviderAcquisitionJobLifecycleState.Waiting && ProviderJobPause.IsPaused(status.Phase);
+
+    /// <summary>
+    /// The source stopped waiting. Said once per pause, when it is first seen. The job stays open, so nothing is counted
+    /// as a failed attempt.
+    /// </summary>
+    private async Task RecordApprovalPausedAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)
+    {
+        await audit.WriteAsync(
+            AuditActions.ProviderApprovalPaused, AuditSubjectTypes.ProviderInteraction, job.Id.ToString(),
+            new { job.Id, job.RequestId, job.RequestFormatId, job.ProviderId }, cancellationToken);
+        var held = false;
+        if (restrictedGate is not null &&
+            await requests.FindRequestForAdminAsync(job.RequestId, cancellationToken) is { } request &&
+            request.Formats.FirstOrDefault(format => format.Id == job.RequestFormatId) is { } requested)
+        {
+            held = await restrictedGate.EvaluateAsync(request, requested, cancellationToken) ==
+                RestrictedCopyGateDecision.HoldForAdministrator;
+        }
+
+        await NotifyAdministratorsAsync(job, (service, title) => service.RecordApprovalPausedAsync(
+            job.RequestId, title,
+            "The source did not allow the download in time, so it has stopped checking. Nothing downloaded and nothing " +
+            "was ruled out. Resume or cancel it on the request." +
+            (held ? " The ordinary copy of this format is still being held for your choice." : string.Empty),
+            cancellationToken), cancellationToken);
+    }
+
+    private Task NotifyChoicesReturnedAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken) =>
+        NotifyAdministratorsAsync(job, (service, title) => service.RecordApprovalAvailableAsync(
+            job.RequestId, title,
+            "The source could not offer this copy for a while, for example because the account was at its limit. Now it can. " +
+            $"Open the request to {(ProviderJobPause.IsPaused(job.Phase) ? "resume it" : "approve it")} or cancel it.",
+            cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// Saves a change together with the alert about it. Each is told once, when the change is first seen, so a stop
+    /// between the two would leave it saved and never told. Either both are kept, or the next pass does both.
+    /// </summary>
+    private async Task RecordWithAlertAsync(Func<CancellationToken, Task> record, CancellationToken cancellationToken)
+    {
+        await unitOfWork.ExecuteAsync(async token =>
+        {
+            await record(token);
+            return true;
+        }, cancellationToken);
+        fulfillmentSignal?.Request();
     }
 
     /// <summary>
@@ -471,23 +543,26 @@ public sealed class AcquisitionJobPollingService(
         ProviderAcquisitionJob job, string? errorCode, string? message, DateTimeOffset now, CancellationToken cancellationToken)
     {
         await ReleaseAtProviderAsync(job, cancellationToken);
-        var reason = string.IsNullOrWhiteSpace(message) ? string.Empty : $": {message.Trim().TrimEnd('.', ' ')}";
+        // This goes out by email and Matrix too, so the source's words are repeated only as one plain line.
+        var reason = ProviderText.ForAlert(message) is { } told ? $": {told}" : string.Empty;
         // Due at once, so the next pass carries on with the normal sources instead of waiting for a schedule.
         attempts.Add(new ProviderAttempt(
             job.RequestId, job.RequestFormatId, job.ProviderId, ProviderAttemptOutcome.ApprovalEnded,
             $"The approval ended before anything downloaded{reason}. Nothing was ruled out, and no attempt was used.",
             now, nextEligibleCheckAtUtc: now, providerAcquisitionJobId: job.Id));
-        await jobs.SaveChangesAsync(cancellationToken);
-        await attempts.SaveChangesAsync(cancellationToken);
-        await audit.WriteAsync(
-            AuditActions.ProviderApprovalEnded, AuditSubjectTypes.ProviderInteraction, job.Id.ToString(),
-            new { job.Id, job.RequestId, job.RequestFormatId, job.ProviderId, ErrorCode = errorCode, Message = message },
-            cancellationToken);
-        await NotifyAdministratorsAsync(job, (service, title) => service.RecordApprovalEndedAsync(
-            job.RequestId, title,
-            $"The source ended this before anything downloaded{reason}. Nothing was ruled out and normal acquisition " +
-            "continues. You can ask for the copy again from the request.", cancellationToken), cancellationToken);
-        fulfillmentSignal?.Request();
+        await RecordWithAlertAsync(async token =>
+        {
+            await jobs.SaveChangesAsync(token);
+            await attempts.SaveChangesAsync(token);
+            await audit.WriteAsync(
+                AuditActions.ProviderApprovalEnded, AuditSubjectTypes.ProviderInteraction, job.Id.ToString(),
+                new { job.Id, job.RequestId, job.RequestFormatId, job.ProviderId, ErrorCode = errorCode, Message = message },
+                token);
+            await NotifyAdministratorsAsync(job, (service, title) => service.RecordApprovalEndedAsync(
+                job.RequestId, title,
+                $"The source ended this before anything downloaded{reason}. Nothing was ruled out and normal acquisition " +
+                "continues. You can ask for the copy again from the request.", token), token);
+        }, cancellationToken);
     }
 
     private async Task NotifyAdministratorsAsync(

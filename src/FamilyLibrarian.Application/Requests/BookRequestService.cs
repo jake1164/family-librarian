@@ -125,11 +125,11 @@ public sealed class BookRequestService(
         if (isVersionRequest && (versionKind is not ("Language" or "Edition" or "Narration" or "Accessibility" or "Replacement") ||
             string.IsNullOrWhiteSpace(versionDetails) || versionDetails.Trim().Length > BookRequest.MaxNoteLength))
         {
-            return CreateBookRequestResult.Invalid("Choose the difference and describe the specific version needed (up to 1,000 characters).");
+            return CreateBookRequestResult.Invalid("Say what is wrong or which version you need (up to 1,000 characters).");
         }
         if ((confirmDuplicate || confirmOwned) && !isVersionRequest)
         {
-            return CreateBookRequestResult.Invalid("To request another copy, specify a language, edition, narration, accessibility need, or replacement reason for librarian review.");
+            return CreateBookRequestResult.Invalid("To request another copy, say what is wrong with yours or which version you need.");
         }
 
         var result = await repository.InCreateRequestScopeAsync(

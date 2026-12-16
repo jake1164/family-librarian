@@ -108,6 +108,26 @@ public sealed class ProviderAccountRenderTests
     }
 
     [TestMethod]
+    [DataRow(true, true, 30, "VIP: Active until ")]
+    [DataRow(false, false, -30, "VIP: Ended ")]
+    [DataRow(true, false, null, "VIP: Not VIP")]
+    [DataRow(false, false, 30, "VIP: Not VIP")]
+    [DataRow(false, true, null, "VIP: Active")]
+    public async Task BothViewsSayWhetherTheAccountIsVip(bool approvalCard, bool active, int? endsInDays, string expected)
+    {
+        DateTimeOffset? until = endsInDays is { } days ? DateTimeOffset.UtcNow.AddDays(days) : null;
+
+        var text = await ViewTextAsync(Account("Current", new(Vip: new(active, until))), approvalCard);
+
+        // A date follows only the wordings that lead into one.
+        StringAssert.Contains(text, expected.EndsWith(' ') ? expected + At(until!.Value) : expected);
+    }
+
+    [TestMethod]
+    public async Task VipNotReportedIsUnknown() =>
+        StringAssert.Contains(await ViewTextAsync(Account("Current", new()), approvalCard: false), "VIP: Unknown");
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task BothViewsShowHowOldTheObligationsAreBesideThem(bool approvalCard)
@@ -155,6 +175,24 @@ public sealed class ProviderAccountRenderTests
         StringAssert.Contains(text, "Open obligations: 2 of 20. Observation time unknown.");
         StringAssert.Contains(text, $"Last refresh failed {At(Observed)} (snapshot-unavailable)");
         Assert.IsFalse(text.Contains("Last refresh attempt", StringComparison.Ordinal), text);
+    }
+
+    [TestMethod]
+    [DataRow("HomeAddress", true, "is trusted: it uses your home address.")]
+    [DataRow("NotTrusted", false, "is not trusted.")]
+    [DataRow("SharedGateway", false, "that outside visitors may share")]
+    public async Task TheLinkSettingsSayWhetherThisBrowserIsTrusted(string reason, bool trusted, string expected)
+    {
+        var server = new Server
+        {
+            Rules = new("", [], trusted, new(trusted, "203.0.113.9", reason), [new("Example source", "203.0.113.9")])
+        };
+        await using var context = NewContext(server);
+
+        var cut = context.Render<ProviderBrowserLinkSettingsPanel>();
+
+        cut.WaitForAssertion(() => StringAssert.Contains(Text(cut.Find("[data-browser-status]")), expected));
+        StringAssert.Contains(Text(cut.Find("[data-home-addresses]")), "203.0.113.9 (from Example source)");
     }
 
     private static async Task<string> ViewTextAsync(ProviderAccountResponse account, bool approvalCard)
@@ -232,6 +270,8 @@ public sealed class ProviderAccountRenderTests
 
     private sealed class Server : HttpMessageHandler
     {
+        public ProviderBrowserLinkRulesResponse Rules { get; init; } = new("", []);
+
         public ProviderCopyAccountResponse Copy { get; init; } = new("None");
 
         public ProviderAccountsResponse Accounts { get; init; } = new("NotSupported", []);
@@ -253,6 +293,10 @@ public sealed class ProviderAccountRenderTests
             {
                 AccountReads++;
                 body = Copy;
+            }
+            else if (path.EndsWith("/browser-links", StringComparison.Ordinal))
+            {
+                body = Rules;
             }
             else if (path.EndsWith("/accounts", StringComparison.Ordinal))
             {

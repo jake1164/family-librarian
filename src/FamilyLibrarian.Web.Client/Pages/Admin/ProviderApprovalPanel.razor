@@ -45,7 +45,7 @@
                     <MudPaper Outlined="true" Class="pa-3">
                         <MudStack Spacing="2">
                             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
-                                <MudText Typo="Typo.subtitle2">Review a copy from @draft.ProviderName</MudText>
+                                <MudText Typo="Typo.subtitle2">Requesting a copy from @draft.ProviderName</MudText>
                                 <MediaTypeChip MediaType="@draft.MediaType" />
                             </MudStack>
                             <ProviderCopyFacts Release="@ReleaseOf(draft)" />
@@ -56,9 +56,8 @@
                                 <MudText Typo="Typo.caption">As listed @Local(searched).</MudText>
                             }
                             <MudText Typo="Typo.body2">
-                                To get the source's approval choices, the source first creates a waiting job for this
-                                release. That approves nothing and downloads nothing: the choices then appear on this
-                                card and wait for you. Closing now creates no job.
+                                Downloading approves this copy only if it does not count against the account. Anything
+                                else waits on its card for your choice.
                             </MudText>
                             @if (draftConfirmation is { } confirmation)
                             {
@@ -78,7 +77,7 @@
                                 {
                                     <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Primary" Disabled="@busy"
                                                OnClick="@(() => PrepareAsync(draft))">
-                                        Get approval choices
+                                        @(busy ? "Requesting…" : "Try again")
                                     </MudButton>
                                 }
                                 <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@busy" OnClick="CloseDraftAsync">
@@ -373,7 +372,7 @@
     /// <summary>Raised after something changed that the rest of the page shows.</summary>
     [Parameter] public EventCallback Changed { get; set; }
 
-    /// <summary>A copy being reviewed before its source has been asked for anything.</summary>
+    /// <summary>A copy an administrator just pressed download on. It is requested as soon as it arrives.</summary>
     [Parameter] public ProviderCopyDraft? Draft { get; set; }
 
     /// <summary>Raised when the draft is closed or has become a job.</summary>
@@ -419,6 +418,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        var pressed = Draft is not null && !ReferenceEquals(shownDraft, Draft);
         if (!ReferenceEquals(shownDraft, Draft))
         {
             if (shownDraft is not null)
@@ -437,11 +437,19 @@
             closedReviews.Remove(focus.JobId);
         }
 
-        if (loaded == (RequestId, Revision))
+        if (loaded != (RequestId, Revision))
         {
-            return;
+            await ReloadAsync();
         }
 
+        if (pressed && !busy)
+        {
+            await PrepareAsync(Draft!);
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
         if (loaded?.RequestId != RequestId)
         {
             summary = null;
@@ -492,7 +500,8 @@
     }
 
     /// <summary>
-    /// Asks the source for its approval choices. The host returns the job already waiting for this copy if there is one.
+    /// Asks the source to hold this copy, then approves the choice that cannot count against the account. The host
+    /// returns the job already waiting for this copy if there is one.
     /// </summary>
     private async Task PrepareAsync(ProviderCopyDraft draft, bool confirmMatch = false, bool acknowledgeCompeting = false)
     {
@@ -504,9 +513,14 @@
                 acknowledgeCompeting, supervisedSearch: true);
             if (outcome.Succeeded)
             {
-                Snackbar.Add("The source is holding this copy for your decision. Nothing is approved yet.", Severity.Info);
                 focusJobId = outcome.ProviderAcquisitionJobId;
-                await DraftClosed.InvokeAsync();
+                if (ReferenceEquals(Draft, draft))
+                {
+                    await DraftClosed.InvokeAsync();
+                }
+
+                await LoadAsync();
+                await ApproveWithoutCostAsync(outcome.ProviderAcquisitionJobId);
             }
             else if (outcome.RequiresConfirmation || outcome.RequiresCompetingAcknowledgement)
             {
@@ -520,6 +534,28 @@
                 blockingJobId = outcome.BlockingJobId;
             }
         });
+    }
+
+    // The button press stands for the confirmation only where nothing else is asked: one choice that cannot count, with
+    // no warning to read and no statement to accept, the source's own confirmation included. It arrives after the press,
+    // so agreeing to it here would record words nobody was shown. Otherwise the card's own choices wait.
+    private async Task ApproveWithoutCostAsync(Guid? jobId)
+    {
+        var approval = summary?.Approvals.FirstOrDefault(item => item.JobId == jobId);
+        var free = approval?.Actions.Where(action =>
+            action is { ConfirmsHold: false, AllowsCost: false, Warnings.Count: 0 } &&
+            string.IsNullOrWhiteSpace(action.Acknowledgement)).ToArray();
+
+        if (approval is { CanApprove: true } && string.IsNullOrWhiteSpace(approval.Confirmation) &&
+            !string.IsNullOrWhiteSpace(approval.OfferId) && free is [var only])
+        {
+            Settle(await Approvals.ApproveAsync(approval.JobId, new(approval.OfferId, only.Id, true, false)),
+                "Approved. It downloads when the source allows.");
+        }
+        else if (!IsApproved(Copies.FirstOrDefault(copy => copy.JobId == jobId)))
+        {
+            Snackbar.Add("Nothing is approved yet. See the copy's card.", Severity.Warning);
+        }
     }
 
     private async Task CloseDraftAsync()

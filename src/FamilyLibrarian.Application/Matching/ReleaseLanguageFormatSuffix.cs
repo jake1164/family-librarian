@@ -36,7 +36,7 @@ internal static class ReleaseLanguageFormatSuffix
         var removed = false;
         while (TrySplitTrailingGroup(rest, out var head, out var inner, out var group))
         {
-            if (IsLanguageFormatTag(inner))
+            if (IsLanguageFormatTag(inner, out _))
             {
                 removed = true;
             }
@@ -55,6 +55,24 @@ internal static class ReleaseLanguageFormatSuffix
 
         kept.Reverse();
         return kept.Count == 0 ? rest : rest + " " + string.Join(' ', kept);
+    }
+
+    /// <summary>The language a trailing language/format tag states, as the release spells it; null when it states none.</summary>
+    internal static string? TagLanguage(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var rest = value.TrimEnd();
+        while (TrySplitTrailingGroup(rest, out var head, out var inner, out _))
+        {
+            if (IsLanguageFormatTag(inner, out var language) && language is not null)
+            {
+                return language;
+            }
+
+            rest = head.TrimEnd();
+        }
+
+        return null;
     }
 
     private static bool TrySplitTrailingGroup(string text, out string head, out string inner, out string group)
@@ -82,8 +100,9 @@ internal static class ReleaseLanguageFormatSuffix
         return true;
     }
 
-    private static bool IsLanguageFormatTag(string inner)
+    private static bool IsLanguageFormatTag(string inner, out string? language)
     {
+        language = null;
         if (inner.Length > MaxTagLength || !inner.Contains('/', StringComparison.Ordinal))
         {
             return false;
@@ -95,18 +114,22 @@ internal static class ReleaseLanguageFormatSuffix
             return false;
         }
 
-        var languages = 0;
         foreach (var part in parts)
         {
-            if (Formats.Contains(part.ToUpperInvariant()))
+            // One part may list several formats ("EPUB MOBI").
+            var words = part.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length > 0 && words.All(word => Formats.Contains(word.ToUpperInvariant())))
             {
                 continue;
             }
 
-            if (!LanguageAcceptance.IsRecognized(part) || ++languages > 1)
+            if (language is not null || !LanguageAcceptance.IsRecognized(part))
             {
+                language = null;
                 return false;
             }
+
+            language = part;
         }
 
         return true;

@@ -142,17 +142,67 @@
                         </MudAlert>
                     }
                 }
+                @if (!request.Request.RequiresManualFulfillment && DeliveredFormats.Count > 0)
+                {
+                    @if (!replacingCopy)
+                    {
+                        <div>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" Class="request-wrong-copy"
+                                       OnClick="OpenWrongCopy">
+                                Wrong copy delivered?
+                            </MudButton>
+                        </div>
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Warning" Class="request-wrong-copy-confirm">
+                            The wrong copy is removed from the library and will not be picked again, and the book goes back in
+                            the queue on this request. The requester is told.
+                            @if (DeliveredFormats.Count > 1)
+                            {
+                                @foreach (var format in DeliveredFormats)
+                                {
+                                    <MudCheckBox T="bool" Value="@wrongFormats.Contains(format.FormatId)" Label="@format.MediaType"
+                                                 ValueChanged="@(ticked => ChooseWrongFormat(format.FormatId, ticked))" />
+                                }
+                            }
+                            <MudStack Row="true" Spacing="2" Class="mt-2">
+                                <MudButton Variant="Variant.Filled" Color="Color.Warning" Class="request-wrong-copy-remove"
+                                           Disabled="@(isBusy || wrongFormats.Count == 0)" OnClick="ReplaceWrongCopyAsync">
+                                    Remove and search again
+                                </MudButton>
+                                <MudButton Variant="Variant.Text" Disabled="@isBusy" OnClick="CancelWrongCopy">Cancel</MudButton>
+                            </MudStack>
+                        </MudAlert>
+                    }
+                }
+                @if (continueRemoved is { } carryOn)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="request-removed-by-hand">
+                        The library would not remove the copy; the reason is at the top of this page.
+                        <div class="mt-2">
+                            Delete the wrong copy in your library yourself, then continue. Family Librarian does not check
+                            this: if the copy is still there, you can end up with both.
+                        </div>
+                        <div class="mt-2">
+                            <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="@isBusy"
+                                       Class="request-removed-continue" OnClick="carryOn">
+                                I've removed it — continue
+                            </MudButton>
+                        </div>
+                    </MudAlert>
+                }
                 @if (request.Request.RequiresManualFulfillment)
                 {
                     <MudAlert Severity="Severity.Warning">
-                        @request.Request.VersionKind: @request.Request.VersionDetails
+                        @VersionKinds.Label(request.Request.VersionKind): @request.Request.VersionDetails
                         This request is excluded from automatic acquisition and bulk rechecks. Review the requested difference before selecting a copy.
                     </MudAlert>
-                    @if (request.Request.VersionKind == "Replacement" && request.Request.Status == "NeedsReview")
+                    @if (request.Request.VersionKind == VersionKinds.WrongCopy && request.Request.Status == "NeedsReview")
                     {
                         <MudAlert Severity="Severity.Info" Class="request-replacement">
-                            Approving removes the delivered copy from the library, rules that release out, and puts the book back in
-                            the queue to be found again. If the library will not confirm it can remove the copy, nothing is changed.
+                            Approving removes the delivered copy from the library, never picks that same download again, and puts the
+                            book back in the queue. The requester is told. If the library will not confirm it can remove the copy, nothing is changed.
                             <div class="mt-2">
                                 <MudButton Variant="Variant.Filled" Color="Color.Warning" Disabled="@isBusy"
                                            OnClick="ApproveReplacementAsync" Class="request-replacement-approve">
@@ -818,13 +868,20 @@
         }
     }
 
-    private async Task ApproveReplacementAsync()
+    // Set when the library would not remove a copy: what to run again once it has been deleted by hand.
+    private Func<Task>? continueRemoved;
+
+    private Task ApproveReplacementAsync() => ApproveReplacementAsync(removedByHand: false);
+
+    private async Task ApproveReplacementAsync(bool removedByHand)
     {
         isBusy = true;
         errorMessage = null;
+        continueRemoved = null;
         try
         {
-            var outcome = await Requests.ApproveReplacementAsync(RequestId);
+            var outcome = await Requests.ApproveReplacementAsync(RequestId, removedByHand);
+            if (outcome.CanConfirmRemoved) continueRemoved = () => ApproveReplacementAsync(removedByHand: true);
             if (outcome.Succeeded)
             {
                 Snackbar.Add("The wrong copy was removed and the book is back in the queue.", Severity.Success);
@@ -838,6 +895,68 @@
         catch (HttpRequestException)
         {
             errorMessage = "The replacement could not be approved. Please try again.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private bool replacingCopy;
+    private readonly HashSet<Guid> wrongFormats = [];
+
+    private IReadOnlyList<BookRequestFormatResponse> DeliveredFormats =>
+        [.. request?.Request.Formats.Where(format => format.Status == "Available") ?? []];
+
+    // With one delivered format there is nothing to choose.
+    private void OpenWrongCopy()
+    {
+        replacingCopy = true;
+        wrongFormats.Clear();
+        if (DeliveredFormats is [var only]) wrongFormats.Add(only.FormatId);
+    }
+
+    private void CancelWrongCopy()
+    {
+        replacingCopy = false;
+        continueRemoved = null;
+    }
+
+    private void ChooseWrongFormat(Guid formatId, bool chosen)
+    {
+        continueRemoved = null;
+        if (chosen) wrongFormats.Add(formatId);
+        else wrongFormats.Remove(formatId);
+    }
+
+    private Task ReplaceWrongCopyAsync() => ReplaceWrongCopyAsync(removedByHand: false);
+
+    private async Task ReplaceWrongCopyAsync(bool removedByHand)
+    {
+        isBusy = true;
+        errorMessage = null;
+        continueRemoved = null;
+        try
+        {
+            var outcome = await Requests.ReplaceCopyAsync(RequestId, [.. wrongFormats], removedByHand);
+            if (outcome.CanConfirmRemoved) continueRemoved = () => ReplaceWrongCopyAsync(removedByHand: true);
+            if (outcome.Succeeded)
+            {
+                replacingCopy = false;
+                Snackbar.Add("The wrong copy was removed and the book is back in the queue.", Severity.Success);
+                await LoadAsync(preserveDraft: true);
+            }
+            else
+            {
+                // One of several may already be removed and back in the queue; only what is still delivered is left to do.
+                await LoadAsync(preserveDraft: true);
+                wrongFormats.IntersectWith(DeliveredFormats.Select(format => format.FormatId));
+                errorMessage = outcome.Error;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "The copy could not be replaced. Please try again.";
         }
         finally
         {

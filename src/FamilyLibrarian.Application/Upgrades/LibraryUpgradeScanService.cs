@@ -49,6 +49,10 @@ public interface ILibraryUpgradeStore
     /// <summary>The newest delivered (archived) copy of the work in this media type whose format is still marked available, or null.</summary>
     Task<DeliveredCopy?> FindDeliveredCopyAsync(Guid workId, RequestMediaType mediaType, CancellationToken cancellationToken);
 
+    /// <summary>Whether a delivered copy of the work in this media type was removed as the wrong book at or after this time.</summary>
+    Task<bool> WasWrongCopyRemovedSinceAsync(
+        Guid workId, RequestMediaType mediaType, DateTimeOffset sinceUtc, CancellationToken cancellationToken);
+
     /// <summary>Proposals whose automatic start was put off by a pause or the workflow limit, oldest first.</summary>
     Task<IReadOnlyList<LibraryUpgrade>> ListDeferredStartsAsync(int maximumCount, CancellationToken cancellationToken);
 
@@ -212,6 +216,11 @@ public sealed class LibraryUpgradeScanService(
 
 public sealed record LibraryUpgradeAdminResult(bool Succeeded, bool Forbidden, bool NotFound, string? Error)
 {
+    /// <summary>The library would not remove a copy; an administrator may remove it by hand and say so.</summary>
+    public bool CanConfirmRemoved { get; init; }
+
+    public static LibraryUpgradeAdminResult NotRemoved(string error) => Invalid(error) with { CanConfirmRemoved = true };
+
     public static LibraryUpgradeAdminResult Ok() => new(true, false, false, null);
 
     public static LibraryUpgradeAdminResult ForbiddenResult() => new(false, true, false, null);

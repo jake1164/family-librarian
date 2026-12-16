@@ -381,6 +381,12 @@ internal sealed class VariantSearchProviderClient(
     /// <summary>What the manifest declares. A scenario with any lets this source be searched for supervised copies.</summary>
     public IReadOnlyList<string> Features { get; set; } = [];
 
+    /// <summary>Served when the manifest declares account information.</summary>
+    public ProviderAccountList Accounts { get; set; } = new([], 0, true);
+
+    public Task<ProviderAccountList> GetAccountsAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
+        Task.FromResult(Accounts);
+
     public List<string> SubmittedCandidates { get; } = [];
 
     public static ExternalProviderCandidate Hobbit(

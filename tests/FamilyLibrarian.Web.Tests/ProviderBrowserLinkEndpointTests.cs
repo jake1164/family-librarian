@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Contracts.Providers;
 using FamilyLibrarian.Contracts.Requests;
 using FamilyLibrarian.Web.Endpoints;
@@ -98,6 +99,87 @@ public sealed class ProviderBrowserLinkEndpointTests
                 Assert.AreEqual(HttpStatusCode.Forbidden, deniedMember.StatusCode);
             });
         Assert.IsEmpty(providerClient.SubmittedCandidates);
+    }
+
+    [TestMethod]
+    public async Task HomeConnectionTrustIsOffUntilTurnedOnAndThenFollowsTheReportedAddress()
+    {
+        var result = NoAcceptableCopyScenario.Result("first", "The Hobbit", null) with
+        {
+            InspectionUri = new Uri(Destination)
+        };
+        var providerClient = new VariantSearchProviderClient(_ => [result])
+        {
+            Accounts = new([new ProviderAccount(
+                "acct-1", "Example account", ["Example source"], 0, true,
+                new ProviderAccountObservation(ProviderAccountObservationState.Current),
+                new ProviderAccountFacts(HomeAddress: "203.0.113.9"), null)], 0, true)
+        };
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await VariantScenario.RunAsync(fixture, providerClient, ProviderId,
+            configureServices: services => services.AddSingleton<IStartupFilter, TestConnectionAddress>()
+                .AddSingleton<ServerGateways, TestGateway>(),
+            afterwards: async (_, admin, request) =>
+            {
+                var path = $"/api/v1/admin/requests/{request.Id:D}";
+                var providers = (await admin.GetFromJsonAsync<ExternalProviderResponse[]>("/api/v1/admin/external-providers/"))!;
+                var id = providers.Single(row => row.ProviderId == ProviderId).Id;
+                (await admin.PutAsJsonAsync($"{Settings}/{id:D}",
+                    new ProviderBrowserLinkRule(id, true, "https://source.example.test/records/"))).EnsureSuccessStatusCode();
+                // Declared only now: the scenario reads any earlier feature as a source to search for supervised copies.
+                providerClient.Features = ["account-readiness"];
+                (await admin.PostAsync($"/api/v1/admin/external-providers/{id:D}/test", null)).EnsureSuccessStatusCode();
+
+                async Task<(ProviderBrowserStatusResponse Browser, bool Opens)> FromAsync(string address)
+                {
+                    admin.DefaultRequestHeaders.Remove(TestConnectionAddress.AddressHeader);
+                    admin.DefaultRequestHeaders.Add(TestConnectionAddress.AddressHeader, address);
+                    var settings = (await admin.GetFromJsonAsync<ProviderBrowserLinkRulesResponse>(Settings))!;
+                    var view = (await admin.GetFromJsonAsync<AdminBookRequestResponse>(path))!;
+                    return (settings.Browser!, view.ReviewCandidates!.Single().InspectionUri is not null);
+                }
+
+                foreach (var address in (string[])["192.168.1.20", "203.0.113.9"])
+                {
+                    var (browser, opens) = await FromAsync(address);
+                    Assert.AreEqual(("NotTrusted", false), (browser.Reason, opens), address);
+                }
+
+                using var saved = await admin.PutAsJsonAsync($"{Settings}/home-connection", new ProviderHomeConnectionRequest(true));
+                Assert.AreEqual(HttpStatusCode.NoContent, saved.StatusCode);
+
+                foreach (var (address, reason, opens) in new[]
+                         {
+                             ("192.168.1.20", "LocalNetwork", true), ("fd00::20", "LocalNetwork", true),
+                             ("203.0.113.9", "HomeAddress", true), ("203.0.113.10", "NotTrusted", false),
+                             // Docker can deliver every visitor, outside ones included, from the container's gateway.
+                             (TestGateway.Address, "SharedGateway", false)
+                         })
+                {
+                    var seen = await FromAsync(address);
+                    Assert.AreEqual((reason, address, opens), (seen.Browser.Reason, seen.Browser.Address, seen.Opens), address);
+                }
+
+                var shown = (await admin.GetFromJsonAsync<ProviderBrowserLinkRulesResponse>(Settings))!;
+                Assert.IsTrue(shown.TrustHomeConnection);
+                Assert.AreEqual("203.0.113.9", shown.HomeAddresses!.Single().Address);
+
+                // An administrator who knows better can still list it.
+                (await admin.PutAsJsonAsync($"{Settings}/networks",
+                    new ProviderBrowserNetworksRequest($"{TestGateway.Address}/32"))).EnsureSuccessStatusCode();
+                Assert.AreEqual("ListedNetwork", (await FromAsync(TestGateway.Address)).Browser.Reason);
+
+                using var user = await fixture.CreateUserClientAsync();
+                using var denied = await user.PutAsJsonAsync($"{Settings}/home-connection", new ProviderHomeConnectionRequest(false));
+                Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+            });
+    }
+
+    private sealed class TestGateway : ServerGateways
+    {
+        internal const string Address = "172.18.0.1";
+
+        internal override bool MayBe(IPAddress address) => address.Equals(IPAddress.Parse(Address));
     }
 
     private sealed class TestConnectionAddress : IStartupFilter

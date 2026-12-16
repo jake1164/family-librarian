@@ -216,6 +216,20 @@ public static class ProviderCopyCards
                     CanCancel: true);
             }
 
+            if (ProviderJobPause.IsPaused(live is null ? job.Phase : live.Phase ?? job.Phase))
+            {
+                // Answered, and offering no choices: the source's own message, shown with the card, says why.
+                var cannotResume = live is { Unreachable: false } && !offered;
+                return new(
+                    "ApprovalPaused", "Paused",
+                    "The source did not allow the download in time, so it has stopped checking. Nothing downloaded and " +
+                    "nothing was ruled out. " +
+                    (cannotResume
+                        ? "The source does not offer to resume it right now. You can still cancel this copy."
+                        : "Resume waiting, or cancel this copy."),
+                    ProviderCopyAlternatives.Open, ProgressCode: RequestFormatLifecycle.ApprovalPaused, CanCancel: true);
+            }
+
             if (offered || job.InteractionType == "approval")
             {
                 return new(
@@ -318,8 +332,12 @@ public static class ProviderCopyCards
                 "The received file could not be matched to this book. Review the evidence under Security scans or choose a different copy.",
                 ProviderCopyAlternatives.Open, ProgressCode: code),
             "SecurityCheckFailed" => NotUsed("Rejected", "The received file did not pass its checks."),
-            "FileRemoved" => NotUsed("Removed", "The received file was removed before delivery."),
+            RequestFormatProgress.FileRemovedCode => NotUsed("Removed", "The received file was removed."),
             "NoAcceptableCopy" or "AcquisitionRetrying" => NotUsed("Not used", "The received file was not acceptable."),
+            // These say the format itself is being looked for again, which the lifecycle only says once no file of it is
+            // in play (for example after a wrong copy was replaced). The old copy must not keep the others closed.
+            RequestFormatLifecycle.AwaitingNextCheck or "AwaitingSource" or RequestFormatLifecycle.PolicyBlocked =>
+                NotUsed("Not used", "The received file is no longer in use. This format is being looked for again."),
             "AwaitingPublishing" => Closed("Publishing", "Waiting to publish", "The file passed its checks and waits to be published."),
             "Publishing" => Closed("Publishing", "Publishing", "The file is being published to the family library."),
             "AwaitingLibraryVerification" => Closed(

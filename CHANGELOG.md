@@ -2,6 +2,89 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [v1.0.0-alpha.7.12] — 2026-12-16
+
+Copies that need approval show what can be downloaded, take one press when they
+cannot count against the account, and pause instead of failing when the source
+does not allow them in time. Replacing a wrong copy works from the original request.
+
+The database is upgraded, so back it up first. Update a companion provider that
+needs approvals at the same time.
+
+### Changes
+
+- **A copy that is not allowed to download in time is now paused, not ended.**
+  Its card and the request show **Paused** with **Resume waiting** and cancel, and
+  administrators are told once, in the app and by email or Matrix. The provider
+  decides how long to wait, and must support pausing.
+- **The "Ask me when a restricted copy exists" switch saves as soon as it is
+  clicked**, with no Save button, and its explanation now says that the ordinary
+  copy is held even when the restricted one cannot be downloaded yet.
+- **Administrators are told by email and Matrix when an approval ends.** It
+  was only shown inside Family Librarian. Each administrator gets it through the
+  channels set up for them, after their quiet hours. The change and its alert are
+  saved together, so a restart between them can no longer lose the alert. A
+  source's own words are repeated as one short line, and left out if they contain
+  a link.
+- **Administrators are told when a waiting copy can be chosen again.** If a
+  source could not offer a copy for a while, for example because the account was
+  at its unsatisfied limit, one alert per request says when it can be approved or
+  resumed. Nothing is approved by itself.
+- **Trust your home connection for source links.** Under the browser link
+  settings, an administrator can turn on **Trust my home connection
+  automatically**: browsers on the local network, or coming from the home
+  address a source reports, may then open restricted source links without a
+  typed network list. It is off until you turn it on, and the settings say
+  whether your current browser is trusted. A VPN or proxy that reaches Family
+  Librarian from a local address counts as local. The server's own network
+  gateway does not, because Docker can make every visitor, outside ones
+  included, appear to come from it.
+- **VIP status on source accounts.** When a source reports it, the account
+  information shows whether the account is VIP and when that ends.
+- **Copies that need your approval show what can be downloaded.** Each copy is
+  marked "Downloadable" or "Not downloadable yet", downloadable ones are listed
+  first, and copies blocked by the source's policy are listed openly below them.
+  One button does the rest: **Download**, or **Download when available**. It
+  asks the source and approves only a choice that cannot count against the
+  account, so no separate review and tick is needed. A choice that counts still
+  waits on the copy's card, and so does one where the source asks you to confirm
+  something, so nothing is agreed to that you were not shown. The
+  companion provider needs its matching update for one press to approve.
+- **Ratio before you choose.** A copy that could count against the account shows
+  what the ratio would become, with a warning when it would drop below 1.0. It
+  appears when the source reports one account and its upload and download totals.
+- **Fix a wrong copy from the user's request.** An administrator can remove a
+  delivered copy that is the wrong book and search again, on the request of the
+  person who asked for it. From that book's record, the administrator is sent
+  to that request instead of filing a report under their own name, including
+  from the page opened from search results.
+- **Requesters are told when a wrong copy is removed**, whether they reported it
+  or an administrator found it.
+- **One box instead of a list of reasons.** A book in the library has two
+  actions: **Wrong book?**, which asks what is wrong and can be approved as a
+  replacement, and **Need a different version?**, which the librarian handles by
+  hand. Reports filed earlier as another language or edition have no approve
+  button; use **Wrong copy delivered?** on the original request.
+
+### Fixes
+
+- **A wrong copy the library will not delete no longer stops the replacement.**
+  Delete it in your library, then choose **I've removed it - continue**.
+- **Replacing both formats no longer loses one when the second cannot be
+  removed.** The first is already being looked for again, and only the other is
+  left to do. Approving an older report no longer removes a copy that has
+  replaced the wrong one since.
+- After a delivered copy was removed, the request no longer says a file was
+  removed "before delivery". It shows what happens next.
+- **Buttons missing after a replacement.** A format that was back to being looked
+  for no longer hides the buttons on every found copy.
+- **Language tags no longer hold a release.** In a tag such as `[ENG / M4B]`, the
+  code is read as the release's language instead of as an unexplained word, so a
+  foreign-language tag is also recognized as one.
+- **Replacing a copy checks delete permission correctly**, including for an
+  Audiobookshelf administrator account that is not allowed to delete, and a
+  refused approval now shows the reason.
+
 ## [v1.0.0-alpha.7.11] — 2026-12-15
 
 A delivered copy that turns out to be the wrong book can be replaced. Audiobook and

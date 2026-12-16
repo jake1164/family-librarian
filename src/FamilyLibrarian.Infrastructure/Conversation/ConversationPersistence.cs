@@ -108,34 +108,6 @@ public sealed class EfConversationEventLog(AppDbContext database, IClock clock) 
             .ExecuteDeleteAsync(cancellationToken);
 }
 
-public sealed class EfConversationTransaction(AppDbContext database) : IConversationTransaction
-{
-    public async Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(operation);
-
-        // Join a transaction the caller already opened (the request repository does the same).
-        if (database.Database.CurrentTransaction is not null)
-        {
-            return await operation(cancellationToken);
-        }
-
-        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-        try
-        {
-            var result = await operation(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return result;
-        }
-        catch
-        {
-            // Nothing written inside survives; also drop what the context still thinks is pending.
-            database.ChangeTracker.Clear();
-            throw;
-        }
-    }
-}
-
 /// <summary>
 /// Per-user pacing, kept in memory: at most one turn in flight per user (so a user's turns are applied in order), and a
 /// rolling message ceiling. Holds counters keyed by user id only; it is never an identity source.

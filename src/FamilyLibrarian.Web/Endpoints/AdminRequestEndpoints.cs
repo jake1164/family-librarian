@@ -51,6 +51,8 @@ internal static class AdminRequestEndpoints
             DebugSearchProviderAsync);
         adminRequests.MapPost("/{requestId:guid}/transitions", ChangeAdminRequestStatusAsync);
         adminRequests.MapPost("/{requestId:guid}/approve-replacement", ApproveReplacementAsync);
+        adminRequests.MapPost("/{requestId:guid}/replace-copy", ReplaceCopyAsync);
+        adminRequests.MapGet("/delivered-for-others/{workId:guid}", DeliveredForOthersAsync);
         adminRequests.MapPost("/{requestId:guid}/needs-review/resolve", AdminResolveNeedsReviewAsync);
         adminRequests.MapPut("/{requestId:guid}/note", SetAdminRequestNoteAsync);
         adminRequests.MapPost("/{requestId:guid}/formats/{formatId:guid}/manual-import", ManualImportAsync);
@@ -794,15 +796,38 @@ internal static class AdminRequestEndpoints
 
     /// <summary>Approves a wrong-copy report: removes the delivered copy from the library and puts the book back in the queue.</summary>
     private static async Task<IResult> ApproveReplacementAsync(
-        Guid requestId, FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService replacement, CancellationToken cancellationToken)
+        Guid requestId, FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService replacement, bool? removedByHand, CancellationToken cancellationToken)
     {
-        var result = await replacement.ApproveAsync(requestId, cancellationToken);
+        return ToResult(await replacement.ApproveAsync(requestId, removedByHand ?? false, cancellationToken));
+    }
+
+    /// <summary>Replaces delivered formats of one request the administrator found to be the wrong book.</summary>
+    private static async Task<IResult> ReplaceCopyAsync(
+        Guid requestId, ReplaceWrongCopyRequest request,
+        FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService replacement, bool? removedByHand, CancellationToken cancellationToken) =>
+        ToResult(await replacement.ReplaceForRequestAsync(
+            requestId, request.FormatIds ?? [], removedByHand ?? false, cancellationToken));
+
+    private static async Task<IResult> DeliveredForOthersAsync(
+        Guid workId, FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService replacement,
+        CancellationToken cancellationToken) =>
+        Results.Ok((await replacement.DeliveredForOthersAsync(workId, cancellationToken))
+            .Select(copy => new DeliveredForOthersResponse(copy.RequestId, copy.MediaType.ToString())).ToArray());
+
+    private static IResult ToResult(FamilyLibrarian.Application.Upgrades.LibraryUpgradeAdminResult result)
+    {
         return result switch
         {
             { Succeeded: true } => Results.NoContent(),
             { Forbidden: true } => Results.StatusCode(StatusCodes.Status403Forbidden),
             { NotFound: true } => Results.NotFound(),
-            _ => Results.Problem(detail: result.Error, statusCode: StatusCodes.Status400BadRequest)
+            // The same shape every other admin action uses: the client reads the reason from "errors", not from "detail".
+            _ => Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["request"] = [result.Error ?? "That request could not be updated."]
+            }, extensions: result.CanConfirmRemoved
+                ? new Dictionary<string, object?> { ["canConfirmRemoved"] = true }
+                : null)
         };
     }
 

@@ -48,6 +48,12 @@ neutral. Unknown submissions show **Resend (may create a duplicate)** so the
 explicit action communicates its consequence. Do not label an acknowledged
 submission as confirmed receipt.
 
+## Downloadable copies
+
+A copy that needs approval carries one chip: **↓ Downloadable** (green) when its source marked it so at search time,
+otherwise **Not downloadable yet** (blue). Labels, colors and icons are in `MediaTypeVisuals.DownloadLabel` /
+`DownloadColor` / `DownloadIcon`. Say "downloadable", not "free", for this.
+
 ## Health chips
 
 Every settings card with something to check shows one chip beside its title,

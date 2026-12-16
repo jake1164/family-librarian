@@ -69,8 +69,10 @@ public sealed class AudiobookshelfApiClient(
             using var response = await client.GetAsync($"{baseUrl}/api/me", cancellationToken);
             if (!response.IsSuccessStatusCode) return false;
             var me = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-            var type = me?["type"]?.GetValue<string>();
-            return type is "root" or "admin" || me?["permissions"]?["delete"]?.GetValue<bool>() == true;
+            // Audiobookshelf enforces the delete flag for every account type, including an admin one whose flag was switched off.
+            // The account type only decides it when the server did not say.
+            if (me?["permissions"]?["delete"] is JsonValue flag && flag.TryGetValue<bool>(out var canDelete)) return canDelete;
+            return me?["type"]?.GetValue<string>() is "root" or "admin";
         }
     }
 

@@ -34,7 +34,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
     private const string ControlUrlVariable = "FAMILY_LIBRARIAN_E2E_SUPERVISED_CONTROL_URL";
     private const string OpdsStubUrl = "http://opds-stub";
     private const string BookTitle = "The Salt Orchard";
-    private const string Confirmation = "I have checked that my account can take this download now.";
+    private const string Confirmation = "I confirm I want to approve this copy.";
     private const string MemberPassword = "Browser-E2E!2026";
 
     [TestMethod]
@@ -84,14 +84,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         Assert.IsFalse(await page.GetByRole(AriaRole.Heading, new() { Name = "Acquisition and approval", Exact = true }).IsVisibleAsync(),
             "Nothing is offered for approval until an administrator asks for the copy.");
 
-        // Reviewing the copy and closing it again asks the source for nothing.
         var approvalHeading = page.GetByRole(AriaRole.Heading, new() { Name = "Acquisition and approval", Exact = true });
-        await copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }).ClickAsync();
-        await Assertions.Expect(page.GetByText("That approves nothing and downloads nothing", new() { Exact = false }))
-            .ToBeVisibleAsync();
-        await page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }).ClickAsync();
-        await Assertions.Expect(approvalHeading).ToBeHiddenAsync();
-
         // A result can disappear between the search and the click. The recovery link should return to the same format.
         const string directAcquisition = "**/direct-acquisitions/**";
         await page.RouteAsync(directAcquisition, route => route.FulfillAsync(new()
@@ -100,8 +93,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
             ContentType = "application/json",
             Body = """{"message":"The selected result has changed.","searchAgain":true}"""
         }));
-        await copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }).ClickAsync();
-        await page.GetByRole(AriaRole.Button, new() { Name = "Get approval choices" }).ClickAsync();
+        await copies.GetByRole(AriaRole.Button, new() { NameRegex = DownloadButton() }).ClickAsync();
         await Assertions.Expect(page.GetByText("The selected result has changed.")).ToBeVisibleAsync();
         await page.GetByRole(AriaRole.Link, new() { Name = "Go to search results" }).ClickAsync();
         await Assertions.Expect(page.Locator("[id^=supervised-]").Filter(new() { HasText = BookTitle }).Last)
@@ -109,19 +101,12 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         await page.UnrouteAsync(directAcquisition);
         await page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }).ClickAsync();
 
-        // 1. Ask for its choices, close them, and reopen the page: the same job is waiting and nothing is approved.
-        await RequestChoicesAsync(page, copies);
+        // 1. One press requests and approves the free-only choice; reopening the page shows the same approved job.
+        await DownloadAsync(page, copies);
         var card = page.Locator("[data-copy-card]");
         var jobId = await card.GetAttributeAsync("data-copy-card");
-        await page.GetByRole(AriaRole.Button, new() { Name = "Close without approving" }).ClickAsync();
         await page.ReloadAsync();
         await Assertions.Expect(card).ToHaveCountAsync(1);
-        await Assertions.Expect(card).ToHaveAttributeAsync("data-copy-card", jobId!);
-        await Assertions.Expect(card).ToHaveAttributeAsync("data-copy-stage", "AwaitingApproval");
-
-        // Approve the free-only choice. Nothing is approved by choosing it: the confirmation comes first.
-        await ApproveAsync(page);
-        await Assertions.Expect(page.GetByText("Approved. The source has not yet handed it on.")).ToBeVisibleAsync();
         await Assertions.Expect(card).ToHaveAttributeAsync("data-copy-card", jobId!);
         await Assertions.Expect(card).ToHaveAttributeAsync("data-copy-stage", "ApprovedWaiting");
         await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Withdraw approval" })).ToBeVisibleAsync();
@@ -131,16 +116,19 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         await WaitForTextAsync(page, "The approval expired.", 150_000);
         await page.Locator("summary").Filter(new() { HasText = "Provider history" }).ClickAsync();
         await Assertions.Expect(page.Locator(".mud-chip-content").GetByText("Approval ended", new() { Exact = true }).First).ToBeVisibleAsync();
-        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" })).ToBeEnabledAsync();
+        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { NameRegex = DownloadButton() })).ToBeEnabledAsync();
         Assert.IsFalse(await page.GetByText("Failed", new() { Exact = true }).IsVisibleAsync(),
             "An approval that ends before anything downloads is not shown as a failure.");
 
-        // 3. Approve it again, and have the source withdraw it: the offer comes back, nothing downloaded.
-        await RequestChoicesAsync(page, copies);
+        // 3. The ended job is finished, so the copy is requested again. The source withdraws that approval: the offer
+        //    comes back on the card, nothing downloaded. Approving it there needs the confirmation first.
+        await DownloadAsync(page, copies);
+        await AdminClient.ControlAsync(settings.ControlUrl, "/test/supervised/invalidate");
+        await WaitForTextAsync(page, "The approval is no longer permitted.", 90_000);
         await ApproveAsync(page);
         await Assertions.Expect(page.GetByText("Approved. The source has not yet handed it on.")).ToBeVisibleAsync();
         await AdminClient.ControlAsync(settings.ControlUrl, "/test/supervised/invalidate");
-        await WaitForTextAsync(page, "The approval is no longer permitted.", 90_000);
+        await WaitForTextAsync(page, "Approve when eligible", 90_000);
         await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Approve when eligible" })).ToBeVisibleAsync();
 
         // 4. Once the source confirms the cancellation, the same copy can be offered again.
@@ -148,7 +136,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         await Assertions.Expect(page.GetByText("Cancellation pending. Waiting for the source to confirm.")).ToBeVisibleAsync();
         await WaitForTextAsync(page, "The source confirmed the withdrawal.", 90_000);
         await Assertions.Expect(card).ToHaveAttributeAsync("data-copy-stage", "Withdrawn");
-        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }))
+        await Assertions.Expect(copies.GetByRole(AriaRole.Button, new() { NameRegex = DownloadButton() }))
             .ToBeEnabledAsync(new() { Timeout = 30_000 });
 
         // 5. A family member can reach none of it, and the page says nothing about it.
@@ -180,19 +168,20 @@ public sealed partial class ProviderApprovalBrowserE2ETests
     [GeneratedRegex("^Search")]
     private static partial Regex SearchButton();
 
-    private static async Task RequestChoicesAsync(IPage page, ILocator copies)
+    private static System.Text.RegularExpressions.Regex DownloadButton() => new("^(Download|Download when available)$");
+
+    private static async Task DownloadAsync(IPage page, ILocator copies)
     {
-        await copies.GetByRole(AriaRole.Button, new() { Name = "Review for approval" }).ClickAsync();
-        await page.GetByRole(AriaRole.Button, new() { Name = "Get approval choices" }).ClickAsync();
+        await copies.GetByRole(AriaRole.Button, new() { NameRegex = DownloadButton() }).ClickAsync();
         var anyway = page.GetByRole(AriaRole.Button, new() { Name = "Request anyway" });
-        var choices = page.GetByRole(AriaRole.Button, new() { Name = "Approve when eligible" });
-        await Assertions.Expect(anyway.Or(choices)).ToBeVisibleAsync(new() { Timeout = 30_000 });
+        var approved = page.GetByText("Approved. The source has not yet handed it on.");
+        await Assertions.Expect(anyway.Or(approved)).ToBeVisibleAsync(new() { Timeout = 30_000 });
         if (await anyway.IsVisibleAsync())
         {
             await anyway.ClickAsync();
         }
 
-        await Assertions.Expect(choices).ToBeVisibleAsync(new() { Timeout = 30_000 });
+        await Assertions.Expect(approved).ToBeVisibleAsync(new() { Timeout = 30_000 });
     }
 
     private static async Task ApproveAsync(IPage page)

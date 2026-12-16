@@ -989,7 +989,7 @@ then carry:
     "type": "approval",
     "message": "Choose how this copy may be downloaded.",
     "offerId": "offer-1",
-    "confirmation": "I have checked that my account can take this download now.",
+    "confirmation": null,
     "link": { "url": "https://source.example.test/items/abc123", "label": "Open the item page" },
     "nextCheckAt": null,
     "check": { "available": false, "availableAt": null, "remaining": null },
@@ -1012,8 +1012,8 @@ then carry:
 | `interaction.type` | `approval` while a choice is needed; `external-action` while approved and waiting for a condition. |
 | `phase` | Suggested: `awaiting-approval`, `awaiting-eligibility`, `held`. An open string, as everywhere. |
 | `interaction.offerId` | Names the offer on screen. **Change it** after every approval, whenever an authorization ends, and whenever the item, a cost, a warning or the set of actions changes. |
-| `interaction.actions[]` | At most 5. `id`, `label` (80 characters) and a boolean `allowsCost` are required. `allowsCost: true` means choosing it permits a download that costs something or whose cost cannot be read; say so in its text. An action never permits more than it shows. |
-| `acknowledgement`, `warnings`, `confirmation` | Text the administrator agrees to: at most 500 characters each, at most 5 warnings. **An action with consent text that is too long or unreadable is not offered at all**; an unreadable `confirmation` withdraws the whole offer. Nothing is shortened, because shortened text would hide part of what is being accepted. |
+| `interaction.actions[]` | At most 5. Send an empty list while no choice can be offered, for example at an account limit, and say why in `message`; when choices return, Family Librarian alerts administrators once. `id`, `label` (80 characters) and a boolean `allowsCost` are required. `allowsCost: true` means choosing it permits a download that costs something or whose cost cannot be read; say so in its text. An action never permits more than it shows. |
+| `acknowledgement`, `warnings`, `confirmation` | Text the administrator agrees to: at most 500 characters each, at most 5 warnings. **An action with consent text that is too long or unreadable is not offered at all**; an unreadable `confirmation` withdraws the whole offer. Nothing is shortened, because shortened text would hide part of what is being accepted. Send a `confirmation` only when the administrator must confirm a fact: when there is none, and the only choice without `allowsCost` has no `warnings` or `acknowledgement`, Family Librarian's one-press download approves it. Otherwise the choice waits on the copy's card. |
 | identifiers | `offerId`, action `id`, `actionId`, event `id`, `type` and `origin` use only letters, digits, `.`, `_`, `:` and `-` (offer and event IDs up to 128 characters, the others 64). Two actions with one `id` withdraw the whole offer. |
 | `interaction.link` | Optional page where an external action is carried out. `http` or `https`, with no embedded credentials, **query string or fragment**, and never a download address. For administrators only, and treated as untrusted. A link that breaks a rule is dropped. This is not `actionUrl`, which never reaches a browser, nor the candidate's `inspectionUrl`. **Withheld from browser responses.** Describe what the administrator must do in `message` without adding URLs to the prose. |
 | `interaction.check` | Whether to offer "check now": `available`, with optional `availableAt` and `remaining`. |
@@ -1022,6 +1022,15 @@ then carry:
 
 Ending a job for expiry, a block or a refused download is an ordinary `failed`
 status with a code of your own. It says nothing against the copy.
+
+A provider that stops waiting for a download to be allowed should pause rather
+than end. Keep the job `waiting`, set `phase` to `paused` (or `paused-<reason>`),
+report `authorization.state` `ended`, and offer the choices again under a new
+`offerId`, labelled so that choosing one reads as resuming. Keep reporting
+`paused` until a person resumes or cancels the job, even while no choice can be
+offered: a job that leaves the phase and returns to it is announced again. Family
+Librarian shows the copy as paused, tells administrators once when the pause
+begins, and offers the choices and a cancel. Nothing is counted as a failed attempt.
 
 A `failed` or `cancelled` status that still reports `authorization.state`
 `uncertain` contradicts itself, so Family Librarian does not end the job: it keeps
@@ -1088,7 +1097,7 @@ already waiting for a condition: offer the new action under the new `offerId`.
 | `404` | | Unknown job. |
 | `409` | `OFFER_CHANGED` | `offerId` is not the current one, or a different action is sent for an offer already used. |
 | `409` | `ACTION_NOT_ALLOWED` | The action is not permitted. |
-| `409` | `APPROVAL_LIMIT_REACHED` | Another approval is already pending. |
+| `409` | `APPROVAL_LIMIT_REACHED` | Another approval is already pending. Say in `message` what is waiting. |
 | `409` | `NOT_WAITING` | The job is not waiting for anything. |
 
 **Replay is mandatory.** An approval is identified by job, `offerId` and
@@ -1178,8 +1187,24 @@ for the count's timestamp. Family Librarian displays the provider's warning
 when one is available.
 
 A missing or invalid value is shown as unknown, never zero. Other keys are
-ignored. Never send usernames, credentials or addresses; text containing `://`,
-`@` or `www.` is withheld.
+ignored. Never send usernames, credentials or addresses, except `homeAddress` as
+described below; text containing `://`, `@` or `www.` is withheld.
+
+**VIP standing: `facts.vip`** (optional). `{ "active": true, "until": "2027-01-31T00:00:00Z" }`:
+`active` is a boolean judged when you answer, and `until` may be omitted. Omit the
+whole object when you do not know. Family Librarian shows it with the other
+account facts and decides nothing from it. Report what a release costs this
+account in its `cost`, whatever its VIP standing.
+
+**The home connection: `facts.homeAddress`** (optional). One public IPv4 or IPv6
+address in its usual form, for the account's own connection to the source when it
+goes out over the home internet connection. Omit it for a proxied or VPN
+connection and whenever you cannot tell. Family Librarian shows it only in its
+browser link settings and uses it only when an administrator has turned on
+**Trust my home connection automatically**: a browser reaching Family Librarian
+from that address may then open restricted source links. A private, shared or
+malformed address is ignored. It is read like other facts, only for a `current`
+or `stale` observation.
 
 **Beside an approval: `accountId` on the job status.** A job status (§8, §8c,
 including the answers to approve and check) may carry an

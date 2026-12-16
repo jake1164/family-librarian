@@ -113,6 +113,57 @@ public sealed class RequestDetailLayoutTests
         StringAssert.Contains(link.TextContent, "book record");
     }
 
+    [TestMethod]
+    public async Task AfterOneOfTwoFormatsIsRemovedOnlyTheOtherIsConfirmedAsRemovedByHand()
+    {
+        delivered = ["Ebook", "Audiobook"];
+        replacements.Clear();
+        try
+        {
+            await using var context = NewContext();
+            var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+            cut.WaitForElement("button.request-wrong-copy").Click();
+            for (var index = 0; index < 2; index++)
+                cut.FindAll(".request-wrong-copy-confirm input")[index].Change(true);
+
+            cut.Find("button.request-wrong-copy-remove").Click();
+
+            cut.WaitForElement("button.request-removed-continue");
+            StringAssert.Contains(cut.Markup, "The ebook copy was removed.");
+            cut.Find("button.request-removed-continue").Click();
+            cut.WaitForAssertion(() => Assert.HasCount(2, replacements));
+            Assert.HasCount(2, replacements[0]);
+            Assert.AreEqual(Audiobook, replacements[1].Single());
+        }
+        finally
+        {
+            delivered = null;
+        }
+    }
+
+    private static readonly Guid Audiobook = Guid.NewGuid();
+
+    // When set, the request's formats that are delivered; the first replacement takes the ebook out and then fails.
+    private static string[]? delivered;
+    private static readonly string[] PartlyRemoved = ["The ebook copy was removed. The audiobook copy could not be removed: refused."];
+    private static readonly List<IReadOnlyList<Guid>> replacements = [];
+
+    private static async Task<HttpResponseMessage> ReplaceCopyAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var body = await request.Content!.ReadFromJsonAsync<ReplaceWrongCopyRequest>(cancellationToken);
+        replacements.Add([.. body!.FormatIds!]);
+        if (replacements.Count > 1) return new HttpResponseMessage(HttpStatusCode.NoContent);
+        delivered = ["Audiobook"];
+        return new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = JsonContent.Create(new
+            {
+                errors = new { request = PartlyRemoved },
+                canConfirmRemoved = true
+            })
+        };
+    }
+
     private static BunitContext NewContext()
     {
         var context = new BunitContext();
@@ -141,8 +192,12 @@ public sealed class RequestDetailLayoutTests
         var attention = new FormatAttentionResponse(
             "AwaitingApproval", "Administrator", "Approval", "A copy is waiting for your approval.", "Needs approval", 1, 0, [], []);
         var format = new BookRequestFormatResponse(Ebook, "Ebook", "Requested", "AwaitingApproval", "Needs approval", null, attention);
+        BookRequestFormatResponse[] formats = delivered is null
+            ? [format]
+            : [.. new[] { (Ebook, "Ebook"), (Audiobook, "Audiobook") }.Select(item => new BookRequestFormatResponse(
+                item.Item1, item.Item2, delivered.Contains(item.Item2) ? "Available" : "Requested", "Available", "Available", null, null))];
         var request = new BookRequestResponse(
-            RequestId, WorkId, "The Hobbit", ["J. R. R. Tolkien"], null, "NeedsReview", "Needs approval", true, [format],
+            RequestId, WorkId, "The Hobbit", ["J. R. R. Tolkien"], null, "NeedsReview", "Needs approval", true, formats,
             null, null, Now, Now, ["Cancelled"], 1,
             NeedsReview: new NeedsReviewResponse("PreferenceAmbiguity", [], "Several copies need a look."),
             RequiresManualFulfillment: replacementReport, VersionKind: replacementReport ? "Replacement" : null,
@@ -169,6 +224,7 @@ public sealed class RequestDetailLayoutTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/replace-copy", StringComparison.Ordinal)) return ReplaceCopyAsync(request, cancellationToken);
             object? body = path switch
             {
                 _ when path.EndsWith("/provider-activity", StringComparison.Ordinal) => new ProviderActivityResponse(

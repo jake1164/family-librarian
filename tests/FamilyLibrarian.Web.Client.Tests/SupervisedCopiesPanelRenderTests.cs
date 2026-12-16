@@ -2,9 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using FamilyLibrarian.Contracts.Acquisition;
+using FamilyLibrarian.Contracts.Providers;
 using FamilyLibrarian.Web.Client.Acquisition;
 using FamilyLibrarian.Web.Client.Authentication;
 using FamilyLibrarian.Web.Client.Pages.Admin;
+using FamilyLibrarian.Web.Client.Providers;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,7 +45,8 @@ public sealed class SupervisedCopiesPanelRenderTests
         StringAssert.Contains(html, "Copies that need your approval");
         StringAssert.Contains(html, "Search again");
         StringAssert.Contains(html, "Example Source");
-        StringAssert.Contains(html, "Review for approval");
+        StringAssert.Contains(html, ">Download</");
+        StringAssert.Contains(html, "Downloadable");
         StringAssert.Contains(html, "Reported free for this account.");
         StringAssert.Contains(html, "Cost read ");
         StringAssert.Contains(html, "4 KiB", "A small file is not shown as 0 MiB.");
@@ -55,7 +58,7 @@ public sealed class SupervisedCopiesPanelRenderTests
     }
 
     [TestMethod]
-    public async Task BlockedCopiesAreCollapsedUnderAnAccurateCountWithTheirSourceDetailsAndReasons()
+    public async Task BlockedCopiesAreListedUnderAnAccurateCountWithTheirSourceDetailsAndReasons()
     {
         var html = await RenderAsync(Response(
             Candidate("Permitted one", requiresApproval: true, availability: "Conditional", cost: null),
@@ -69,7 +72,7 @@ public sealed class SupervisedCopiesPanelRenderTests
         var blocked = Blocked(html);
         StringAssert.Contains(html, "<summary>3 copies blocked by the source&#x27;s policy</summary>");
         StringAssert.Contains(html, "data-blocked-candidates=\"3\"");
-        Assert.IsFalse(IsOpen(html), "Blocked copies start collapsed.");
+        Assert.IsTrue(IsOpen(html), "Every match is listed, blocked ones included.");
 
         // Permitted copies stay prominent, outside the disclosure and with their actions.
         Assert.IsFalse(blocked.Contains("Permitted", StringComparison.Ordinal));
@@ -91,7 +94,7 @@ public sealed class SupervisedCopiesPanelRenderTests
         StringAssert.Contains(blocked, "Blocked: the source gave no reason.");
         StringAssert.Contains(blocked, "Reported ");
         StringAssert.Contains(blocked, "the source decides again whenever a request is made");
-        Assert.IsFalse(blocked.Contains("Review for approval", StringComparison.Ordinal));
+        Assert.IsFalse(blocked.Contains("Download when available", StringComparison.Ordinal));
         Assert.IsFalse(blocked.Contains("Download this copy", StringComparison.Ordinal));
         Assert.IsFalse(blocked.Contains("<button", StringComparison.OrdinalIgnoreCase));
     }
@@ -146,6 +149,18 @@ public sealed class SupervisedCopiesPanelRenderTests
     }
 
     [TestMethod]
+    public async Task DownloadableCopiesAreListedFirst()
+    {
+        var html = await RenderAsync(Response(
+            Candidate("Waiting copy", requiresApproval: true, availability: "Conditional", cost: null),
+            Candidate("Open copy", requiresApproval: true, availability: "Conditional", cost: null) with { CostState = "None" }));
+
+        var open = html.IndexOf("Open copy", StringComparison.Ordinal);
+        var waiting = html.IndexOf("Waiting copy", StringComparison.Ordinal);
+        Assert.IsTrue(open >= 0 && open < waiting);
+    }
+
+    [TestMethod]
     public async Task AFailedSearchSaysWhetherItWillBeTriedAgainAndMarkupFromASourceIsNotRendered()
     {
         var html = await RenderAsync(new SupervisedSearchResponse(true,
@@ -180,6 +195,33 @@ public sealed class SupervisedCopiesPanelRenderTests
         Assert.AreEqual(1, Regex.Count(html, "Not searched yet"), "Only the source with no answer says so.");
     }
 
+    [TestMethod]
+    [DataRow(30, 20, 5, "Ratio 1.50 → 1.20 if counted.", false)]
+    [DataRow(30, 20, 10, "Ratio 1.50 → 1.00 if counted.", false)]
+    [DataRow(30, 20, 11, "Ratio 1.50 → 0.96 if counted.", true)]
+    [DataRow(30, 0, 5, "Ratio Unlimited → 6.00 if counted.", false)]
+    [DataRow(999, 0, 1000, "Ratio Unlimited → 0.99 if counted.", true)]
+    public void ACopyThatCouldCountShowsTheRatioAfterwardsAndWarnsBelowOne(
+        int uploaded, int downloaded, int size, string expected, bool warns)
+    {
+        var projection = RatioProjection.For(Account(new ProviderAccountFactsResponse(uploaded, downloaded)), size);
+
+        Assert.AreEqual(expected, projection.Text);
+        Assert.AreEqual(warns, projection.Warning is not null);
+    }
+
+    [TestMethod]
+    public void MissingTotalsAreSaidToBeUnknownRatherThanGuessed()
+    {
+        var projection = RatioProjection.For(Account(new ProviderAccountFactsResponse(Ratio: 2)), 5);
+
+        StringAssert.Contains(projection.Text, "unknown");
+        Assert.IsNull(projection.Warning);
+    }
+
+    private static ProviderAccountResponse Account(ProviderAccountFactsResponse facts) =>
+        new("acct-1", "Example account", [], 0, true, new ProviderAccountObservationResponse("Current"), facts, null);
+
     private static SupervisedSearchResponse Response(params SupervisedCandidateResponse[] candidates) =>
         new(true,
         [
@@ -201,7 +243,7 @@ public sealed class SupervisedCopiesPanelRenderTests
 
     /// <summary>Request/download buttons only; "Search again" is not an action on a copy.</summary>
     private static int ActionButtons(string html) =>
-        Regex.Count(html, "Review for approval|Download this copy");
+        Regex.Count(html, ">(Download|Download when available|Download this copy)</");
 
     /// <summary>The markup inside the blocked disclosure, or empty when there is none.</summary>
     private static string Blocked(string html) =>
@@ -217,6 +259,7 @@ public sealed class SupervisedCopiesPanelRenderTests
             .AddSingleton<NavigationManager, StubNavigation>()
             .AddSingleton(new SupervisedSearchApiClient(http, antiforgery))
             .AddSingleton(new MediaAssetsApiClient(http, antiforgery))
+            .AddSingleton(new ExternalProviderApiClient(http, antiforgery))
             .BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);
         return await renderer.Dispatcher.InvokeAsync(async () =>
