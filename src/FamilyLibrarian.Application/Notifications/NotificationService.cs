@@ -99,6 +99,17 @@ public sealed class NotificationService(
             subjectId: requestId.ToString(),
             cancellationToken);
 
+    /// <summary>Tells a requester their delivered copy was taken out as the wrong book and is being looked for again.</summary>
+    public Task RecordWrongCopyRemovedAsync(Guid userId, Guid requestId, string workTitle, CancellationToken cancellationToken) =>
+        UpsertAsync(
+            NotificationAudience.SingleUser,
+            userId,
+            NotificationCategories.RequestStatusChanged,
+            NotificationSeverity.Warning,
+            $"\"{workTitle}\": the wrong copy was removed",
+            "It is being looked for again. If you already have the wrong copy on a Kindle or another device, delete it there.",
+            NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
+
     public Task RecordRequestStatusForUserAsync(
         Guid userId, Guid requestId, string workTitle, RequestStatus to, CancellationToken cancellationToken)
     {

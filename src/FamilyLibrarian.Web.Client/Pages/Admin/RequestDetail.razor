@@ -142,17 +142,51 @@
                         </MudAlert>
                     }
                 }
+                @if (!request.Request.RequiresManualFulfillment && DeliveredFormats.Count > 0)
+                {
+                    @if (!replacingCopy)
+                    {
+                        <div>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" Class="request-wrong-copy"
+                                       OnClick="OpenWrongCopy">
+                                Wrong copy delivered?
+                            </MudButton>
+                        </div>
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Warning" Class="request-wrong-copy-confirm">
+                            The wrong copy is removed from the library and will not be picked again, and the book goes back in
+                            the queue on this request. The requester is told.
+                            @if (DeliveredFormats.Count > 1)
+                            {
+                                @foreach (var format in DeliveredFormats)
+                                {
+                                    <MudCheckBox T="bool" Value="@wrongFormats.Contains(format.FormatId)" Label="@format.MediaType"
+                                                 ValueChanged="@(ticked => ChooseWrongFormat(format.FormatId, ticked))" />
+                                }
+                            }
+                            <MudStack Row="true" Spacing="2" Class="mt-2">
+                                <MudButton Variant="Variant.Filled" Color="Color.Warning" Class="request-wrong-copy-remove"
+                                           Disabled="@(isBusy || wrongFormats.Count == 0)" OnClick="ReplaceWrongCopyAsync">
+                                    Remove and search again
+                                </MudButton>
+                                <MudButton Variant="Variant.Text" Disabled="@isBusy" OnClick="@(() => replacingCopy = false)">Cancel</MudButton>
+                            </MudStack>
+                        </MudAlert>
+                    }
+                }
                 @if (request.Request.RequiresManualFulfillment)
                 {
                     <MudAlert Severity="Severity.Warning">
-                        @request.Request.VersionKind: @request.Request.VersionDetails
+                        @VersionKinds.Label(request.Request.VersionKind): @request.Request.VersionDetails
                         This request is excluded from automatic acquisition and bulk rechecks. Review the requested difference before selecting a copy.
                     </MudAlert>
-                    @if (request.Request.VersionKind == "Replacement" && request.Request.Status == "NeedsReview")
+                    @if (request.Request.VersionKind == VersionKinds.WrongCopy && request.Request.Status == "NeedsReview")
                     {
                         <MudAlert Severity="Severity.Info" Class="request-replacement">
-                            Approving removes the delivered copy from the library, rules that release out, and puts the book back in
-                            the queue to be found again. If the library will not confirm it can remove the copy, nothing is changed.
+                            Approving removes the delivered copy from the library, never picks that same download again, and puts the
+                            book back in the queue. The requester is told. If the library will not confirm it can remove the copy, nothing is changed.
                             <div class="mt-2">
                                 <MudButton Variant="Variant.Filled" Color="Color.Warning" Disabled="@isBusy"
                                            OnClick="ApproveReplacementAsync" Class="request-replacement-approve">
@@ -838,6 +872,54 @@
         catch (HttpRequestException)
         {
             errorMessage = "The replacement could not be approved. Please try again.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private bool replacingCopy;
+    private readonly HashSet<Guid> wrongFormats = [];
+
+    private IReadOnlyList<BookRequestFormatResponse> DeliveredFormats =>
+        [.. request?.Request.Formats.Where(format => format.Status == "Available") ?? []];
+
+    // With one delivered format there is nothing to choose.
+    private void OpenWrongCopy()
+    {
+        replacingCopy = true;
+        wrongFormats.Clear();
+        if (DeliveredFormats is [var only]) wrongFormats.Add(only.FormatId);
+    }
+
+    private void ChooseWrongFormat(Guid formatId, bool chosen)
+    {
+        if (chosen) wrongFormats.Add(formatId);
+        else wrongFormats.Remove(formatId);
+    }
+
+    private async Task ReplaceWrongCopyAsync()
+    {
+        isBusy = true;
+        errorMessage = null;
+        try
+        {
+            var outcome = await Requests.ReplaceCopyAsync(RequestId, [.. wrongFormats]);
+            if (outcome.Succeeded)
+            {
+                replacingCopy = false;
+                Snackbar.Add("The wrong copy was removed and the book is back in the queue.", Severity.Success);
+                await LoadAsync(preserveDraft: true);
+            }
+            else
+            {
+                errorMessage = outcome.Error;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "The copy could not be replaced. Please try again.";
         }
         finally
         {

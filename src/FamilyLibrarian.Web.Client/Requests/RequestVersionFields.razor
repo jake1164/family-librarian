@@ -1,19 +1,17 @@
-<MudSelect T="string" Label="Which version do you need?" Value="@Kind" ValueChanged="@KindChanged">
-    @if (!RequireSpecificVersion)
-    {
-        <MudSelectItem T="string" Value="@(string.Empty)">Any suitable copy (share the family request)</MudSelectItem>
-    }
-    <MudSelectItem T="string" Value="@("Language")">Different language or translation</MudSelectItem>
-    <MudSelectItem T="string" Value="@("Edition")">Specific edition</MudSelectItem>
-    <MudSelectItem T="string" Value="@("Narration")">Specific narrator or recording</MudSelectItem>
-    <MudSelectItem T="string" Value="@("Accessibility")">Accessibility requirement</MudSelectItem>
-    <MudSelectItem T="string" Value="@("Replacement")">Replace an unsuitable copy</MudSelectItem>
-</MudSelect>
-@if (!string.IsNullOrWhiteSpace(Kind))
+@* One box, no list of reasons: the only thing acted on differently is a wrong copy, and the page already knows that. *@
+@if (IsWrongCopy)
 {
-    <MudTextField T="string" Label="Describe the version needed" Value="@Details" ValueChanged="@DetailsChanged"
-                  Required="true" MaxLength="1000" Lines="3"
-                  HelperText="Name the language, translator, edition/ISBN, narrator, or what must change. A librarian will review this before acquisition." />
+    <MudTextField T="string" Label="What's wrong?" Value="@Details" ValueChanged="@DetailsChanged"
+                  Variant="Variant.Outlined" Required="true" MaxLength="1000" Lines="3"
+                  HelperText="For example: it's a different book, or it's in another language." />
+}
+else
+{
+    <MudTextField T="string" Label="What version do you need?" Value="@Details" ValueChanged="@OnVersionTypedAsync"
+                  Variant="Variant.Outlined" Required="@RequireSpecificVersion" MaxLength="1000" Lines="3"
+                  HelperText="@(RequireSpecificVersion
+                      ? "Name the language, edition or narrator. A librarian handles this by hand."
+                      : "Leave this empty unless you need a particular language, edition or narrator. A librarian handles those by hand.")" />
 }
 
 @code {
@@ -23,4 +21,17 @@
     [Parameter] public EventCallback<string> KindChanged { get; set; }
     [Parameter] public string? Details { get; set; }
     [Parameter] public EventCallback<string> DetailsChanged { get; set; }
+
+    private bool IsWrongCopy => RequireSpecificVersion && Kind == VersionKinds.WrongCopy;
+
+    private async Task OnVersionTypedAsync(string? details)
+    {
+        await DetailsChanged.InvokeAsync(details ?? string.Empty);
+        // With no copy held, an empty box means an ordinary request.
+        var kind = RequireSpecificVersion || !string.IsNullOrWhiteSpace(details)
+            ? VersionKinds.SpecificVersion
+            : string.Empty;
+        if (kind != (Kind ?? string.Empty))
+            await KindChanged.InvokeAsync(kind);
+    }
 }

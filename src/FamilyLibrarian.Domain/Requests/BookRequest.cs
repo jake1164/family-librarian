@@ -630,7 +630,8 @@ public sealed class BookRequest
     public void ReopenForReplacement(IReadOnlyCollection<Guid> requestFormatIds, Guid actorUserId, string reason, DateTimeOffset atUtc)
     {
         ArgumentNullException.ThrowIfNull(requestFormatIds);
-        if (Status != RequestStatus.Available || RequiresManualFulfillment)
+        // A request still waiting on its other format can have a delivered one that turns out wrong.
+        if (RequiresManualFulfillment || !(Status == RequestStatus.Available || IsActive))
             throw new InvalidOperationException("Only a delivered request can be reopened for a replacement.");
         var formats = requestFormatIds.Distinct().Select(id => _formats.SingleOrDefault(format => format.Id == id)
             ?? throw new ArgumentException("The format does not belong to this request.", nameof(requestFormatIds))).ToArray();
@@ -639,10 +640,15 @@ public sealed class BookRequest
         var note = CleanNote(reason, MaxReasonLength, nameof(reason));
         foreach (var format in formats) format.SetStatus(RequestFormatStatus.Requested, atUtc);
         var from = Status;
-        Status = RequestStatus.PendingAcquisition;
-        StatusChangedAtUtc = atUtc;
+        if (from == RequestStatus.Available)
+        {
+            Status = RequestStatus.PendingAcquisition;
+            StatusChangedAtUtc = atUtc;
+        }
+
         UpdatedAtUtc = atUtc;
-        _statusHistory.Add(new RequestStatusHistory(Id, from, RequestStatus.PendingAcquisition, actorUserId, note, atUtc));
+        // Where the status does not change, this is a remark in the history rather than a change of state.
+        _statusHistory.Add(new RequestStatusHistory(Id, from, Status, actorUserId, note, atUtc, isNote: from == Status));
     }
 
     /// <summary>

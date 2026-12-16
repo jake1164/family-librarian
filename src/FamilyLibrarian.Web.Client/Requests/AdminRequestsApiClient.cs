@@ -174,6 +174,37 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
             : new AdminRequestActionOutcome(false, null, await ReadErrorAsync(response, cancellationToken));
     }
 
+    /// <summary>Removes delivered formats of a request that were the wrong book and looks for them again.</summary>
+    public async Task<AdminRequestActionOutcome> ReplaceCopyAsync(
+        Guid requestId, IReadOnlyList<Guid> formatIds, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"api/v1/admin/requests/{requestId}/replace-copy")
+        {
+            Content = JsonContent.Create(new ReplaceWrongCopyRequest(formatIds))
+        };
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode
+            ? new AdminRequestActionOutcome(true, null, null)
+            : new AdminRequestActionOutcome(false, null, await ReadErrorAsync(response, cancellationToken));
+    }
+
+    /// <summary>Delivered copies of a book that belong to other people's requests; empty when it cannot be read.</summary>
+    public async Task<IReadOnlyList<DeliveredForOthersResponse>> GetDeliveredForOthersAsync(
+        Guid workId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await httpClient.GetFromJsonAsync<DeliveredForOthersResponse[]>(
+                $"api/v1/admin/requests/delivered-for-others/{workId}", cancellationToken) ?? [];
+        }
+        catch (Exception exception) when (exception is HttpRequestException or NotSupportedException
+            or System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
     /// <summary>Asks for a format's pending withdrawal to be tried again now.</summary>
     public async Task<WithdrawalRetryOutcome> RetryWithdrawalAsync(
         Guid requestId, Guid formatId, CancellationToken cancellationToken = default)

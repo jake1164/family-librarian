@@ -30,6 +30,18 @@ The database is upgraded, so back it up first.
   what the ratio would become, with a warning when it would drop below 1.0. It
   appears when the source reports one account and its upload and download totals.
 
+- **Fix a wrong copy from the user's request.** An administrator can remove a
+  delivered copy that is the wrong book and search again, on the request of the
+  person who asked for it. From that book's record, the administrator is sent
+  to that request instead of filing a report under their own name.
+- **Requesters are told when a wrong copy is removed**, whether they reported it
+  or an administrator found it.
+- **One box instead of a list of reasons.** A book in the library has two
+  actions: **Wrong book?**, which asks what is wrong and can be approved as a
+  replacement, and **Need a different version?**, which the librarian handles by
+  hand. Reports filed earlier as another language or edition have no approve
+  button; use **Wrong copy delivered?** on the original request.
+
 ### Fixes
 
 - **Buttons missing after a replacement.** A format that was back to being looked

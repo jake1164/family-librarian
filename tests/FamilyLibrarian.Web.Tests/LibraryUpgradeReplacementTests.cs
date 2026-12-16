@@ -855,6 +855,43 @@ public sealed class LibraryUpgradeReplacementTests
         Assert.AreEqual(RequestFormatStatus.Requested, original.Formats.Single().Status);
         var report = await a.WithDb(db => db.BookRequests.AsNoTracking().SingleAsync(r => r.Id == reportId));
         Assert.AreEqual(RequestStatus.Cancelled, report.Status, "The report is closed; it never enters automatic acquisition.");
+        Assert.IsTrue(await a.WithDb(db => db.NotificationEvents.AnyAsync(n =>
+            n.SubjectId == a.RequestId.ToString() && n.Title.Contains("wrong copy was removed"))), "The requester is told.");
+    }
+
+    [TestMethod]
+    [DataRow(RequestMediaType.Ebook)]
+    [DataRow(RequestMediaType.Audiobook)]
+    public async Task AnAdministratorReplacesAWrongCopyOnTheRequestItselfAndAnOpenReportIsClosed(RequestMediaType type)
+    {
+        await using var a = await ArrangeAsync(type, acquiring: false);
+        var reportId = await ReportWrongCopyAsync(a, type);
+        var formatId = await a.WithDb(db => db.RequestFormats.Where(f => f.RequestId == a.RequestId).Select(f => f.Id).SingleAsync());
+
+        var response = await a.Admin.PostAsJsonAsync(
+            $"/api/v1/admin/requests/{a.RequestId}/replace-copy", new ReplaceWrongCopyRequest([formatId]));
+
+        Assert.AreEqual(System.Net.HttpStatusCode.NoContent, response.StatusCode, await response.Content.ReadAsStringAsync());
+        CollectionAssert.Contains(a.Calls.Log, type == RequestMediaType.Ebook ? "cwa.delete:" + OldBookId : "abs.delete:" + OldItemId);
+        var original = await a.WithDb(db => db.BookRequests.AsNoTracking().Include(r => r.Formats).SingleAsync(r => r.Id == a.RequestId));
+        Assert.AreEqual(RequestStatus.PendingAcquisition, original.Status);
+        Assert.AreEqual(RequestFormatStatus.Requested, original.Formats.Single().Status);
+        Assert.AreEqual(RequestStatus.Cancelled, (await a.WithDb(db => db.BookRequests.AsNoTracking().SingleAsync(r => r.Id == reportId))).Status,
+            "Approving it later would remove the good copy.");
+        Assert.IsTrue(await a.WithDb(db => db.NotificationEvents.AnyAsync(n =>
+            n.SubjectId == a.RequestId.ToString() && n.Title.Contains("wrong copy was removed"))), "The requester is told.");
+    }
+
+    [TestMethod]
+    public async Task ReplacingAFormatThatWasNotDeliveredByThatRequestIsRefused()
+    {
+        await using var a = await ArrangeAsync(RequestMediaType.Ebook, acquiring: false);
+
+        var response = await a.Admin.PostAsJsonAsync(
+            $"/api/v1/admin/requests/{a.RequestId}/replace-copy", new ReplaceWrongCopyRequest([Guid.NewGuid()]));
+
+        Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.IsFalse(a.Calls.Log.Any(call => call.Contains("delete", StringComparison.Ordinal)));
     }
 
     [TestMethod]

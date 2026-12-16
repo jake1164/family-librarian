@@ -1,6 +1,7 @@
 using FamilyLibrarian.Application.Abstractions;
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Application.Integrations;
+using FamilyLibrarian.Application.Notifications;
 using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Application.Security;
 using FamilyLibrarian.Domain.Acquisition;
@@ -28,6 +29,7 @@ public sealed class WrongCopyReplacementService(
     ICurrentAdministrator administrator,
     IAuditWriter audit,
     IClock clock,
+    NotificationService notifications,
     SupervisedSearchService? discovery = null)
 {
     public async Task<LibraryUpgradeAdminResult> ApproveAsync(Guid reportRequestId, CancellationToken cancellationToken)
@@ -49,7 +51,89 @@ public sealed class WrongCopyReplacementService(
         if (copies.Count == 0)
             return LibraryUpgradeAdminResult.Invalid("No delivered copy of this book is on record, so there is nothing to replace.");
 
-        // Every copy must be removable before any is removed.
+        if (await RemoveAsync(copies, reportRequestId, adminId, cancellationToken) is { } refusal) return refusal;
+
+        var now = clock.UtcNow;
+        var reporters = report.Participants.Select(participant => participant.UserId).ToArray();
+        var told = await ReopenAsync(copies, adminId, now, cancellationToken);
+        report.TransitionTo(RequestStatus.Cancelled, adminId,
+            "Replacement approved: the wrong copy was removed and the book is being looked for again.", now);
+        await requests.SaveChangesAsync(cancellationToken);
+        await NotifyAsync(told, reporters, cancellationToken);
+        return LibraryUpgradeAdminResult.Ok();
+    }
+
+    /// <summary>
+    /// An administrator's own finding on someone's request: the chosen delivered formats are removed and looked for again,
+    /// on that request, without a separate report.
+    /// </summary>
+    public async Task<LibraryUpgradeAdminResult> ReplaceForRequestAsync(
+        Guid requestId, IReadOnlyCollection<Guid> requestFormatIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(requestFormatIds);
+        if (currentUser.UserId is not { } adminId || !administrator.IsAdministrator) return LibraryUpgradeAdminResult.ForbiddenResult();
+        var request = await requests.FindRequestForAdminAsync(requestId, cancellationToken);
+        if (request is null) return LibraryUpgradeAdminResult.Missing();
+
+        var chosen = request.Formats.Where(format => requestFormatIds.Contains(format.Id)).ToArray();
+        if (request.RequiresManualFulfillment || !(request.Status == RequestStatus.Available || request.IsActive) ||
+            chosen.Length == 0 || chosen.Any(format => format.Status != RequestFormatStatus.Available))
+            return LibraryUpgradeAdminResult.Invalid("Choose a delivered format of this request to replace.");
+
+        var copies = new List<(DeliveredCopy Copy, MediaAsset Asset)>();
+        foreach (var format in chosen)
+        {
+            var copy = await store.FindDeliveredCopyAsync(request.WorkId, format.MediaType, cancellationToken);
+            var asset = copy?.RequestFormatId == format.Id ? await assets.FindAssetAsync(copy.AssetId, cancellationToken) : null;
+            if (copy is null || asset is null)
+                return LibraryUpgradeAdminResult.Invalid(
+                    $"The library's {format.MediaType.ToString().ToLowerInvariant()} of this book was not delivered by this request.");
+            copies.Add((copy, asset));
+        }
+
+        if (await RemoveAsync(copies, requestId, adminId, cancellationToken) is { } refusal) return refusal;
+
+        var now = clock.UtcNow;
+        var told = await ReopenAsync(copies, adminId, now, cancellationToken);
+        // A report still open for the same copy would, if approved later, remove the good one that replaces it.
+        var replaced = chosen.Select(format => format.MediaType).ToHashSet();
+        foreach (var participant in request.Participants.Select(item => item.UserId).Append(adminId).Distinct().ToArray())
+        {
+            foreach (var report in (await requests.GetActiveRequestsForWorkAsync(participant, request.WorkId, cancellationToken))
+                .Where(item => item is { RequiresManualFulfillment: true, VersionKind: "Replacement", IsActive: true } &&
+                    item.Formats.All(format => replaced.Contains(format.MediaType))))
+            {
+                report.TransitionTo(RequestStatus.Cancelled, adminId, "The wrong copy was already removed by an administrator.", now);
+            }
+        }
+
+        await requests.SaveChangesAsync(cancellationToken);
+        await NotifyAsync(told, [], cancellationToken);
+        return LibraryUpgradeAdminResult.Ok();
+    }
+
+    /// <summary>Delivered copies of a work that belong to somebody other than only the current administrator.</summary>
+    public async Task<IReadOnlyList<(Guid RequestId, RequestMediaType MediaType)>> DeliveredForOthersAsync(
+        Guid workId, CancellationToken cancellationToken)
+    {
+        if (currentUser.UserId is not { } adminId || !administrator.IsAdministrator) return [];
+        var found = new List<(Guid, RequestMediaType)>();
+        foreach (var mediaType in Enum.GetValues<RequestMediaType>())
+        {
+            if (await store.FindDeliveredCopyAsync(workId, mediaType, cancellationToken) is not { } copy) continue;
+            var request = await requests.FindRequestForAdminAsync(copy.RequestId, cancellationToken);
+            if (request is not null && request.Participants.Any(participant => participant.UserId != adminId))
+                found.Add((request.Id, mediaType));
+        }
+
+        return found;
+    }
+
+    // Every copy must be removable before any is removed.
+    private async Task<LibraryUpgradeAdminResult?> RemoveAsync(
+        IReadOnlyList<(DeliveredCopy Copy, MediaAsset Asset)> copies, Guid sourceRequestId, Guid adminId,
+        CancellationToken cancellationToken)
+    {
         foreach (var (_, asset) in copies)
         {
             if (await library.CheckRetractableAsync(asset, cancellationToken) is { } refusal)
@@ -70,13 +154,21 @@ public sealed class WrongCopyReplacementService(
 
             await assets.SaveChangesAsync(cancellationToken);
             await audit.WriteAsync(AuditActions.WrongCopyReplaced, AuditSubjectTypes.BookRequest, copy.RequestId.ToString(),
-                new { ReportRequestId = reportRequestId, copy.RequestFormatId, copy.AssetId, ActorUserId = adminId }, cancellationToken);
+                new { ReportRequestId = sourceRequestId, copy.RequestFormatId, copy.AssetId, ActorUserId = adminId }, cancellationToken);
         }
 
+        return null;
+    }
+
+    private async Task<List<BookRequest>> ReopenAsync(
+        IReadOnlyList<(DeliveredCopy Copy, MediaAsset Asset)> copies, Guid adminId, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var reopened = new List<BookRequest>();
         foreach (var group in copies.GroupBy(item => item.Copy.RequestId))
         {
             var original = await requests.FindRequestForAdminAsync(group.Key, cancellationToken);
-            if (original is null || original.Status != RequestStatus.Available) continue;
+            if (original is null || !(original.Status == RequestStatus.Available || original.IsActive)) continue;
             foreach (var (copy, _) in group)
             {
                 if (copy.ProviderId is not null && copy.CandidateReference is not null)
@@ -89,11 +181,23 @@ public sealed class WrongCopyReplacementService(
             if (discovery is not null)
                 await discovery.QueueAsync(original, original.Formats.Where(format => format.Status == RequestFormatStatus.Requested)
                     .Select(format => format.MediaType).ToArray(), cancellationToken);
+            reopened.Add(original);
         }
 
-        report.TransitionTo(RequestStatus.Cancelled, adminId,
-            "Replacement approved: the wrong copy was removed and the book is being looked for again.", now);
-        await requests.SaveChangesAsync(cancellationToken);
-        return LibraryUpgradeAdminResult.Ok();
+        return reopened;
+    }
+
+    // Everyone waiting on a reopened request, and whoever reported it.
+    private async Task NotifyAsync(
+        IReadOnlyList<BookRequest> reopened, IReadOnlyList<Guid> reporters, CancellationToken cancellationToken)
+    {
+        foreach (var request in reopened)
+        {
+            foreach (var userId in request.Participants.Select(participant => participant.UserId).Union(reporters))
+            {
+                if (await requests.FindViewAsync(request.Id, request.Participants.First().UserId, cancellationToken) is { } view)
+                    await notifications.RecordWrongCopyRemovedAsync(userId, request.Id, view.WorkTitle, cancellationToken);
+            }
+        }
     }
 }

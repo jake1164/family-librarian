@@ -27,7 +27,8 @@ public sealed class LibraryCopyPanelRenderTests
 
         StringAssert.Contains(html, "Send to Kindle");
         StringAssert.Contains(html, "https://books.example.test/read/42/epub");
-        StringAssert.Contains(html, "Wrong book, or need a different version?");
+        StringAssert.Contains(html, "Wrong book?");
+        StringAssert.Contains(html, "Need a different version?");
         StringAssert.Contains(html, "Request the audiobook");
         Assert.IsFalse(html.Contains("Request this book", StringComparison.Ordinal));
     }
@@ -40,6 +41,23 @@ public sealed class LibraryCopyPanelRenderTests
         Assert.IsFalse(html.Contains("Send to Kindle", StringComparison.Ordinal));
         Assert.IsFalse(html.Contains("Wrong book", StringComparison.Ordinal));
         Assert.IsFalse(html.Contains("Request the", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task SomeoneElsesCopyIsFixedOnTheirRequestInsteadOfReportedFromHere()
+    {
+        await using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddMudServices();
+        var requestId = Guid.NewGuid();
+        var panel = context.Render<LibraryCopyPanel>(parameters => parameters
+            .Add(component => component.Copies, OwnedEbook)
+            .Add(component => component.ShowRequestActions, true)
+            .Add(component => component.DeliveredForOthers,
+                [new FamilyLibrarian.Contracts.Requests.DeliveredForOthersResponse(requestId, "Ebook")]));
+
+        Assert.IsFalse(panel.Markup.Contains("Wrong book?", StringComparison.Ordinal));
+        Assert.AreEqual($"admin/requests/{requestId}", panel.Find("a.library-copy-others").GetAttribute("href"));
     }
 
     [TestMethod]

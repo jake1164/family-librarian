@@ -14,12 +14,6 @@
     <RequestVersionFields Kind="@VersionKind" KindChanged="@VersionKindChanged"
                           Details="@VersionDetails" DetailsChanged="@VersionDetailsChanged"
                           RequireSpecificVersion="@RequireSpecificVersion" />
-    @if (!RequireSpecificVersion)
-    {
-        <MudText Typo="Typo.caption">
-            Leave this on "Any suitable copy" unless you need something particular. A specific version goes to the librarian.
-        </MudText>
-    }
 }
 
 <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
