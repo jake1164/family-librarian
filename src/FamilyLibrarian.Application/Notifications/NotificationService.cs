@@ -61,6 +61,18 @@ public sealed class NotificationService(
             await alerts.SendAsync(requestId, title, detail, cancellationToken);
     }
 
+    /// <summary>A source that offered no choice for a waiting copy, as at an account limit, offers one again.</summary>
+    public async Task RecordApprovalAvailableAsync(
+        Guid requestId, string workTitle, string detail, CancellationToken cancellationToken)
+    {
+        var title = $"\"{workTitle}\": the waiting copy can be chosen again";
+        await UpsertAsync(
+            NotificationAudience.AdminBroadcast, null, NotificationCategories.ApprovalAvailable, NotificationSeverity.Warning,
+            title, detail, NotificationSubjectTypes.BookRequest, requestId.ToString(), cancellationToken);
+        if (alerts is not null)
+            await alerts.SendAsync(requestId, title, detail, cancellationToken);
+    }
+
     /// <summary>An approval was given while another copy of the same format was already downloading.</summary>
     public Task RecordApprovalConflictAsync(Guid requestId, string workTitle, CancellationToken cancellationToken) =>
         UpsertAsync(

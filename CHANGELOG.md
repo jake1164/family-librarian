@@ -19,6 +19,11 @@ The database is upgraded, so back it up first.
   source's own words are repeated as one short line, and left out if they contain
   a link.
 
+- **Administrators are told when a waiting copy can be chosen again.** If a
+  source could not offer a copy for a while, for example because the account was
+  at its unsatisfied limit, one alert per request says when it can be approved or
+  resumed. Nothing is approved by itself.
+
 - **Trust your home connection for source links.** Under the browser link
   settings, an administrator can turn on **Trust my home connection
   automatically**: browsers on the local network, or coming from the home

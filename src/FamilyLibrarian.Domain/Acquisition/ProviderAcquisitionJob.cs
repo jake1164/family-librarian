@@ -412,6 +412,11 @@ public sealed class ProviderAcquisitionJob
         UpdatedAtUtc = atUtc;
     }
 
+    /// <summary>Whether the source's latest status asked for a choice while offering none, as it does at an account limit.</summary>
+    public bool ChoicesWithheld { get; private set; }
+
+    public void RecordChoicesWithheld(bool withheld) => ChoicesWithheld = withheld;
+
     public void RecordApprovalHold(ProviderJobApprovalHold hold, DateTimeOffset atUtc)
     {
         if (IsTerminal(LifecycleState) || ApprovalHold == hold)

@@ -278,6 +278,7 @@
     private const string UpgradeStoppedCategory = "request.upgrade_stopped";
     private const string BetterCopyFoundCategory = "request.better_copy_found";
     private const string ApprovalEndedCategory = "request.approval_ended";
+    private const string ApprovalAvailableCategory = "request.approval_available";
     private const string ApprovalConflictCategory = "request.approval_conflict";
     private const string StorageLowCategory = "storage.low";
     private const string HeldCopyExpiringCategory = "storage.held_copy_expiring";
@@ -312,6 +313,7 @@
         (LibraryUpgradedCategory, "book_request", { } id) => $"admin/requests/{id}",
         (BetterCopyAvailableCategory, "book_request", { } id) => $"admin/requests/{id}",
         (ApprovalEndedCategory, "book_request", { } id) => $"admin/requests/{id}",
+        (ApprovalAvailableCategory, "book_request", { } id) => $"admin/requests/{id}",
         (ApprovalConflictCategory, "book_request", { } id) => $"admin/requests/{id}",
         _ => null
     };

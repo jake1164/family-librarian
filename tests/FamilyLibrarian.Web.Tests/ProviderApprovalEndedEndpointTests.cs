@@ -204,9 +204,13 @@ public sealed class ProviderApprovalEndedEndpointTests
             .Where(item => item.Category == NotificationCategories.ApprovalEnded).ToListAsync())).Single();
         StringAssert.Contains(note.Title, "waiting has paused");
         StringAssert.Contains(note.Detail, "Resume or cancel");
+        // The pause is told once. That it can be resumed again after it could not is news of its own.
         var sent = await scenario.Harness.ReadAsync(database => database.OutboundCommunications.AsNoTracking()
-            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert).ToListAsync());
-        Assert.AreEqual(note.Title, sent.Single().Subject);
+            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert)
+            .Select(item => item.Subject).ToListAsync());
+        Assert.HasCount(2, sent);
+        CollectionAssert.Contains(sent, note.Title);
+        Assert.IsTrue(sent.Any(subject => subject!.Contains("can be chosen again", StringComparison.Ordinal)));
 
         var resumed = await scenario.ApproveAsync("offer-2", "when-free", acknowledged: false);
 
@@ -293,6 +297,43 @@ public sealed class ProviderApprovalEndedEndpointTests
         }
 
         Assert.IsFalse(note.Detail!.Contains('\n', StringComparison.Ordinal), note.Detail);
+    }
+
+    [TestMethod]
+    [DataRow("awaiting-approval", "approve it")]
+    [DataRow("paused", "resume it")]
+    public async Task AdministratorsAreToldOnceWhenAWaitingCopyCanBeChosenAgain(string phase, string next)
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        ExternalProviderJobStatus Choices(string id, params ProviderApprovalAction[] actions)
+        {
+            var status = ApprovalScenario.Offering(id, "offer-1", scenario.Link, actions) with { Phase = phase };
+            // The real client reads an offer with no choices as no offer.
+            return actions.Length > 0
+                ? status
+                : status with { Interaction = status.Interaction! with { Approval = null } };
+        }
+
+        Task<List<string?>> ToldAsync() => scenario.Harness.ReadAsync(database => database.NotificationEvents.AsNoTracking()
+            .Where(item => item.Category == NotificationCategories.ApprovalAvailable).Select(item => item.Detail).ToListAsync());
+
+        // Choices that were there from the start are not news, and neither is losing them.
+        scenario.Client.StatusOverride = id => Choices(id, ApprovalScenario.Free);
+        await scenario.PollAsync();
+        scenario.Client.StatusOverride = id => Choices(id);
+        await scenario.PollAsync();
+        await scenario.PollAsync();
+        Assert.IsEmpty(await ToldAsync());
+
+        scenario.Client.StatusOverride = id => Choices(id, ApprovalScenario.Free);
+        await scenario.PollAsync();
+        await scenario.PollAsync();
+
+        StringAssert.Contains((await ToldAsync()).Single(), next);
+        Assert.AreEqual(1, await scenario.Harness.ReadAsync(database => database.OutboundCommunications
+            .CountAsync(item => item.Subject!.Contains("can be chosen again"))));
+        Assert.IsEmpty(scenario.Client.Approvals, "Nothing is approved by itself.");
     }
 
     [TestMethod]

@@ -352,6 +352,11 @@ public sealed class AcquisitionJobPollingService(
         if (status.State != ProviderAcquisitionJobLifecycleState.Completed)
         {
             var approvalPaused = IsPausedWait(status) && !ProviderJobPause.IsPaused(job.Phase);
+            var asksForChoice = status.State == ProviderAcquisitionJobLifecycleState.Waiting &&
+                status.Interaction?.Type == "approval" &&
+                status.Authorization?.State is null or ProviderAuthorizationState.None or ProviderAuthorizationState.Ended;
+            var choicesReturned = job.ChoicesWithheld && asksForChoice && status.Interaction?.Approval is { Actions.Count: > 0 };
+            job.RecordChoicesWithheld(asksForChoice && !(status.Interaction?.Approval is { Actions.Count: > 0 }));
             RecordPauseTransition(job, status, job.Phase);
             job.ApplyStatus(
                 status.State,
@@ -367,7 +372,7 @@ public sealed class AcquisitionJobPollingService(
                 status.Progress?.Message,
                 clock.UtcNow.AddSeconds(status.PollAfterSeconds ?? 2),
                 clock.UtcNow);
-            if (!approvalPaused)
+            if (!approvalPaused && !choicesReturned)
             {
                 await jobs.SaveChangesAsync(cancellationToken);
                 await attempts.SaveChangesAsync(cancellationToken);
@@ -378,7 +383,7 @@ public sealed class AcquisitionJobPollingService(
             {
                 await jobs.SaveChangesAsync(token);
                 await attempts.SaveChangesAsync(token);
-                await RecordApprovalPausedAsync(job, token);
+                await (approvalPaused ? RecordApprovalPausedAsync(job, token) : NotifyChoicesReturnedAsync(job, token));
             }, cancellationToken);
             return;
         }
@@ -469,6 +474,13 @@ public sealed class AcquisitionJobPollingService(
             (held ? " The ordinary copy of this format is still being held for your choice." : string.Empty),
             cancellationToken), cancellationToken);
     }
+
+    private Task NotifyChoicesReturnedAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken) =>
+        NotifyAdministratorsAsync(job, (service, title) => service.RecordApprovalAvailableAsync(
+            job.RequestId, title,
+            "The source could not offer this copy for a while, for example because the account was at its limit. Now it can. " +
+            $"Open the request to {(ProviderJobPause.IsPaused(job.Phase) ? "resume it" : "approve it")} or cancel it.",
+            cancellationToken), cancellationToken);
 
     /// <summary>
     /// Saves a change together with the alert about it. Each is told once, when the change is first seen, so a stop

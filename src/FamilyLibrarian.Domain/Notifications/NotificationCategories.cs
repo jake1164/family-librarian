@@ -78,6 +78,9 @@ public static class NotificationCategories
     /// <summary>An approval ended, or no longer applies, before anything downloaded (administrators only).</summary>
     public const string ApprovalEnded = "request.approval_ended";
 
+    /// <summary>A waiting copy that could not be approved or resumed for a while can be again. Administrators only.</summary>
+    public const string ApprovalAvailable = "request.approval_available";
+
     /// <summary>An approval was given while another copy of the same format was already downloading.</summary>
     public const string ApprovalConflict = "request.approval_conflict";
 
