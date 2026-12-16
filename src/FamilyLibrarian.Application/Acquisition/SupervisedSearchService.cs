@@ -462,8 +462,7 @@ public sealed class SupervisedSearchService(
                 option.AcquisitionTerms?.Cost?.Bytes,
                 option.AcquisitionTerms?.Cost?.ObservedAtUtc,
                 // Whether it may hold an ordinary download back. Uncertain results are listed all the same.
-                RestrictedCopyMatch.IsSure(option, requestedLanguage),
-                option.AcquisitionTerms?.RequiresVip ?? false))
+                RestrictedCopyMatch.IsSure(option, requestedLanguage)))
             .ToArray();
     }
 }
@@ -496,8 +495,7 @@ public sealed record SupervisedCandidate(
     string? CostSummary,
     long? CostBytes,
     DateTimeOffset? CostObservedAtUtc = null,
-    bool? SureMatch = null,
-    bool RequiresVip = false);
+    bool? SureMatch = null);
 
 public sealed record SupervisedSearchOverview(bool Available, IReadOnlyList<SupervisedFormatOverview> Formats);
 

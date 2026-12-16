@@ -24,13 +24,11 @@ The database is upgraded, so back it up first.
   whether your current browser is trusted. A VPN or proxy that reaches Family
   Librarian from a local address counts as local.
 - **VIP status on source accounts.** When a source reports it, the account
-  information shows whether the account is VIP and when that ends. Deciding
-  whether a release that needs VIP can be downloaded stays with the source.
+  information shows whether the account is VIP and when that ends.
 - **Copies that need your approval show what can be downloaded.** Each copy is
   marked "Downloadable" or "Not downloadable yet", downloadable ones are listed
   first, and copies blocked by the source's policy are listed openly below them.
-  On a VIP account, VIP copies are listed before
-  those. One button does the rest: **Download**, or **Download when available**. It
+  One button does the rest: **Download**, or **Download when available**. It
   asks the source and approves only a choice that cannot count against the
   account, so no separate review and tick is needed. A choice that counts still
   waits on the copy's card.

@@ -93,7 +93,6 @@ internal static class SupervisedSearchEndpoints
             candidate.Availability ?? nameof(ProviderCandidateAvailability.Unknown),
             links.Text(id, candidate.Reason, ProviderBrowserLinks.WithheldText), candidate.CostState,
             links.Text(id, candidate.CostSummary, ProviderBrowserLinks.WithheldText), candidate.CostBytes,
-            candidate.InspectionUri is not null && links.IsRestricted(id), candidate.CostObservedAtUtc,
-            candidate.RequiresVip);
+            candidate.InspectionUri is not null && links.IsRestricted(id), candidate.CostObservedAtUtc);
     }
 }

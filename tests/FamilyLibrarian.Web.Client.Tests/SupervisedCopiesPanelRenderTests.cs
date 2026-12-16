@@ -149,17 +149,15 @@ public sealed class SupervisedCopiesPanelRenderTests
     }
 
     [TestMethod]
-    public async Task CopiesAreListedVipFirstThenDownloadableThenTheRest()
+    public async Task DownloadableCopiesAreListedFirst()
     {
         var html = await RenderAsync(Response(
             Candidate("Waiting copy", requiresApproval: true, availability: "Conditional", cost: null),
-            Candidate("Open copy", requiresApproval: true, availability: "Conditional", cost: null) with { CostState = "None" },
-            Candidate("Members copy", requiresApproval: true, availability: "Conditional", cost: null) with { RequiresVip = true }));
+            Candidate("Open copy", requiresApproval: true, availability: "Conditional", cost: null) with { CostState = "None" }));
 
-        var members = html.IndexOf("Members copy", StringComparison.Ordinal);
         var open = html.IndexOf("Open copy", StringComparison.Ordinal);
         var waiting = html.IndexOf("Waiting copy", StringComparison.Ordinal);
-        Assert.IsTrue(members >= 0 && members < open && open < waiting);
+        Assert.IsTrue(open >= 0 && open < waiting);
     }
 
     [TestMethod]

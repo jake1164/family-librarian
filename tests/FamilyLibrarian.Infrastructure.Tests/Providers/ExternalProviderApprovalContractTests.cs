@@ -367,14 +367,6 @@ public sealed class ExternalProviderApprovalContractTests
             expected, ExternalProviderClient.ParseCandidateAcquisition(JsonNode.Parse(json))!.RequiresApproval);
 
     [TestMethod]
-    [DataRow("""{"requiresVip":true}""", true)]
-    [DataRow("""{"requiresVip":"true"}""", false)]
-    [DataRow("{}", false)]
-    public void AReleaseIsAVipOneOnlyWhenTheSourceSaysExactlyThat(string json, bool expected) =>
-        Assert.AreEqual(
-            expected, ExternalProviderClient.ParseCandidateAcquisition(JsonNode.Parse(json))!.RequiresVip);
-
-    [TestMethod]
     public void ACandidateWithoutAnAcquisitionObjectIsUnchanged() =>
         Assert.IsNull(ExternalProviderClient.ParseCandidateAcquisition(null));
 

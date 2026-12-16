@@ -99,10 +99,8 @@
 
                             var alternatives = ProviderCopyRules.Alternatives(Copies, format.RequestFormatId);
                             var chosen = permitted.Where(candidate => ChosenCopy(format, source, candidate) is not null).ToArray();
-                            // VIP copies lead (a source permits one only while the account is VIP), then the ones marked
-                            // downloadable; otherwise the source's own order stands.
-                            var others = permitted.Except(chosen)
-                                .OrderByDescending(candidate => candidate.RequiresVip).ThenByDescending(IsDownloadable).ToArray();
+                            // The ones marked downloadable lead; otherwise the source's own order stands.
+                            var others = permitted.Except(chosen).OrderByDescending(IsDownloadable).ToArray();
 
                             @foreach (var candidate in chosen)
                             {

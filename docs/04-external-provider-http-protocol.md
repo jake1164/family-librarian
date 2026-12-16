@@ -972,7 +972,6 @@ API key can call these routes.
 | `availability` | `available`, `conditional`, `blocked` or `unknown`. Anything else reads as `unknown`. |
 | `reason` | Plain text, up to 300 characters. |
 | `cost` | `state` is `none`, `incurred` or `unknown`; anything else, and an unreadable cost, reads as `unknown`, never as free. `summary` is plain text up to 300 characters; `bytes` is optional. |
-| `requiresVip` | `true` when this release needs a VIP account. Optional. Family Librarian only uses it to list such copies first among those that are not `blocked`; enforcing it stays with you. |
 
 ### Job
 
@@ -1194,8 +1193,8 @@ described below; text containing `://`, `@` or `www.` is withheld.
 **VIP standing: `facts.vip`** (optional). `{ "active": true, "until": "2027-01-31T00:00:00Z" }`:
 `active` is a boolean judged when you answer, and `until` may be omitted. Omit the
 whole object when you do not know. Family Librarian shows it with the other
-account facts and decides nothing from it. When a release needs VIP, say so in
-that release's blocked reason and enforce it at approval and submission.
+account facts and decides nothing from it. Report what a release costs this
+account in its `cost`, whatever its VIP standing.
 
 **The home connection: `facts.homeAddress`** (optional). One public IPv4 or IPv6
 address in its usual form, for the account's own connection to the source when it

@@ -46,5 +46,4 @@ public sealed record SupervisedCandidateResponse(
     string? CostSummary,
     long? CostBytes,
     bool InspectionRestricted = false,
-    DateTimeOffset? CostObservedAtUtc = null,
-    bool RequiresVip = false);
+    DateTimeOffset? CostObservedAtUtc = null);
