@@ -13,9 +13,27 @@
     else if (loaded)
     {
         <MudText Typo="Typo.body2" Class="mt-2">
-            Restricted sources open only for administrators on these browser networks. An empty list keeps their links closed.
+            Restricted sources open only for administrators using a trusted browser connection.
         </MudText>
-        <MudTextField T="string" Label="Trusted IPv4 and IPv6 networks" Lines="3" MaxLength="2048"
+        @if (browser is not null)
+        {
+            <MudAlert Severity="@(browser.Trusted ? Severity.Success : Severity.Warning)" Dense="true" Class="my-2" data-browser-status>
+                @BrowserStatus
+            </MudAlert>
+        }
+        <MudSwitch T="bool" Label="Trust my home connection automatically" Value="trustHome" ValueChanged="SaveHomeConnectionAsync"
+                   Disabled="@busy" />
+        <MudText Typo="Typo.caption" Class="d-block">
+            Trusts browsers on the local network, and browsers reaching Family Librarian from a home address below. A local
+            browser using a VPN still counts as local. Leave this off if outside visitors can appear to Family Librarian with
+            a local address.
+        </MudText>
+        <MudText Typo="Typo.body2" Class="mt-1" data-home-addresses>
+            @(homes.Count == 0
+                ? "No source reports a home address now."
+                : "Reported home address: " + string.Join("; ", homes.Select(home => $"{home.Address} (from {home.Source})")) + ". Check that this is your home connection.")
+        </MudText>
+        <MudTextField T="string" Label="Additional trusted IPv4 and IPv6 networks" Lines="3" MaxLength="2048"
                       HelperText="Enter one CIDR network per line." @bind-Value="networks" Immediate="true" Disabled="@busy" />
         <MudButton Variant="Variant.Outlined" Class="my-2" Disabled="@busy" OnClick="SaveNetworksAsync">
             Save trusted networks
@@ -43,6 +61,9 @@
 
     private readonly Dictionary<Guid, RuleDraft> drafts = [];
     private string networks = string.Empty;
+    private bool trustHome;
+    private ProviderBrowserStatusResponse? browser;
+    private IReadOnlyList<ProviderHomeAddressResponse> homes = [];
     private bool busy;
     private bool loadFailed;
     private bool loaded;
@@ -58,6 +79,7 @@
             loadFailed = settings is null;
             if (settings is null) return;
             networks = settings.Networks;
+            ShowStatus(settings);
             drafts.Clear();
             foreach (var rule in settings.Rules)
                 drafts[rule.RegistrationId] = new RuleDraft { Restricted = rule.Restricted, InspectionBase = rule.InspectionBase };
@@ -72,6 +94,37 @@
             busy = false;
         }
     }
+
+    private void ShowStatus(ProviderBrowserLinkRulesResponse settings)
+    {
+        trustHome = settings.TrustHomeConnection;
+        browser = settings.Browser;
+        homes = settings.HomeAddresses ?? [];
+    }
+
+    private string BrowserStatus => browser switch
+    {
+        { Reason: "ListedNetwork" } => $"This browser ({browser.Address}) is trusted: it is on a saved network.",
+        { Reason: "LocalNetwork" } => $"This browser ({browser.Address}) is trusted: it is on the local network.",
+        { Reason: "HomeAddress" } => $"This browser ({browser.Address}) is trusted: it uses your home address.",
+        { Reason: "NotTrusted" } => $"This browser ({browser.Address}) is not trusted.",
+        _ => "This browser's address cannot be determined, so it is not trusted. Behind a reverse proxy, the server must be told to trust that proxy."
+    };
+
+    // Only what the server decides is read again, so unsaved text in the fields is left alone.
+    private async Task RefreshStatusAsync()
+    {
+        try
+        {
+            if (await Api.GetBrowserLinkRulesAsync() is { } settings) ShowStatus(settings);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException)
+        {
+            browser = null;
+        }
+    }
+
+    private Task SaveHomeConnectionAsync(bool trusted) => SaveAsync(() => Api.SaveHomeConnectionAsync(trusted));
 
     private RuleDraft GetDraft(Guid id)
     {
@@ -91,7 +144,11 @@
         try
         {
             var error = await save();
-            if (error is null) Snackbar.Saved("Browser link settings saved.");
+            if (error is null)
+            {
+                Snackbar.Saved("Browser link settings saved.");
+                await RefreshStatusAsync();
+            }
             else Snackbar.Failed(error);
         }
         catch (HttpRequestException)

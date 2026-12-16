@@ -4,8 +4,20 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ## [Unreleased]
 
+The database is upgraded, so back it up first.
+
 ### Changes
 
+- **Trust your home connection for source links.** Under the browser link
+  settings, an administrator can turn on **Trust my home connection
+  automatically**: browsers on the local network, or coming from the home
+  address a source reports, may then open restricted source links without a
+  typed network list. It is off until you turn it on, and the settings say
+  whether your current browser is trusted. A VPN or proxy that reaches Family
+  Librarian from a local address counts as local.
+- **VIP status on source accounts.** When a source reports it, the account
+  information shows whether the account is VIP and when that ends. Deciding
+  whether a release that needs VIP can be downloaded stays with the source.
 - **Copies that need your approval show what can be downloaded.** Each copy is
   marked "Downloadable" or "Not downloadable yet", downloadable ones are listed
   first, and copies blocked by the source's policy are listed openly below them.

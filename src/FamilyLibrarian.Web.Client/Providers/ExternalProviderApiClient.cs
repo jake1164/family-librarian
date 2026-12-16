@@ -16,6 +16,9 @@ public sealed class ExternalProviderApiClient(HttpClient httpClient, Antiforgery
     public Task<string?> SaveBrowserNetworksAsync(string networks) =>
         SaveBrowserLinkSettingsAsync($"{ProvidersPath}/browser-links/networks", new ProviderBrowserNetworksRequest(networks));
 
+    public Task<string?> SaveHomeConnectionAsync(bool trusted) =>
+        SaveBrowserLinkSettingsAsync($"{ProvidersPath}/browser-links/home-connection", new ProviderHomeConnectionRequest(trusted));
+
     public Task<string?> SaveBrowserLinkRuleAsync(ProviderBrowserLinkRule rule) =>
         SaveBrowserLinkSettingsAsync($"{ProvidersPath}/browser-links/{rule.RegistrationId:D}", rule);
 

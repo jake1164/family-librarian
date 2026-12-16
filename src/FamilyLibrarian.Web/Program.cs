@@ -40,6 +40,7 @@ builder.Services.ConfigureDbContext<AppDbContext>((services, options) =>
         new LiveUpdatesTransactionInterceptor(buffer, publisher));
 });
 builder.Services.AddScoped<SystemReadinessService>();
+builder.Services.AddScoped<ProviderBrowserTrust>();
 builder.Services.AddScoped<ProviderBrowserLinks>();
 builder.Services.AddSingleton<AvailabilityRunCoordinator>();
 builder.Services.AddHostedService<AvailabilityRunHostedService>();

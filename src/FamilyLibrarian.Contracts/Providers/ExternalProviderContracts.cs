@@ -70,4 +70,19 @@ public sealed record ProviderBrowserNetworksRequest(string? Networks);
 
 public sealed record ProviderBrowserLinkRule(Guid RegistrationId, bool Restricted, string? InspectionBase);
 
-public sealed record ProviderBrowserLinkRulesResponse(string Networks, IReadOnlyList<ProviderBrowserLinkRule> Rules);
+public sealed record ProviderHomeConnectionRequest(bool Trusted);
+
+/// <param name="Address">The address Family Librarian sees this browser coming from, when it can tell.</param>
+/// <param name="Reason">
+/// <c>ListedNetwork</c>, <c>LocalNetwork</c> or <c>HomeAddress</c> (trusted); <c>NotTrusted</c> or <c>Undetermined</c>.
+/// </param>
+public sealed record ProviderBrowserStatusResponse(bool Trusted, string? Address, string Reason);
+
+public sealed record ProviderHomeAddressResponse(string Source, string Address);
+
+public sealed record ProviderBrowserLinkRulesResponse(
+    string Networks,
+    IReadOnlyList<ProviderBrowserLinkRule> Rules,
+    bool TrustHomeConnection = false,
+    ProviderBrowserStatusResponse? Browser = null,
+    IReadOnlyList<ProviderHomeAddressResponse>? HomeAddresses = null);

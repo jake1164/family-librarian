@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 namespace FamilyLibrarian.Web.Endpoints;
 
 /// <summary>Request-local projection of browser-link settings. The opening route loads them afresh.</summary>
-internal sealed class ProviderBrowserLinks(AppDbContext database, IProviderRegistry builtIn, IHttpContextAccessor accessor)
+internal sealed class ProviderBrowserLinks(
+    AppDbContext database, IProviderRegistry builtIn, IHttpContextAccessor accessor, ProviderBrowserTrust browserTrust)
 {
     internal const string Unavailable = "External provider access is restricted to trusted networks to protect your account.";
     internal const string WithheldText = "See the request in Family Librarian for source details.";
@@ -31,10 +32,7 @@ internal sealed class ProviderBrowserLinks(AppDbContext database, IProviderRegis
         context.Response.Headers.CacheControl = "no-store";
         if (!entries.Any(entry => entry.Restricted)) return;
 
-        var raw = await database.ProviderBrowserNetworks.Select(settings => settings.Networks)
-            .SingleOrDefaultAsync(cancellationToken);
-        trusted = ProviderBrowserNetwork.TryParseNetworks(raw, out var ranges) &&
-                  ProviderBrowserNetwork.IsTrusted(context, ranges);
+        trusted = (await browserTrust.EvaluateAsync(context, cancellationToken)).Trusted;
     }
 
     internal bool IsRestricted(string providerId) =>

@@ -18,7 +18,7 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("identity")
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -6159,6 +6159,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(2048)")
                         .HasColumnName("networks");
 
+                    b.Property<bool>("TrustHomeConnection")
+                        .HasColumnType("boolean")
+                        .HasColumnName("trust_home_connection");
+
                     b.HasKey("Id");
 
                     b.ToTable("browser_network_settings", "providers");
@@ -6167,7 +6171,8 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         new
                         {
                             Id = 1,
-                            Networks = ""
+                            Networks = "",
+                            TrustHomeConnection = false
                         });
                 });
 

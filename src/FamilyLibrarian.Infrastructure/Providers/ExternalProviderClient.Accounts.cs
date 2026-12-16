@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FamilyLibrarian.Application.Providers;
@@ -150,7 +152,35 @@ public sealed partial class ExternalProviderClient
             warnings,
             warningsNotShown,
             warningsVerified,
-            ReadTime(obligations?["observedAt"]));
+            ReadTime(obligations?["observedAt"]),
+            ReadPublicAddress(facts["homeAddress"]),
+            ReadVip(facts["vip"]));
+    }
+
+    private static ProviderAccountVip? ReadVip(JsonNode? node) =>
+        node is JsonObject vip && ReadFlag(vip["active"]) is { } active
+            ? new ProviderAccountVip(active, ReadTime(vip["until"]))
+            : null;
+
+    /// <summary>One public IP address written in its usual form, or nothing. It can open links, so it is read strictly.</summary>
+    private static string? ReadPublicAddress(JsonNode? node)
+    {
+        if (ReadText(node) is not { } text || !IPAddress.TryParse(text, out var address) ||
+            !string.Equals(address.ToString(), text, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var bytes = address.GetAddressBytes();
+        var isPublic = address.AddressFamily == AddressFamily.InterNetwork
+            ? bytes[0] is > 0 and < 224 and not 10 and not 127 &&
+              !(bytes[0] == 100 && bytes[1] is >= 64 and < 128) &&
+              !(bytes[0] == 169 && bytes[1] == 254) &&
+              !(bytes[0] == 172 && bytes[1] is >= 16 and < 32) &&
+              !(bytes[0] == 192 && bytes[1] == 168)
+            // Global unicast only.
+            : (bytes[0] & 0xE0) == 0x20;
+        return isPublic ? address.ToString() : null;
     }
 
     private static ProviderAccountWarning? ReadAccountWarning(JsonNode? node)

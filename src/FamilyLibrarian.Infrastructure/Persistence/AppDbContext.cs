@@ -1143,6 +1143,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.HasKey(settings => settings.Id);
             entity.Property(settings => settings.Id).HasColumnName("id").ValueGeneratedNever();
             entity.Property(settings => settings.Networks).HasColumnName("networks").HasMaxLength(2_048);
+            entity.Property(settings => settings.TrustHomeConnection).HasColumnName("trust_home_connection");
             entity.HasData(new ProviderBrowserNetworkSettings());
         });
 

@@ -1178,8 +1178,24 @@ for the count's timestamp. Family Librarian displays the provider's warning
 when one is available.
 
 A missing or invalid value is shown as unknown, never zero. Other keys are
-ignored. Never send usernames, credentials or addresses; text containing `://`,
-`@` or `www.` is withheld.
+ignored. Never send usernames, credentials or addresses, except `homeAddress` as
+described below; text containing `://`, `@` or `www.` is withheld.
+
+**VIP standing: `facts.vip`** (optional). `{ "active": true, "until": "2027-01-31T00:00:00Z" }`:
+`active` is a boolean judged when you answer, and `until` may be omitted. Omit the
+whole object when you do not know. Family Librarian shows it with the other
+account facts and decides nothing from it. When a release needs VIP, say so in
+that release's blocked reason and enforce it at approval and submission.
+
+**The home connection: `facts.homeAddress`** (optional). One public IPv4 or IPv6
+address in its usual form, for the account's own connection to the source when it
+goes out over the home internet connection. Omit it for a proxied or VPN
+connection and whenever you cannot tell. Family Librarian shows it only in its
+browser link settings and uses it only when an administrator has turned on
+**Trust my home connection automatically**: a browser reaching Family Librarian
+from that address may then open restricted source links. A private, shared or
+malformed address is ignored. It is read like other facts, only for a `current`
+or `stale` observation.
 
 **Beside an approval: `accountId` on the job status.** A job status (§8, §8c,
 including the answers to approve and check) may carry an

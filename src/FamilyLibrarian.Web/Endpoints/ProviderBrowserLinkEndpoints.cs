@@ -19,6 +19,7 @@ internal static class ProviderBrowserLinkEndpoints
             .AddEndpointFilter<AntiforgeryEndpointFilter>();
         settings.MapGet("", GetSettingsAsync);
         settings.MapPut("/networks", SaveNetworksAsync);
+        settings.MapPut("/home-connection", SaveHomeConnectionAsync);
         settings.MapPut("/{registrationId:guid}", SaveRuleAsync);
         app.MapGet(OpeningPath, OpenAsync).RequireAuthorization("Admin");
     }
@@ -29,13 +30,32 @@ internal static class ProviderBrowserLinkEndpoints
     internal static string SupervisedPath(Guid requestId, Guid formatId, Guid registrationId, string reference) =>
         $"api/v1/admin/requests/{requestId:D}/source-record?formatId={formatId:D}&registrationId={registrationId:D}&reference={Uri.EscapeDataString(reference)}";
 
-    private static async Task<IResult> GetSettingsAsync(AppDbContext database, HttpContext context, CancellationToken ct)
+    private static async Task<IResult> GetSettingsAsync(
+        AppDbContext database, ProviderBrowserTrust trust, HttpContext context, CancellationToken ct)
     {
         context.Response.Headers.CacheControl = "no-store";
-        var networks = await database.ProviderBrowserNetworks.Select(row => row.Networks).SingleAsync(ct);
+        var saved = await database.ProviderBrowserNetworks.AsNoTracking().SingleAsync(ct);
         var rules = await database.ProviderBrowserLinks.OrderBy(row => row.RegistrationId)
             .Select(row => new ProviderBrowserLinkRule(row.RegistrationId, row.Restricted, row.InspectionBase)).ToArrayAsync(ct);
-        return Results.Ok(new ProviderBrowserLinkRulesResponse(networks, rules));
+        var browser = await trust.EvaluateAsync(context, ct);
+        var homes = await trust.HomeConnectionsAsync(ct);
+        return Results.Ok(new ProviderBrowserLinkRulesResponse(
+            saved.Networks, rules, saved.TrustHomeConnection,
+            new(browser.Trusted, browser.Address?.ToString(), browser.Reason.ToString()),
+            [.. homes.Select(home => new ProviderHomeAddressResponse(home.Source, home.Address.ToString()))]));
+    }
+
+    private static async Task<IResult> SaveHomeConnectionAsync(
+        ProviderHomeConnectionRequest request, AppDbContext database, IAuditWriter audit,
+        HttpContext context, CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var row = await database.ProviderBrowserNetworks.SingleAsync(ct);
+        row.TrustHomeConnection = request.Trusted;
+        await audit.WriteAsync(AuditActions.ProviderBrowserHomeConnectionChanged, AuditSubjectTypes.ExternalProvider,
+            "browser-home-connection", new { request.Trusted }, ct);
+        await database.SaveChangesAsync(ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> SaveNetworksAsync(

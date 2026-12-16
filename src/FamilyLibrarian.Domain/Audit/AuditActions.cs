@@ -117,6 +117,7 @@ public static class AuditActions
     public const string ExternalProviderTested = "external_provider.tested";
     public const string ExternalProviderRemoved = "external_provider.removed";
     public const string ProviderBrowserNetworksChanged = "provider.browser_networks_changed";
+    public const string ProviderBrowserHomeConnectionChanged = "provider.browser_home_connection_changed";
     public const string ProviderBrowserLinkRuleChanged = "provider.browser_link_rule_changed";
     public const string ExternalProviderRecheckScheduleChanged = "external_provider.recheck_schedule_changed";
     public const string ExternalProviderAutomaticAttemptLimitChanged = "external_provider.automatic_attempt_limit_changed";
