@@ -164,29 +164,54 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
     /// Approves a wrong-copy report: the delivered copy is removed from the library and the book goes back in the queue. A refusal
     /// (the library will not confirm it can remove the copy) comes back with its reason, and nothing has changed.
     /// </summary>
-    public async Task<AdminRequestActionOutcome> ApproveReplacementAsync(Guid requestId, CancellationToken cancellationToken = default)
+    public async Task<AdminRequestActionOutcome> ApproveReplacementAsync(
+        Guid requestId, bool removedByHand = false, CancellationToken cancellationToken = default)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"api/v1/admin/requests/{requestId}/approve-replacement");
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, $"api/v1/admin/requests/{requestId}/approve-replacement?removedByHand={removedByHand}");
         await antiforgery.AttachAsync(request, cancellationToken);
         using var response = await httpClient.SendAsync(request, cancellationToken);
-        return response.IsSuccessStatusCode
-            ? new AdminRequestActionOutcome(true, null, null)
-            : new AdminRequestActionOutcome(false, null, await ReadErrorAsync(response, cancellationToken));
+        return await ReadRemovalOutcomeAsync(response, cancellationToken);
     }
 
     /// <summary>Removes delivered formats of a request that were the wrong book and looks for them again.</summary>
     public async Task<AdminRequestActionOutcome> ReplaceCopyAsync(
-        Guid requestId, IReadOnlyList<Guid> formatIds, CancellationToken cancellationToken = default)
+        Guid requestId, IReadOnlyList<Guid> formatIds, bool removedByHand = false, CancellationToken cancellationToken = default)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"api/v1/admin/requests/{requestId}/replace-copy")
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, $"api/v1/admin/requests/{requestId}/replace-copy?removedByHand={removedByHand}")
         {
             Content = JsonContent.Create(new ReplaceWrongCopyRequest(formatIds))
         };
         await antiforgery.AttachAsync(request, cancellationToken);
         using var response = await httpClient.SendAsync(request, cancellationToken);
-        return response.IsSuccessStatusCode
-            ? new AdminRequestActionOutcome(true, null, null)
-            : new AdminRequestActionOutcome(false, null, await ReadErrorAsync(response, cancellationToken));
+        return await ReadRemovalOutcomeAsync(response, cancellationToken);
+    }
+
+    private static async Task<AdminRequestActionOutcome> ReadRemovalOutcomeAsync(
+        HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode) return new AdminRequestActionOutcome(true, null, null);
+
+        // Buffered first: the body is read once for the flag and once for the reason.
+        await response.Content.LoadIntoBufferAsync(cancellationToken);
+        var canConfirmRemoved = false;
+        try
+        {
+            using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            canConfirmRemoved = body.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                body.RootElement.TryGetProperty("canConfirmRemoved", out var flag) &&
+                flag.ValueKind == System.Text.Json.JsonValueKind.True;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Not a problem document; there is only the reason to show.
+        }
+
+        return new AdminRequestActionOutcome(false, null, await ReadErrorAsync(response, cancellationToken))
+        {
+            CanConfirmRemoved = canConfirmRemoved
+        };
     }
 
     /// <summary>Delivered copies of a book that belong to other people's requests; empty when it cannot be read.</summary>
@@ -360,7 +385,11 @@ public sealed class AdminRequestsApiClient(HttpClient httpClient, AntiforgeryTok
 public sealed record AdminRequestActionOutcome(
     bool Succeeded,
     AdminBookRequestResponse? Request,
-    string? Error);
+    string? Error)
+{
+    /// <summary>A copy could not be removed; the administrator may remove it by hand and carry on.</summary>
+    public bool CanConfirmRemoved { get; init; }
+}
 
 public sealed record WithdrawalRetryOutcome(bool Succeeded, string? Error);
 

@@ -44,6 +44,8 @@ The database is upgraded, so back it up first.
 
 ### Fixes
 
+- **A wrong copy the library will not delete no longer stops the replacement.**
+  Delete it in your library, then choose **I've removed it - continue**.
 - After a delivered copy was removed, the request no longer says a file was
   removed "before delivery". It shows what happens next.
 - **Buttons missing after a replacement.** A format that was back to being looked

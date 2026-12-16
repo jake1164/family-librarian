@@ -895,6 +895,26 @@ public sealed class LibraryUpgradeReplacementTests
     }
 
     [TestMethod]
+    public async Task ACopyTheLibraryWillNotDeleteIsCarriedPastOnceTheAdministratorSaysItIsGone()
+    {
+        await using var a = await ArrangeAsync(RequestMediaType.Ebook, withDeleteAccount: false, acquiring: false);
+        var reportId = await ReportWrongCopyAsync(a, RequestMediaType.Ebook);
+        var refused = await a.Admin.PostAsync($"/api/v1/admin/requests/{reportId}/approve-replacement", content: null);
+        using var problem = System.Text.Json.JsonDocument.Parse(await refused.Content.ReadAsStringAsync());
+        Assert.IsTrue(problem.RootElement.GetProperty("canConfirmRemoved").GetBoolean(), "The page offers to carry on.");
+
+        var response = await a.Admin.PostAsync(
+            $"/api/v1/admin/requests/{reportId}/approve-replacement?removedByHand=true", content: null);
+
+        Assert.AreEqual(System.Net.HttpStatusCode.NoContent, response.StatusCode, await response.Content.ReadAsStringAsync());
+        var old = await a.WithDb(db => db.MediaAssets.AsNoTracking().SingleAsync(x => x.Id == a.OldAssetId));
+        Assert.AreEqual(MediaAssetStorageState.Destroyed, old.StorageState);
+        Assert.IsNotNull(old.RuledOutAtUtc);
+        Assert.AreEqual(RequestStatus.PendingAcquisition,
+            (await a.WithDb(db => db.BookRequests.AsNoTracking().SingleAsync(r => r.Id == a.RequestId))).Status);
+    }
+
+    [TestMethod]
     public async Task IfTheLibraryCredentialCannotDeleteTheApprovalIsRefusedAndNothingChanges()
     {
         await using var a = await ArrangeAsync(RequestMediaType.Ebook, withDeleteAccount: false, acquiring: false);

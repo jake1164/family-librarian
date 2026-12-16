@@ -171,10 +171,26 @@
                                            Disabled="@(isBusy || wrongFormats.Count == 0)" OnClick="ReplaceWrongCopyAsync">
                                     Remove and search again
                                 </MudButton>
-                                <MudButton Variant="Variant.Text" Disabled="@isBusy" OnClick="@(() => replacingCopy = false)">Cancel</MudButton>
+                                <MudButton Variant="Variant.Text" Disabled="@isBusy" OnClick="CancelWrongCopy">Cancel</MudButton>
                             </MudStack>
                         </MudAlert>
                     }
+                }
+                @if (continueRemoved is { } carryOn)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="request-removed-by-hand">
+                        The library would not remove the copy; the reason is at the top of this page.
+                        <div class="mt-2">
+                            Delete the wrong copy in your library yourself, then continue. Family Librarian does not check
+                            this: if the copy is still there, you can end up with both.
+                        </div>
+                        <div class="mt-2">
+                            <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="@isBusy"
+                                       Class="request-removed-continue" OnClick="carryOn">
+                                I've removed it — continue
+                            </MudButton>
+                        </div>
+                    </MudAlert>
                 }
                 @if (request.Request.RequiresManualFulfillment)
                 {
@@ -852,13 +868,20 @@
         }
     }
 
-    private async Task ApproveReplacementAsync()
+    // Set when the library would not remove a copy: what to run again once it has been deleted by hand.
+    private Func<Task>? continueRemoved;
+
+    private Task ApproveReplacementAsync() => ApproveReplacementAsync(removedByHand: false);
+
+    private async Task ApproveReplacementAsync(bool removedByHand)
     {
         isBusy = true;
         errorMessage = null;
+        continueRemoved = null;
         try
         {
-            var outcome = await Requests.ApproveReplacementAsync(RequestId);
+            var outcome = await Requests.ApproveReplacementAsync(RequestId, removedByHand);
+            if (outcome.CanConfirmRemoved) continueRemoved = () => ApproveReplacementAsync(removedByHand: true);
             if (outcome.Succeeded)
             {
                 Snackbar.Add("The wrong copy was removed and the book is back in the queue.", Severity.Success);
@@ -893,19 +916,30 @@
         if (DeliveredFormats is [var only]) wrongFormats.Add(only.FormatId);
     }
 
+    private void CancelWrongCopy()
+    {
+        replacingCopy = false;
+        continueRemoved = null;
+    }
+
     private void ChooseWrongFormat(Guid formatId, bool chosen)
     {
+        continueRemoved = null;
         if (chosen) wrongFormats.Add(formatId);
         else wrongFormats.Remove(formatId);
     }
 
-    private async Task ReplaceWrongCopyAsync()
+    private Task ReplaceWrongCopyAsync() => ReplaceWrongCopyAsync(removedByHand: false);
+
+    private async Task ReplaceWrongCopyAsync(bool removedByHand)
     {
         isBusy = true;
         errorMessage = null;
+        continueRemoved = null;
         try
         {
-            var outcome = await Requests.ReplaceCopyAsync(RequestId, [.. wrongFormats]);
+            var outcome = await Requests.ReplaceCopyAsync(RequestId, [.. wrongFormats], removedByHand);
+            if (outcome.CanConfirmRemoved) continueRemoved = () => ReplaceWrongCopyAsync(removedByHand: true);
             if (outcome.Succeeded)
             {
                 replacingCopy = false;

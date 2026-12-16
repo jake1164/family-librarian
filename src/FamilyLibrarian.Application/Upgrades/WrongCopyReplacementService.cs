@@ -17,7 +17,8 @@ namespace FamilyLibrarian.Application.Upgrades;
 /// </summary>
 /// <remarks>
 /// The old copy is removed first, at approval, by owner decision. If the library will not confirm it can remove it, nothing is changed and
-/// the administrator is told why, so a refusal never leaves a half-replaced book. The report itself is closed, not requeued: a
+/// the administrator is told why, so a refusal never leaves a half-replaced book. The administrator may then delete the copy in the
+/// library and say so, which carries on without that confirmation. The report itself is closed, not requeued: a
 /// specific-version request can never enter automatic acquisition.
 /// </remarks>
 public sealed class WrongCopyReplacementService(
@@ -32,7 +33,11 @@ public sealed class WrongCopyReplacementService(
     NotificationService notifications,
     SupervisedSearchService? discovery = null)
 {
-    public async Task<LibraryUpgradeAdminResult> ApproveAsync(Guid reportRequestId, CancellationToken cancellationToken)
+    public Task<LibraryUpgradeAdminResult> ApproveAsync(Guid reportRequestId, CancellationToken cancellationToken) =>
+        ApproveAsync(reportRequestId, removedByHand: false, cancellationToken);
+
+    public async Task<LibraryUpgradeAdminResult> ApproveAsync(
+        Guid reportRequestId, bool removedByHand, CancellationToken cancellationToken)
     {
         if (currentUser.UserId is not { } adminId || !administrator.IsAdministrator) return LibraryUpgradeAdminResult.ForbiddenResult();
         var report = await requests.FindRequestForAdminAsync(reportRequestId, cancellationToken);
@@ -51,7 +56,7 @@ public sealed class WrongCopyReplacementService(
         if (copies.Count == 0)
             return LibraryUpgradeAdminResult.Invalid("No delivered copy of this book is on record, so there is nothing to replace.");
 
-        if (await RemoveAsync(copies, reportRequestId, adminId, cancellationToken) is { } refusal) return refusal;
+        if (await RemoveAsync(copies, reportRequestId, adminId, removedByHand, cancellationToken) is { } refusal) return refusal;
 
         var now = clock.UtcNow;
         var reporters = report.Participants.Select(participant => participant.UserId).ToArray();
@@ -67,8 +72,12 @@ public sealed class WrongCopyReplacementService(
     /// An administrator's own finding on someone's request: the chosen delivered formats are removed and looked for again,
     /// on that request, without a separate report.
     /// </summary>
+    public Task<LibraryUpgradeAdminResult> ReplaceForRequestAsync(
+        Guid requestId, IReadOnlyCollection<Guid> requestFormatIds, CancellationToken cancellationToken) =>
+        ReplaceForRequestAsync(requestId, requestFormatIds, removedByHand: false, cancellationToken);
+
     public async Task<LibraryUpgradeAdminResult> ReplaceForRequestAsync(
-        Guid requestId, IReadOnlyCollection<Guid> requestFormatIds, CancellationToken cancellationToken)
+        Guid requestId, IReadOnlyCollection<Guid> requestFormatIds, bool removedByHand, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(requestFormatIds);
         if (currentUser.UserId is not { } adminId || !administrator.IsAdministrator) return LibraryUpgradeAdminResult.ForbiddenResult();
@@ -91,7 +100,7 @@ public sealed class WrongCopyReplacementService(
             copies.Add((copy, asset));
         }
 
-        if (await RemoveAsync(copies, requestId, adminId, cancellationToken) is { } refusal) return refusal;
+        if (await RemoveAsync(copies, requestId, adminId, removedByHand, cancellationToken) is { } refusal) return refusal;
 
         var now = clock.UtcNow;
         var told = await ReopenAsync(copies, adminId, now, cancellationToken);
@@ -129,22 +138,26 @@ public sealed class WrongCopyReplacementService(
         return found;
     }
 
-    // Every copy must be removable before any is removed.
+    // Every copy must be removable before any is removed, unless the administrator has removed what could not be.
     private async Task<LibraryUpgradeAdminResult?> RemoveAsync(
         IReadOnlyList<(DeliveredCopy Copy, MediaAsset Asset)> copies, Guid sourceRequestId, Guid adminId,
-        CancellationToken cancellationToken)
+        bool removedByHand, CancellationToken cancellationToken)
     {
-        foreach (var (_, asset) in copies)
+        if (!removedByHand)
         {
-            if (await library.CheckRetractableAsync(asset, cancellationToken) is { } refusal)
-                return LibraryUpgradeAdminResult.Invalid($"The {asset.MediaType.ToString().ToLowerInvariant()} copy cannot be removed: {refusal}");
+            foreach (var (_, asset) in copies)
+            {
+                if (await library.CheckRetractableAsync(asset, cancellationToken) is { } refusal)
+                    return LibraryUpgradeAdminResult.NotRemoved($"The {asset.MediaType.ToString().ToLowerInvariant()} copy cannot be removed: {refusal}");
+            }
         }
 
         var now = clock.UtcNow;
         foreach (var (copy, asset) in copies)
         {
-            if (await library.RetractAsync(asset, cancellationToken) is { } failure)
-                return LibraryUpgradeAdminResult.Invalid($"The {asset.MediaType.ToString().ToLowerInvariant()} copy could not be removed: {failure}");
+            var failure = await TryRetractAsync(asset, cancellationToken);
+            if (failure is not null && !removedByHand)
+                return LibraryUpgradeAdminResult.NotRemoved($"The {asset.MediaType.ToString().ToLowerInvariant()} copy could not be removed: {failure}");
             var files = asset.BundleId is { } bundleId ? await assets.FindAssetsByBundleIdAsync(bundleId, cancellationToken) : [asset];
             foreach (var file in files)
             {
@@ -154,10 +167,22 @@ public sealed class WrongCopyReplacementService(
 
             await assets.SaveChangesAsync(cancellationToken);
             await audit.WriteAsync(AuditActions.WrongCopyReplaced, AuditSubjectTypes.BookRequest, copy.RequestId.ToString(),
-                new { ReportRequestId = sourceRequestId, copy.RequestFormatId, copy.AssetId, ActorUserId = adminId }, cancellationToken);
+                new { ReportRequestId = sourceRequestId, copy.RequestFormatId, copy.AssetId, ActorUserId = adminId, RemovedByHand = failure is not null }, cancellationToken);
         }
 
         return null;
+    }
+
+    private async Task<string?> TryRetractAsync(MediaAsset asset, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await library.RetractAsync(asset, cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            return "The library could not be reached.";
+        }
     }
 
     private async Task<List<BookRequest>> ReopenAsync(
