@@ -42,7 +42,8 @@ public sealed class AcquisitionJobPollingService(
     IDecisionOutcomeRecorder? outcomes = null,
     ProviderJobEventRecorder? providerEvents = null,
     Notifications.NotificationService? notifications = null,
-    ProviderJobWithdrawalService? withdrawals = null)
+    ProviderJobWithdrawalService? withdrawals = null,
+    RestrictedCopyGate? restrictedGate = null)
 {
     private const int BatchSize = 25;
     private static readonly TimeSpan DiskSpaceRecheckDelay = TimeSpan.FromMinutes(15);
@@ -349,6 +350,7 @@ public sealed class AcquisitionJobPollingService(
 
         if (status.State != ProviderAcquisitionJobLifecycleState.Completed)
         {
+            var approvalPaused = IsPausedWait(status) && !ProviderJobPause.IsPaused(job.Phase);
             RecordPauseTransition(job, status, job.Phase);
             job.ApplyStatus(
                 status.State,
@@ -366,6 +368,11 @@ public sealed class AcquisitionJobPollingService(
                 clock.UtcNow);
             await jobs.SaveChangesAsync(cancellationToken);
             await attempts.SaveChangesAsync(cancellationToken);
+            if (approvalPaused)
+            {
+                await RecordApprovalPausedAsync(job, cancellationToken);
+            }
+
             return;
         }
 
@@ -387,7 +394,8 @@ public sealed class AcquisitionJobPollingService(
         var held = job.HoldsFormat(clock.UtcNow);
         var wasApproved = held && job.FormatHold == ProviderJobFormatHold.Approved;
         ProviderFormatHolds.Apply(job, status, clock.UtcNow);
-        if (wasApproved && !job.HoldsFormat(clock.UtcNow) && status.State == ProviderAcquisitionJobLifecycleState.Waiting)
+        if (wasApproved && !job.HoldsFormat(clock.UtcNow) && status.State == ProviderAcquisitionJobLifecycleState.Waiting &&
+            !IsPausedWait(status))
         {
             // Still waiting, but no longer approved: the source withdrew it (a rule changed, or it was invalidated).
             // Nothing downloaded, the format is released, and the job awaits a new approval.
@@ -422,6 +430,36 @@ public sealed class AcquisitionJobPollingService(
                 job, (service, title) => service.RecordApprovalConflictAsync(job.RequestId, title, cancellationToken),
                 cancellationToken);
         }
+    }
+
+    private static bool IsPausedWait(ExternalProviderJobStatus status) =>
+        status.State == ProviderAcquisitionJobLifecycleState.Waiting && ProviderJobPause.IsPaused(status.Phase);
+
+    /// <summary>
+    /// The source stopped waiting. Said once per pause, when it is first seen. The job stays open, so nothing is counted
+    /// as a failed attempt.
+    /// </summary>
+    private async Task RecordApprovalPausedAsync(ProviderAcquisitionJob job, CancellationToken cancellationToken)
+    {
+        await audit.WriteAsync(
+            AuditActions.ProviderApprovalPaused, AuditSubjectTypes.ProviderInteraction, job.Id.ToString(),
+            new { job.Id, job.RequestId, job.RequestFormatId, job.ProviderId }, cancellationToken);
+        var held = false;
+        if (restrictedGate is not null &&
+            await requests.FindRequestForAdminAsync(job.RequestId, cancellationToken) is { } request &&
+            request.Formats.FirstOrDefault(format => format.Id == job.RequestFormatId) is { } requested)
+        {
+            held = await restrictedGate.EvaluateAsync(request, requested, cancellationToken) ==
+                RestrictedCopyGateDecision.HoldForAdministrator;
+        }
+
+        await NotifyAdministratorsAsync(job, (service, title) => service.RecordApprovalPausedAsync(
+            job.RequestId, title,
+            "The source did not allow the download in time, so it has stopped checking. Nothing downloaded and nothing " +
+            "was ruled out. Resume or cancel it on the request." +
+            (held ? " The ordinary copy of this format is still being held for your choice." : string.Empty),
+            cancellationToken), cancellationToken);
+        fulfillmentSignal?.Request();
     }
 
     /// <summary>

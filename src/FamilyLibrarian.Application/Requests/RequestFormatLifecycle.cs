@@ -56,7 +56,9 @@ public sealed record FormatAttentionView(
     /// The short words for a chip: what an administrator has to do, or the one quiet lifecycle state. Null where the
     /// progress the file or provider job already produced reads better.
     /// </summary>
-    public string? Label => Attention == RequestAttention.Administrator
+    public string? Label => Code == RequestFormatLifecycle.ApprovalPaused && Attention == RequestAttention.Administrator
+        ? "Paused, needs you"
+        : Attention == RequestAttention.Administrator
         ? Reason switch
         {
             RequestAttentionReason.Approval => "Needs approval",
@@ -123,6 +125,9 @@ public sealed record FormatLifecycleFacts(
 public static class RequestFormatLifecycle
 {
     public const string AwaitingApproval = "AwaitingApproval";
+
+    /// <summary>The source stopped waiting for the download to be allowed; an administrator resumes or cancels it.</summary>
+    public const string ApprovalPaused = "ApprovalPaused";
     public const string PolicyBlocked = "PolicyBlocked";
     public const string ApprovedWaiting = "ApprovedWaiting";
     public const string ApprovedHeld = "ApprovedHeld";
@@ -220,6 +225,13 @@ public static class RequestFormatLifecycle
             {
                 if (string.Equals(facts.JobInteractionType, "approval", StringComparison.Ordinal))
                 {
+                    if (ProviderJobPause.IsPaused(facts.JobPhase))
+                    {
+                        return Needs(ApprovalPaused, RequestAttentionReason.Approval,
+                            "The source did not allow the download in time, so waiting has paused. Resume or cancel it in " +
+                            "the Approval section of the request.");
+                    }
+
                     return Needs(AwaitingApproval, RequestAttentionReason.Approval,
                         "A copy is waiting for your approval. Its choices are in the Approval section of the request.");
                 }
@@ -351,7 +363,7 @@ public static class RequestFormatLifecycle
         {
             AwaitingNextCheck when baseProgress?.Code == RequestFormatProgress.FileRemovedCode =>
                 Requester(AwaitingNextCheck, "Waiting for the next scheduled check."),
-            AwaitingApproval => Requester(LibrarianReviewing, "A librarian is reviewing this."),
+            AwaitingApproval or ApprovalPaused => Requester(LibrarianReviewing, "A librarian is reviewing this."),
             ApprovedWaiting or ApprovedHeld or ApprovedHeldAction or PendingReconciliation => Requester(BeingArranged, "This is being arranged."),
             _ => baseProgress
         };

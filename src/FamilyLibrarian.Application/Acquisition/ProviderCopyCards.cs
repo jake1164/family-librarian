@@ -216,6 +216,15 @@ public static class ProviderCopyCards
                     CanCancel: true);
             }
 
+            if (ProviderJobPause.IsPaused(live is null ? job.Phase : live.Phase ?? job.Phase))
+            {
+                return new(
+                    "ApprovalPaused", "Paused",
+                    "The source did not allow the download in time, so it has stopped checking. Nothing downloaded and " +
+                    "nothing was ruled out. Resume waiting, or cancel this copy.",
+                    ProviderCopyAlternatives.Open, ProgressCode: RequestFormatLifecycle.ApprovalPaused, CanCancel: true);
+            }
+
             if (offered || job.InteractionType == "approval")
             {
                 return new(

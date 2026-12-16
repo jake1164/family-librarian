@@ -251,6 +251,7 @@ public static class DependencyInjection
         services.AddScoped<NotificationRepository>();
         services.AddScoped<INotificationRepository>(provider => provider.GetRequiredService<NotificationRepository>());
         services.AddScoped<NotificationService>();
+        services.AddScoped<AdministratorAlerts>();
 
         // SMTP remains dormant until it is configured and an administrator
         // explicitly tests it; registration itself never opens a connection.

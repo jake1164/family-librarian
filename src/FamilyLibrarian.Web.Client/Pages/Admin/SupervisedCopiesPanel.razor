@@ -114,7 +114,7 @@
                                         <div>
                                             <MudButton Variant="Variant.Outlined" Size="Size.Small"
                                                        OnClick="@(() => OpenCopyRequested.InvokeAsync(copy.JobId))">
-                                                @(copy.Stage is "AwaitingApproval" or "Preparing" ? "Continue review" : "Show its card")
+                                                @(copy.Stage is "AwaitingApproval" or "ApprovalPaused" or "Preparing" ? "Continue review" : "Show its card")
                                             </MudButton>
                                         </div>
                                     </MudStack>

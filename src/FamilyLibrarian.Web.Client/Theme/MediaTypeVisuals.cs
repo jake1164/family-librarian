@@ -281,7 +281,7 @@ public static class MediaTypeVisuals
         // Moving on to the next copy is the system working, not a failure.
         // A book no source has yet is waiting, not failed.
         "AcquisitionRetrying" or "AwaitingSource" => Color.Info,
-        "AwaitingApproval" or "SecurityReviewRequired" or "IdentityReviewRequired" or "AwaitingProviderAction" or "AcquisitionPaused" or "NoAcceptableCopy" or "AcquisitionQuestionOpen" or "ApprovedHeldAction" => Color.Warning,
+        "AwaitingApproval" or "ApprovalPaused" or "SecurityReviewRequired" or "IdentityReviewRequired" or "AwaitingProviderAction" or "AcquisitionPaused" or "NoAcceptableCopy" or "AcquisitionQuestionOpen" or "ApprovedHeldAction" => Color.Warning,
         "Available" => Color.Success,
         _ => Color.Info
     };

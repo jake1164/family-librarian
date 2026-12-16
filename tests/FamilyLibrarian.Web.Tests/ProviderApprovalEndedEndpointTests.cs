@@ -2,6 +2,7 @@ using System.Net;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Domain.Acquisition;
 using FamilyLibrarian.Domain.Audit;
+using FamilyLibrarian.Domain.Communications;
 using FamilyLibrarian.Domain.Notifications;
 using FamilyLibrarian.Domain.Requests;
 using Microsoft.EntityFrameworkCore;
@@ -70,6 +71,10 @@ public sealed class ProviderApprovalEndedEndpointTests
         StringAssert.Contains(note.Detail, how == "cancelled-at-the-source" ? "cancelled" : "The approval ran out");
         StringAssert.Contains(note.Detail, "Nothing was ruled out");
         Assert.IsFalse(note.Detail!.Contains("..", StringComparison.Ordinal), note.Detail);
+        // And outside the app: one message per administrator, for whichever channels are set up.
+        var sent = await scenario.Harness.ReadAsync(database => database.OutboundCommunications.AsNoTracking()
+            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert).ToListAsync());
+        Assert.AreEqual(note.Title, sent.Single().Subject);
 
         // Normal acquisition carries on at the next pass, with no schedule to wait for and no manual step.
         await scenario.Harness.RecheckAsync();
@@ -160,6 +165,42 @@ public sealed class ProviderApprovalEndedEndpointTests
         var again = await scenario.ApproveAsync("offer-2", "when-free", acknowledged: false);
 
         Assert.AreEqual("Applied", again.Body!.Outcome);
+        Assert.AreEqual(2, scenario.Client.Approvals.Count);
+    }
+
+    [TestMethod]
+    public async Task AWaitThatPausesIsSaidOnceAndCanBeResumed()
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+
+        // The waiting time runs out: the job stays waiting, the approval is over, and the choices are offered again.
+        scenario.Client.StatusOverride = id => ApprovalScenario.Offering(
+            id, "offer-2", scenario.Link, [ApprovalScenario.Free], authorization: ProviderAuthorizationState.Ended) with
+        {
+            Phase = "paused"
+        };
+        await scenario.PollAsync();
+        await scenario.PollAsync();
+
+        var job = await scenario.ReloadJobAsync();
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Waiting, job.LifecycleState);
+        Assert.IsFalse(job.HoldsFormat(DateTimeOffset.UtcNow));
+        Assert.HasCount(1, await scenario.AuditAsync(AuditActions.ProviderApprovalPaused));
+        Assert.IsEmpty(await scenario.AuditAsync(AuditActions.ProviderApprovalInvalidated));
+        var note = (await scenario.Harness.ReadAsync(database => database.NotificationEvents.AsNoTracking()
+            .Where(item => item.Category == NotificationCategories.ApprovalEnded).ToListAsync())).Single();
+        StringAssert.Contains(note.Title, "waiting has paused");
+        StringAssert.Contains(note.Detail, "Resume or cancel");
+        var sent = await scenario.Harness.ReadAsync(database => database.OutboundCommunications.AsNoTracking()
+            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert).ToListAsync());
+        Assert.AreEqual(note.Title, sent.Single().Subject);
+
+        var resumed = await scenario.ApproveAsync("offer-2", "when-free", acknowledged: false);
+
+        Assert.AreEqual("Applied", resumed.Body!.Outcome);
         Assert.AreEqual(2, scenario.Client.Approvals.Count);
     }
 

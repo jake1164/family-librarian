@@ -8,6 +8,11 @@ The database is upgraded, so back it up first.
 
 ### Changes
 
+- **A copy that is not allowed to download in time is now paused, not ended.** Its card and the request show **Paused** with **Resume waiting** and cancel, and administrators are told once, in the app and by email or Matrix. Needs a provider that pauses; with the newer FLP-Fetch this happens after an hour.
+- **Administrators are told by email and Matrix when an approval ends.** It
+  was only shown inside Family Librarian. Each administrator gets it through the
+  channels set up for them, after their quiet hours.
+
 - **Trust your home connection for source links.** Under the browser link
   settings, an administrator can turn on **Trust my home connection
   automatically**: browsers on the local network, or coming from the home
