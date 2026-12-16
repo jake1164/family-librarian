@@ -33,7 +33,8 @@ The database is upgraded, so back it up first.
 - **Fix a wrong copy from the user's request.** An administrator can remove a
   delivered copy that is the wrong book and search again, on the request of the
   person who asked for it. From that book's record, the administrator is sent
-  to that request instead of filing a report under their own name.
+  to that request instead of filing a report under their own name, including
+  from the page opened from search results.
 - **Requesters are told when a wrong copy is removed**, whether they reported it
   or an administrator found it.
 - **One box instead of a list of reasons.** A book in the library has two
