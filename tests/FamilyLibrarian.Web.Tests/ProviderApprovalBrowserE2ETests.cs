@@ -34,7 +34,7 @@ public sealed partial class ProviderApprovalBrowserE2ETests
     private const string ControlUrlVariable = "FAMILY_LIBRARIAN_E2E_SUPERVISED_CONTROL_URL";
     private const string OpdsStubUrl = "http://opds-stub";
     private const string BookTitle = "The Salt Orchard";
-    private const string Confirmation = "I have checked that my account can take this download now.";
+    private const string Confirmation = "I confirm I want to approve this copy.";
     private const string MemberPassword = "Browser-E2E!2026";
 
     [TestMethod]
@@ -120,12 +120,15 @@ public sealed partial class ProviderApprovalBrowserE2ETests
         Assert.IsFalse(await page.GetByText("Failed", new() { Exact = true }).IsVisibleAsync(),
             "An approval that ends before anything downloads is not shown as a failure.");
 
-        // 3. Approve it again from its card, where the confirmation comes first, and have the source withdraw it: the
-        //    offer comes back, nothing downloaded.
+        // 3. The ended job is finished, so the copy is requested again. The source withdraws that approval: the offer
+        //    comes back on the card, nothing downloaded. Approving it there needs the confirmation first.
+        await DownloadAsync(page, copies);
+        await AdminClient.ControlAsync(settings.ControlUrl, "/test/supervised/invalidate");
+        await WaitForTextAsync(page, "The approval is no longer permitted.", 90_000);
         await ApproveAsync(page);
         await Assertions.Expect(page.GetByText("Approved. The source has not yet handed it on.")).ToBeVisibleAsync();
         await AdminClient.ControlAsync(settings.ControlUrl, "/test/supervised/invalidate");
-        await WaitForTextAsync(page, "The approval is no longer permitted.", 90_000);
+        await WaitForTextAsync(page, "Approve when eligible", 90_000);
         await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Approve when eligible" })).ToBeVisibleAsync();
 
         // 4. Once the source confirms the cancellation, the same copy can be offered again.

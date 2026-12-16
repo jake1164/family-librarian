@@ -326,7 +326,8 @@ internal sealed class SupervisedFixtures(
                     ? "Waiting until this copy no longer counts. Complete the action at the source."
                     : "Choose how this copy may be downloaded.",
                 offerId = job.OfferId,
-                confirmation = "I have checked that my account can take this download now.",
+                // State one only when the administrator must confirm a fact: it stops a one-press approval.
+                confirmation = (string?)null,
                 link = new { url = "https://source.example.test/items/salt-orchard", label = "Open the item page" },
                 nextCheckAt = waitingForCondition ? job.NextCheckAt : null,
                 check = new
