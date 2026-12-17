@@ -31,7 +31,8 @@ public sealed class ProviderApprovalService(
     IProviderJobEventStore eventStore,
     ProviderJobEventRecorder events,
     IAuditWriter audit,
-    IClock clock)
+    IClock clock,
+    ISupervisedSearchStore searches)
 {
     private static readonly TimeSpan UnknownOutcomePollDelay = TimeSpan.FromSeconds(15);
 
@@ -110,6 +111,8 @@ public sealed class ProviderApprovalService(
 
         var current = await jobs.ListCurrentAcquisitionsAsync(
             chosen.Select(job => job.RequestFormatId).Distinct().ToArray(), cancellationToken);
+        // The release as approved keeps no link; the search that offered it still holds the source's record page.
+        var offered = await searches.ListForRequestAsync(requestId, cancellationToken);
         var copies = new List<ProviderCopyView>();
         foreach (var job in chosen)
         {
@@ -155,7 +158,13 @@ public sealed class ProviderApprovalService(
                 observed.Summary, observed.ReadAt,
                 held is null ? null : held.Code is null ? "Held, reason not readable." : held.Message,
                 held?.SinceUtc,
-                stage.CanRetryWithdrawal ? job.WithdrawalLastAttemptAtUtc : null));
+                stage.CanRetryWithdrawal ? job.WithdrawalLastAttemptAtUtc : null,
+                offered
+                    .Where(search => search.RequestFormatId == job.RequestFormatId &&
+                        search.ExternalProviderId == job.ExternalProviderId)
+                    .SelectMany(search => RestrictedCopyGate.ReadCandidates(search.CandidatesJson))
+                    .FirstOrDefault(candidate => candidate.ProviderResultId == job.CandidateReference)?.InspectionUri,
+                job.ExternalProviderId));
         }
 
         return copies;

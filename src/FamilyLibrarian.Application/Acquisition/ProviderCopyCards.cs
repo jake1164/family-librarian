@@ -163,6 +163,15 @@ public static class ProviderCopyCards
 
     private static ProviderCopyStage DescribeOpen(ProviderAcquisitionJob job, ProviderApprovalView? live)
     {
+        if (ProviderJobPickup.HasFailed(job.Phase))
+        {
+            return new(
+                "NotCollected", "Finished, not collected",
+                "The source finished this download, but Family Librarian could not collect the file. " +
+                $"{job.ProgressMessage} It keeps trying.",
+                ProviderCopyAlternatives.Closed, ProgressCode: RequestFormatLifecycle.NotCollected);
+        }
+
         var waiting = job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting;
         // The source's current word outranks the last poll's, which can be up to a minute old.
         var authorization = live?.Authorization?.State;
@@ -389,4 +398,6 @@ public sealed record ProviderCopyView(
     DateTimeOffset? ObservedCostAtUtc,
     string? HoldMessage = null,
     DateTimeOffset? HoldSinceUtc = null,
-    DateTimeOffset? WithdrawalTriedAtUtc = null);
+    DateTimeOffset? WithdrawalTriedAtUtc = null,
+    string? InspectionUri = null,
+    Guid ExternalProviderId = default);

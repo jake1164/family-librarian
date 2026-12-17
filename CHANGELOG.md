@@ -2,10 +2,16 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
-## [Unreleased]
+## [v1.0.0-alpha.7.13] — 2026-12-17
+
+Fixes for choosing and following copies that need approval. Update FLP-Fetch to
+0.51.4 at the same time. No database upgrade.
 
 ### Fixes
 
+- A download the source has finished but that cannot be collected now says "Finished, not collected" and why,
+  instead of "Confirming with source". It is still tried again.
+- A copy's card links to the source's record, and no longer prints "Unknown" for a title the source did not send.
 - A copy whose received file was removed, rejected or marked as the wrong book now shows "Not used" and no longer
   blocks the other copies, including while those wait for approval.
 - While another copy of a format is in progress, the other copies keep their download button, disabled, with a

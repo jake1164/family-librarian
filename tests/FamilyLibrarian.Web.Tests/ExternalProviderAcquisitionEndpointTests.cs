@@ -282,6 +282,98 @@ public sealed class ExternalProviderAcquisitionEndpointTests
     }
 
     [TestMethod]
+    public async Task AFinishedDownloadThatCannotBeCollectedSaysWhyAndArrivesOnceItCan()
+    {
+        var fixture = WebTestFixture.Require(_fixture);
+        var providerClient = new FakeExternalProviderClient("fake-uncollected")
+        {
+            SubmissionState = ProviderAcquisitionJobLifecycleState.Queued,
+            OutputError = HttpStatusCode.InternalServerError
+        };
+        await using var factory = new FamilyLibrarianAppFactory(
+            fixture.ConnectionString,
+            services =>
+            {
+                services.RemoveAll<IExternalProviderClient>();
+                services.AddSingleton<IExternalProviderClient>(providerClient);
+            });
+
+        using var admin = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(admin, FamilyLibrarianAppFactory.AdminEmail, FamilyLibrarianAppFactory.AdminPassword);
+        var token = await WebTestFixture.GetAntiforgeryTokenAsync(admin);
+        admin.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, token);
+
+        var create = await admin.PostAsJsonAsync(
+            "/api/v1/admin/external-providers/",
+            new CreateExternalProviderRequest("fake-uncollected", "Uncollected source", "http://fake-uncollected.test"));
+        create.EnsureSuccessStatusCode();
+        var provider = await create.Content.ReadFromJsonAsync<ExternalProviderResponse>();
+        Assert.IsNotNull(provider);
+
+        var enable = await admin.PutAsJsonAsync(
+            $"/api/v1/admin/external-providers/{provider.Id}/enabled", new SetExternalProviderEnabledRequest(true));
+        enable.EnsureSuccessStatusCode();
+
+        var resolve = await admin.PostAsync("/api/v1/catalog/candidates/demo/the-hobbit/resolve", content: null);
+        resolve.EnsureSuccessStatusCode();
+        var work = await resolve.Content.ReadFromJsonAsync<CatalogWorkResponse>();
+        Assert.IsNotNull(work);
+
+        var created = await admin.PostAsJsonAsync(
+            "/api/v1/requests/", new CreateBookRequestRequest(await WebTestFixture.Require(_fixture).CopyWorkForTestAsync(work.Id), ["Ebook"], null, false, false));
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
+        var request = await created.Content.ReadFromJsonAsync<BookRequestResponse>();
+        Assert.IsNotNull(request);
+        var format = request.Formats.Single(candidate => candidate.MediaType == "Ebook");
+
+        var fulfillment = await admin.GetFromJsonAsync<WorkFulfillmentOptionsResponse>(
+            $"/api/v1/catalog/works/{work.Id}/fulfillment-options");
+        Assert.IsNotNull(fulfillment);
+        var option = fulfillment.Ebook.SingleOrDefault(candidate => candidate.ProviderId == "fake-uncollected");
+        Assert.IsNotNull(option, "The fake external provider's search result should appear in fulfillment options.");
+
+        var acquire = await admin.PostAsync(
+            $"/api/v1/admin/requests/{request.Id}/formats/{format.FormatId}/direct-acquisitions/fake-uncollected/{option.ProviderResultId}" +
+            "?confirmLowConfidenceMatch=true",
+            content: null);
+        Assert.AreEqual(HttpStatusCode.Accepted, acquire.StatusCode);
+        var result = await acquire.Content.ReadFromJsonAsync<ManualAcquisitionInProgressResponse>();
+        Assert.IsNotNull(result);
+
+        await using (var pollScope = factory.Services.CreateAsyncScope())
+        {
+            await pollScope.ServiceProvider.GetRequiredService<AcquisitionJobPollingService>()
+                .ProcessDueAsync(CancellationToken.None);
+        }
+
+        var approvals = await admin.GetFromJsonAsync<ProviderApprovalsResponse>(
+            $"/api/v1/admin/requests/{request.Id}/approvals");
+        var card = approvals!.Copies!.Single(copy => copy.JobId == result.ProviderAcquisitionJobId);
+        Assert.AreEqual("NotCollected", card.Stage);
+        StringAssert.Contains(card.Explanation, "error 500");
+
+        // The source sends the file now; the next check collects it.
+        providerClient.OutputError = null;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await database.ProviderAcquisitionJobs.Where(job => job.Id == result.ProviderAcquisitionJobId)
+                .ExecuteUpdateAsync(set => set.SetProperty(job => job.NextPollAtUtc, DateTimeOffset.UtcNow.AddSeconds(-1)));
+            await scope.ServiceProvider.GetRequiredService<AcquisitionJobPollingService>()
+                .ProcessDueAsync(CancellationToken.None);
+        }
+
+        await using var verify = factory.Services.CreateAsyncScope();
+        var stored = await verify.ServiceProvider.GetRequiredService<AppDbContext>().ProviderAcquisitionJobs
+            .SingleAsync(job => job.Id == result.ProviderAcquisitionJobId);
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Completed, stored.LifecycleState);
+        // The database is shared by this class: leave no extra source switched on.
+        (await admin.PutAsJsonAsync(
+            $"/api/v1/admin/external-providers/{provider.Id}/enabled", new SetExternalProviderEnabledRequest(false)))
+            .EnsureSuccessStatusCode();
+    }
+
+    [TestMethod]
     public async Task ADisabledExternalProviderIsRefused()
     {
         var fixture = WebTestFixture.Require(_fixture);
@@ -633,6 +725,7 @@ public sealed class ExternalProviderAcquisitionEndpointTests
         public int SubmitCount => submitCount;
         public ProviderAcquisitionJobLifecycleState? SubmissionState { get; init; }
         public ExternalProviderJobStatus? Status { get; set; }
+        public HttpStatusCode? OutputError { get; set; }
         public Func<ExternalAcquireRequest, string, CancellationToken, Task<ExternalProviderAcquireSubmission>>? Submit { get; init; }
         public Task<ExternalProviderManifest> GetManifestAsync(
             string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
@@ -692,8 +785,10 @@ public sealed class ExternalProviderAcquisitionEndpointTests
         public Task<ExternalProviderArtifact> GetOutputAsync(
             string baseUrl, string? apiKey, string jobId, string outputId,
             CancellationToken cancellationToken) =>
-            Task.FromResult(new ExternalProviderArtifact(
-                new MemoryStream(EpubTestFixture.BuildMinimalEpubBytes()), "the-hobbit.epub"));
+            OutputError is { } error
+                ? Task.FromException<ExternalProviderArtifact>(new HttpRequestException("failed", null, error))
+                : Task.FromResult(new ExternalProviderArtifact(
+                    new MemoryStream(EpubTestFixture.BuildMinimalEpubBytes()), "the-hobbit.epub"));
 
         public Task CancelAcquireAsync(
             string baseUrl, string? apiKey, string jobId, CancellationToken cancellationToken) =>

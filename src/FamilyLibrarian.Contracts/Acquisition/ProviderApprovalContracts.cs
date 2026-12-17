@@ -47,7 +47,9 @@ public sealed record ProviderCopyResponse(
     string? HoldMessage = null,
     DateTimeOffset? HoldSinceUtc = null,
     DateTimeOffset? WithdrawalTriedAtUtc = null,
-    bool CanReconcile = false);
+    bool CanReconcile = false,
+    string? InspectionUrl = null,
+    bool InspectionRestricted = false);
 
 /// <summary>The release as it was shown when the copy was asked for. Every text is the source's own.</summary>
 public sealed record ProviderCopyReleaseResponse(
