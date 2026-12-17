@@ -350,9 +350,9 @@ public sealed class ProviderCopyCardTests
     }
 
     [TestMethod]
-    [DataRow(ProviderCopyRules.Closed, 0)]
-    [DataRow(ProviderCopyRules.AcknowledgeToStart, 1)]
-    public async Task TheOtherCopiesCollapseWhileOneIsChosenAndBlockedOnesStayInspectable(string alternatives, int actions)
+    [DataRow(ProviderCopyRules.Closed, true)]
+    [DataRow(ProviderCopyRules.AcknowledgeToStart, false)]
+    public async Task TheOtherCopiesCollapseWhileOneIsChosenAndBlockedOnesStayInspectable(string alternatives, bool disabled)
     {
         var server = new Server();
         await using var context = NewContext(server);
@@ -368,7 +368,12 @@ public sealed class ProviderCopyCardTests
         Assert.IsFalse(others.HasAttribute("open"), "The other copies start collapsed.");
         StringAssert.Contains(others.TextContent, "Second copy");
         Assert.IsFalse(others.TextContent.Contains("First copy", StringComparison.Ordinal), "The chosen copy is not an alternative.");
-        Assert.HasCount(actions, others.QuerySelectorAll("button"));
+        var action = others.QuerySelectorAll("button").Single();
+        Assert.AreEqual(disabled, action.HasAttribute("disabled"));
+        var tooltip = cut.FindComponents<MudBlazor.MudTooltip>()
+            .Single(item => item.Markup.Contains("Download", StringComparison.Ordinal)).Instance;
+        Assert.AreEqual(!disabled, tooltip.Disabled);
+        Assert.AreEqual(disabled, tooltip.Text?.Contains("(Approved, waiting)", StringComparison.Ordinal) == true);
         var blocked = cut.Find("[data-blocked-candidates]");
         StringAssert.Contains(blocked.TextContent, "Excluded by this source.");
         Assert.IsEmpty(blocked.QuerySelectorAll("button"));

@@ -119,10 +119,9 @@ public sealed class ProviderApprovalService(
             }
 
             var live = approvals.FirstOrDefault(approval => approval.JobId == job.Id);
-            var stage = ProviderCopyCards.Describe(
-                job, format,
-                job.LocalAcquisitionJobId is { } local && current.TryGetValue(format.Id, out var newest) && newest == local,
-                live);
+            var file = job.LocalAcquisitionJobId is { } local && current.TryGetValue(format.Id, out var newest) &&
+                newest.JobId == local ? newest : null;
+            var stage = ProviderCopyCards.Describe(job, format, file is not null, live, file?.FileDiscarded == true);
             var provider = await providers.FindAsync(job.ExternalProviderId, cancellationToken);
             var events = history.Where(record => record.ProviderAcquisitionJobId == job.Id).ToArray();
             // A check attempt and a cost reading are separate facts: a failed or refused check moves only the first. The

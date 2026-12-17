@@ -49,7 +49,7 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
             .OrderBy(job => job.CreatedAtUtc)
             .ToArrayAsync(cancellationToken);
 
-    public async Task<IReadOnlyDictionary<Guid, Guid>> ListCurrentAcquisitionsAsync(
+    public async Task<IReadOnlyDictionary<Guid, CurrentAcquisition>> ListCurrentAcquisitionsAsync(
         IReadOnlyCollection<Guid> requestFormatIds, CancellationToken cancellationToken)
     {
         var rows = await database.MediaAssets
@@ -59,6 +59,8 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
             {
                 asset.AssociatedRequestFormatId,
                 asset.CreatedAtUtc,
+                asset.StorageState,
+                asset.RuledOutAtUtc,
                 AcquisitionJobId = database.Set<AcquisitionCandidate>()
                     .Where(candidate => candidate.Id == asset.SourceAcquisitionCandidateId)
                     .Select(candidate => (Guid?)candidate.AcquisitionJobId)
@@ -67,9 +69,14 @@ public sealed class ProviderAcquisitionJobStore(AppDbContext database) : IProvid
             .ToArrayAsync(cancellationToken);
         return rows
             .GroupBy(row => row.AssociatedRequestFormatId)
-            .Select(group => new { FormatId = group.Key, group.OrderByDescending(row => row.CreatedAtUtc).First().AcquisitionJobId })
-            .Where(row => row.AcquisitionJobId is not null)
-            .ToDictionary(row => row.FormatId, row => row.AcquisitionJobId!.Value);
+            .Select(group => new { FormatId = group.Key, Newest = group.OrderByDescending(row => row.CreatedAtUtc).First() })
+            .Where(row => row.Newest.AcquisitionJobId is not null)
+            .ToDictionary(
+                row => row.FormatId,
+                row => new CurrentAcquisition(
+                    row.Newest.AcquisitionJobId!.Value,
+                    row.Newest.RuledOutAtUtc is not null ||
+                    row.Newest.StorageState is MediaAssetStorageState.Destroyed or MediaAssetStorageState.Rejected));
     }
 
     public async Task<IReadOnlyList<ProviderAcquisitionJob>> ListWaitingForInteractionAsync(

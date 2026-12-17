@@ -122,8 +122,10 @@ public static class ProviderCopyCards
     /// <param name="format">The administrator's own view of the format.</param>
     /// <param name="isCurrentFile">Whether the format's newest received file came from this job.</param>
     /// <param name="live">What the source says about a waiting job now, when it was asked.</param>
+    /// <param name="isFileDiscarded">Whether that file was destroyed, rejected or ruled out.</param>
     public static ProviderCopyStage Describe(
-        ProviderAcquisitionJob job, RequestFormatView format, bool isCurrentFile, ProviderApprovalView? live)
+        ProviderAcquisitionJob job, RequestFormatView format, bool isCurrentFile, ProviderApprovalView? live,
+        bool isFileDiscarded = false)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(format);
@@ -141,7 +143,7 @@ public static class ProviderCopyCards
 
         if (job.LocalAcquisitionJobId is not null && job.LifecycleState != ProviderAcquisitionJobLifecycleState.Failed)
         {
-            var received = DescribeReceived(format, isCurrentFile);
+            var received = DescribeReceived(format, isCurrentFile, isFileDiscarded);
             return job.NextPollAtUtc is null ? received : received with
             {
                 Explanation = received.Explanation + " Family Librarian still needs to finish processing the saved result.",
@@ -154,7 +156,7 @@ public static class ProviderCopyCards
         {
             ProviderAcquisitionJobLifecycleState.Cancelled => DescribeCancelled(job),
             ProviderAcquisitionJobLifecycleState.Failed => DescribeFailed(job),
-            ProviderAcquisitionJobLifecycleState.Completed => DescribeReceived(format, isCurrentFile),
+            ProviderAcquisitionJobLifecycleState.Completed => DescribeReceived(format, isCurrentFile, isFileDiscarded),
             _ => DescribeOpen(job, live)
         };
     }
@@ -298,7 +300,7 @@ public static class ProviderCopyCards
                 "Failed", "Failed", reason, ProviderCopyAlternatives.Open, ProgressCode: "AcquisitionFailed");
     }
 
-    private static ProviderCopyStage DescribeReceived(RequestFormatView format, bool isCurrentFile)
+    private static ProviderCopyStage DescribeReceived(RequestFormatView format, bool isCurrentFile, bool isFileDiscarded)
     {
         var delivered = format.Status == RequestFormatStatus.Available;
         if (!isCurrentFile)
@@ -322,6 +324,15 @@ public static class ProviderCopyCards
             new(stage, label, explanation, ProviderCopyAlternatives.Closed, ProgressCode: code);
         ProviderCopyStage NotUsed(string label, string explanation) =>
             new("NotUsed", label, explanation, ProviderCopyAlternatives.Open, ProgressCode: code);
+
+        // The format's progress can already be about something else, such as other copies waiting for approval, so a
+        // discarded file is never described by it.
+        if (isFileDiscarded)
+        {
+            return new(
+                "NotUsed", "Not used", "The received file is no longer in use. Another copy can be chosen.",
+                ProviderCopyAlternatives.Open, ProgressCode: RequestFormatProgress.FileRemovedCode);
+        }
 
         return code switch
         {

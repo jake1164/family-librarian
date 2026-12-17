@@ -2,6 +2,15 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [Unreleased]
+
+### Fixes
+
+- A copy whose received file was removed, rejected or marked as the wrong book now shows "Not used" and no longer
+  blocks the other copies, including while those wait for approval.
+- While another copy of a format is in progress, the other copies keep their download button, disabled, with a
+  tooltip saying why. It used to be hidden.
+
 ## [v1.0.0-alpha.7.12] — 2026-12-16
 
 Copies that need approval show what can be downloaded, take one press when they

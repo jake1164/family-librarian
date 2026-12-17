@@ -103,6 +103,39 @@ public sealed class ProviderCopyCardEndpointTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task AReceivedFileThatWasDiscardedReopensTheOtherCopies(bool destroyed)
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        var jobId = scenario.Job.Id;
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Running, "downloading", null, null, null, 60,
+            new ProviderAuthorization(ProviderAuthorizationState.Submitted));
+        await scenario.PollAsync();
+        scenario.Client.StatusOverride = null;
+        await scenario.PollAsync();
+        Assert.AreNotEqual("NotUsed", (await CardAsync(scenario, jobId)).Stage);
+
+        var formatId = scenario.Request.Formats.Single().FormatId;
+        var changed = await scenario.Harness.ReadAsync(database =>
+        {
+            var file = database.MediaAssets.Where(asset => asset.AssociatedRequestFormatId == formatId);
+            return destroyed
+                ? file.ExecuteUpdateAsync(set => set.SetProperty(asset => asset.StorageState, MediaAssetStorageState.Destroyed))
+                : file.ExecuteUpdateAsync(set => set.SetProperty(asset => asset.RuledOutAtUtc, DateTimeOffset.UtcNow));
+        });
+
+        Assert.AreEqual(1, changed);
+        var card = await CardAsync(scenario, jobId);
+        Assert.AreEqual("NotUsed", card.Stage);
+        Assert.AreEqual("Open", card.Alternatives);
+    }
+
+    [TestMethod]
     public async Task AWithdrawalIsShownOnTheSameCardUntilTheSourceConfirmsIt()
     {
         await using var scenario = await ApprovalScenario.CreateAsync();
