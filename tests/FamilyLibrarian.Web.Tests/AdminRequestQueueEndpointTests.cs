@@ -146,7 +146,7 @@ public sealed class AdminRequestQueueEndpointTests
                 ProviderAttemptOutcome.Failed,
                 "The automatic provider could not be reached; automatic retry is disabled for this source.",
                 DateTimeOffset.UtcNow.AddMinutes(-3),
-                nextEligibleCheckAtUtc: null));
+                nextEligibleCheckAtUtc: null).AsSourceFailure());
             await database.SaveChangesAsync();
         }
 
@@ -167,7 +167,7 @@ public sealed class AdminRequestQueueEndpointTests
                     ProviderAttemptOutcome.Failed,
                     "The automatic provider could not be reached; automatic retry is disabled for this source.",
                     DateTimeOffset.UtcNow.AddMinutes(-minutesAgo),
-                    nextEligibleCheckAtUtc: null));
+                    nextEligibleCheckAtUtc: null).AsSourceFailure());
             }
 
             await database.SaveChangesAsync();

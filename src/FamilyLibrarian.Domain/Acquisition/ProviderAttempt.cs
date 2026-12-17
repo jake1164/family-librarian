@@ -86,6 +86,19 @@ public sealed class ProviderAttempt
     }
 
     /// <summary>
+    /// True when the source itself failed: it could not be reached, answered wrongly, or refused us. A failed row without
+    /// this is about one request (a copy that failed its checks, a choice no longer offered) and says nothing about the source.
+    /// </summary>
+    public bool SourceFailed { get; private set; }
+
+    /// <summary>Set once, before the row is first saved.</summary>
+    public ProviderAttempt AsSourceFailure(bool sourceFailed = true)
+    {
+        SourceFailed = sourceFailed;
+        return this;
+    }
+
+    /// <summary>
     /// True when this lookup found a copy it did not download because a usable restricted copy was waiting for an
     /// administrator (the "ask me when a restricted copy exists" setting). Only such a row is made due again when
     /// that hold ends for any reason; a lookup that found nothing, or failed, keeps its own schedule.
@@ -103,7 +116,7 @@ public sealed class ProviderAttempt
     /// Categorizes an administrator-visible problem without changing the
     /// append-only attempt ledger's persisted shape. A blocked lookup is a
     /// local policy/configuration decision; a failed lookup is an operational
-    /// problem at the source or on the path to it.
+    /// problem only when the source itself failed (<see cref="SourceFailed"/>).
     /// </summary>
     /// <remarks>
     /// Older automatic Gutenberg attempts recorded a configured audiobook
@@ -116,7 +129,7 @@ public sealed class ProviderAttempt
         ProviderAttemptOutcome.Failed when Summary.Contains(
             ConfiguredTrackLimitMarker, StringComparison.OrdinalIgnoreCase) =>
             ProviderAttemptIssueKind.Configuration,
-        ProviderAttemptOutcome.Failed => ProviderAttemptIssueKind.Operational,
+        ProviderAttemptOutcome.Failed when SourceFailed => ProviderAttemptIssueKind.Operational,
         ProviderAttemptOutcome.Paused => ProviderAttemptIssueKind.Operational,
         _ => null
     };

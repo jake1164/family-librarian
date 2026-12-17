@@ -662,12 +662,13 @@ public sealed partial class ExternalProviderRecheckService(
                                                            searchCancellation?.IsCancellationRequested == true)
                     {
                         AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
-                            $"The provider search did not complete within {BackgroundSearchTimeout.TotalMinutes:0} minutes and will be retried on its configured schedule.", nextCheck);
+                            $"The provider search did not complete within {BackgroundSearchTimeout.TotalMinutes:0} minutes and will be retried on its configured schedule.", nextCheck, sourceFailed: true);
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
                         AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
-                            "The provider canceled the lookup and it will be retried on its configured schedule.", nextCheck);
+                            "The provider canceled the lookup and it will be retried on its configured schedule.", nextCheck,
+                            sourceFailed: true);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
@@ -677,7 +678,7 @@ public sealed partial class ExternalProviderRecheckService(
                     {
                         AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
                             $"The provider asked Family Librarian to slow down; retrying after {clock.UtcNow + wait:yyyy-MM-dd HH:mm} UTC.",
-                            clock.UtcNow + wait);
+                            clock.UtcNow + wait, sourceFailed: true);
                     }
                     catch (HttpRequestException exception) when (IsTransientProviderOutage(exception))
                     {
@@ -689,24 +690,24 @@ public sealed partial class ExternalProviderRecheckService(
                         AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
                             $"The provider was unavailable ({DescribeHttpFailure(exception)}); retrying in " +
                             $"{TransientRetryDelay.TotalMinutes:0} minutes.",
-                            clock.UtcNow + TransientRetryDelay);
+                            clock.UtcNow + TransientRetryDelay, sourceFailed: true);
                     }
                     catch (HttpRequestException exception)
                     {
                         AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
                             $"The provider lookup failed ({DescribeHttpFailure(exception)}) and will be retried on its configured schedule.",
-                            nextCheck);
+                            nextCheck, sourceFailed: true);
                     }
                     catch (CryptographicException)
                     {
                         AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
                             "The provider lookup failed (the saved API key could not be decrypted; re-enter it) and will be retried on its configured schedule.",
-                            nextCheck);
+                            nextCheck, sourceFailed: true);
                     }
                     catch (Exception exception) when (exception is ExternalProviderProtocolException or System.Text.Json.JsonException)
                     {
                         AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
-                            "The provider returned an invalid lookup response.", nextCheck);
+                            "The provider returned an invalid lookup response.", nextCheck, sourceFailed: true);
                     }
                     finally
                     {
@@ -1012,7 +1013,8 @@ public sealed partial class ExternalProviderRecheckService(
         DateTimeOffset? nextEligibleCheckAtUtc,
         Guid? providerAcquisitionJobId = null,
         bool conclusivelyEmpty = false,
-        bool heldForRestrictedCopy = false)
+        bool heldForRestrictedCopy = false,
+        bool sourceFailed = false)
     {
         var attempt = new ProviderAttempt(
             request.Id, format.Id, provider.ProviderId, outcome, summary, clock.UtcNow, nextEligibleCheckAtUtc,
@@ -1022,6 +1024,7 @@ public sealed partial class ExternalProviderRecheckService(
             attempt.AsHeldForRestrictedCopy();
         }
 
+        attempt.AsSourceFailure(sourceFailed);
         attempts.Add(conclusivelyEmpty ? attempt.AsConclusivelyEmpty() : attempt);
     }
 

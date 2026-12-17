@@ -1331,6 +1331,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("request_id");
 
+                    b.Property<bool>("SourceFailed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("source_failed");
+
                     b.Property<string>("Summary")
                         .IsRequired()
                         .HasMaxLength(512)
