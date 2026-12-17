@@ -39,7 +39,9 @@
                             }
                         </MudStack>
 
-                        @if (format.HeldForAdministrator)
+                        @* The hold itself lasts until the file arrives; asking to choose ends once a copy is chosen. *@
+                        @if (format.HeldForAdministrator &&
+                             ProviderCopyRules.Alternatives(Copies, format.RequestFormatId) == ProviderCopyRules.Open)
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true">
                                 <MudStack Spacing="1">

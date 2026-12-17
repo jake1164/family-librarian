@@ -830,7 +830,8 @@ the ordinary copy download makes it due at once. On the request page the adminis
 copy (which holds the format as any approval does) or chooses **Let the ordinary
 copy download**, which stops the hold for the format for the rest of the
 request cycle, whichever source answers later; the restricted copies stay listed
-and can still be chosen. Releasing is written to the audit log. The setting
+and can still be chosen. The page stops asking once a copy is chosen, and asks
+again if that copy ends without a usable file. Releasing is written to the audit log. The setting
 governs every automatic download: the built-in public-domain sources, a copy a
 requester's saved preference would accept, a multipart set, and external
 rechecks. It does not govern a copy an administrator chooses. Turning the

@@ -10,6 +10,8 @@ All notable changes to Family Librarian are documented here. Newest release at t
   blocks the other copies, including while those wait for approval.
 - While another copy of a format is in progress, the other copies keep their download button, disabled, with a
   tooltip saying why. It used to be hidden.
+- The warning asking you to choose a copy now clears once you have chosen one. It returns if that copy fails or is
+  withdrawn.
 
 ## [v1.0.0-alpha.7.12] — 2026-12-16
 
