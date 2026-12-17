@@ -213,7 +213,8 @@ public sealed class DirectAcquisitionService(
             }
             catch (HttpRequestException exception)
             {
-                return ManualImportResult.Invalid($"The file could not be fetched: {exception.Message}");
+                return ManualImportResult.Invalid($"The file could not be fetched: {exception.Message}")
+                    with { SourceFailed = true };
             }
             catch (InvalidOperationException exception)
             {
@@ -369,7 +370,8 @@ public sealed class DirectAcquisitionService(
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
-            return ManualImportResult.Invalid($"The provider could not be reached: {exception.Message}");
+            return ManualImportResult.Invalid($"The provider could not be reached: {exception.Message}")
+                with { SourceFailed = true };
         }
 
         if (externalOption is null)

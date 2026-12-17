@@ -32,6 +32,18 @@ public sealed class ProviderSourceHealthTests
     }
 
     [TestMethod]
+    public void CopiesThatFailTheirChecksDoNotFlagTheSource()
+    {
+        var issues = ProviderSourceHealth.CurrentIssues(
+            [.. Enumerable.Range(1, 3).Select(minutesAgo => new ProviderAttempt(
+                Guid.NewGuid(), Guid.NewGuid(), "librivox", ProviderAttemptOutcome.Failed,
+                "3 automatically acquired copies failed their post-download checks.", Now.AddMinutes(-minutesAgo), null))],
+            Now);
+
+        Assert.AreEqual(0, issues.Count);
+    }
+
+    [TestMethod]
     public void ASuccessBetweenFailuresBreaksTheRun()
     {
         var issues = ProviderSourceHealth.CurrentIssues(
@@ -178,5 +190,6 @@ public sealed class ProviderSourceHealthTests
         };
 
     private static ProviderAttempt Attempt(string providerId, ProviderAttemptOutcome outcome, int minutesAgo) =>
-        new(Guid.NewGuid(), Guid.NewGuid(), providerId, outcome, "summary", Now.AddMinutes(-minutesAgo), null);
+        new ProviderAttempt(Guid.NewGuid(), Guid.NewGuid(), providerId, outcome, "summary", Now.AddMinutes(-minutesAgo), null)
+            .AsSourceFailure();
 }

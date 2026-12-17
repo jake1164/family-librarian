@@ -942,7 +942,7 @@ public sealed class AcquisitionJobPollingService(
 
         attempts.Add(new ProviderAttempt(
             job.RequestId, job.RequestFormatId, job.ProviderId, outcome, summary, now, nextEligibleCheckAtUtc: nextCheck,
-            providerAcquisitionJobId: job.Id));
+            providerAcquisitionJobId: job.Id).AsSourceFailure());
         await jobs.SaveChangesAsync(cancellationToken);
         await attempts.SaveChangesAsync(cancellationToken);
     }
@@ -1155,7 +1155,8 @@ public sealed class AcquisitionJobPollingService(
                 job.RequestId, job.RequestFormatId, job.ProviderId, ProviderAttemptOutcome.Failed,
                 $"Part {job.PartNumber} of {job.PartTotal} of an audiobook set failed: " +
                 $"{errorMessage ?? "The acquisition failed."} The whole set was abandoned and the request needs a librarian.",
-                now, nextEligibleCheckAtUtc: null, providerAcquisitionJobId: job.Id));
+                now, nextEligibleCheckAtUtc: null, providerAcquisitionJobId: job.Id)
+                .AsSourceFailure(ProviderFailureClassifier.Classify(errorCode) != ProviderFailureKind.CopyProblem));
             await jobs.SaveChangesAsync(cancellationToken);
             await attempts.SaveChangesAsync(cancellationToken);
             return;

@@ -1496,6 +1496,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(attempt => attempt.ProviderAcquisitionJobId).HasColumnName("provider_acquisition_job_id");
             entity.Property(attempt => attempt.FoundNoEligibleSource).HasColumnName("found_no_eligible_source");
             entity.Property(attempt => attempt.HeldForRestrictedCopy).HasColumnName("held_for_restricted_copy");
+            entity.Property(attempt => attempt.SourceFailed).HasColumnName("source_failed");
             entity.HasIndex(attempt => attempt.ProviderAcquisitionJobId);
 
             entity.HasIndex(attempt => new { attempt.RequestId, attempt.AttemptedAtUtc });

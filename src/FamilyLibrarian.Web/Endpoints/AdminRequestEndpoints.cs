@@ -1015,7 +1015,7 @@ internal static class AdminRequestEndpoints
             nextEligibleCheckAtUtc: result.Outcome == ManualImportOutcome.TransferInterrupted
                 ? clock.UtcNow.AddMinutes(2)
                 : null,
-            providerAcquisitionJobId: result.ProviderAcquisitionJobId));
+            providerAcquisitionJobId: result.ProviderAcquisitionJobId).AsSourceFailure(result.SourceFailed));
         await providerAttempts.SaveChangesAsync(cancellationToken);
 
         return ToManualImportResult(result);

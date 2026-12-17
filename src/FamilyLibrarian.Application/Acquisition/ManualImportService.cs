@@ -84,6 +84,9 @@ public sealed record ManualImportResult(
     /// </summary>
     public IReadOnlyList<Guid> MediaAssetIds { get; init; } = [];
 
+    /// <summary>The source itself failed (unreachable, transfer cut off), as opposed to something about this copy or request.</summary>
+    public bool SourceFailed { get; init; }
+
     public static ManualImportResult Success(Guid jobId, Guid assetId) =>
         new(ManualImportOutcome.Success, jobId, assetId, null) { MediaAssetIds = [assetId] };
 
@@ -116,7 +119,8 @@ public sealed record ManualImportResult(
             ManualImportOutcome.TransferInterrupted,
             null,
             null,
-            "The audiobook archive transfer was interrupted. An automatic retry is scheduled; the saved byte offset will be resumed when the source provides a stable validator and range support.");
+            "The audiobook archive transfer was interrupted. An automatic retry is scheduled; the saved byte offset will be resumed when the source provides a stable validator and range support.")
+        { SourceFailed = true };
 
     public static ManualImportResult LowConfidenceMatchConfirmationRequired() =>
         new(
