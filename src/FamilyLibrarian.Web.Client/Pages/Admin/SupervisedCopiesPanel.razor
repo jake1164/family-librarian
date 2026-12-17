@@ -39,7 +39,9 @@
                             }
                         </MudStack>
 
-                        @if (format.HeldForAdministrator)
+                        @* The hold itself lasts until the file arrives; asking to choose ends once a copy is chosen. *@
+                        @if (format.HeldForAdministrator &&
+                             ProviderCopyRules.Alternatives(Copies, format.RequestFormatId) == ProviderCopyRules.Open)
                         {
                             <MudAlert Severity="Severity.Warning" Dense="true">
                                 <MudStack Spacing="1">
@@ -396,16 +398,18 @@
             {
                 <MudText Typo="Typo.caption">@line</MudText>
             }
-            @if (alternatives != ProviderCopyRules.Closed)
-            {
-                <div>
+            <div>
+                @* A disabled button raises no pointer events, so the tooltip's own wrapper is what is hovered. *@
+                <MudTooltip Text="@ClosedReason(format.RequestFormatId, alternatives)"
+                            Disabled="@(alternatives != ProviderCopyRules.Closed)">
                     <MudButton Variant="Variant.Outlined" Size="Size.Small"
-                               Disabled="@(busy || !CanRequest(format, source, candidate))"
+                               Disabled="@(busy || alternatives == ProviderCopyRules.Closed ||
+                                           !CanRequest(format, source, candidate))"
                                OnClick="@(() => ChooseAsync(format, source, candidate))">
                         @RequestLabel(candidate)
                     </MudButton>
-                </div>
-            }
+                </MudTooltip>
+            </div>
             @if (pending is { } waiting && waiting.Choice.Matches(format.RequestFormatId, source.ProviderId, candidate.ProviderResultId))
             {
                 <MudAlert Severity="Severity.Warning" Dense="true">
@@ -457,6 +461,20 @@
         !candidate.RequiresApproval ? "Download this copy"
         : IsDownloadable(candidate) ? "Download"
         : "Download when available";
+
+    private string ClosedReason(Guid formatId, string alternatives)
+    {
+        if (alternatives != ProviderCopyRules.Closed)
+        {
+            return string.Empty;
+        }
+
+        var holder = Copies.First(copy => copy.RequestFormatId == formatId && copy.Alternatives == ProviderCopyRules.Closed);
+        return holder.Stage == "Delivered"
+            ? "This format has already been delivered to the library."
+            : $"Another copy of this format is in progress ({holder.Label}). This one can start if that one ends " +
+              "without being delivered.";
+    }
 
     private static bool CanRequest(
         SupervisedFormatResponse format, SupervisedSourceResponse source, SupervisedCandidateResponse candidate) =>

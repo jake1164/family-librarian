@@ -119,6 +119,8 @@
                                         Release details: Unknown. Source reference @copy.CandidateReference.
                                     </MudText>
                                 }
+                                <CandidateInspectionLink InspectionUri="@copy.InspectionUrl"
+                                                         InspectionRestricted="@copy.InspectionRestricted" />
                                 <MudText Typo="Typo.body2" role="status">@copy.Explanation</MudText>
                                 @if (ProgressOf(copy) is { } progress)
                                 {

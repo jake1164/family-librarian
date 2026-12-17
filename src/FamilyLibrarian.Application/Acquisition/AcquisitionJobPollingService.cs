@@ -631,10 +631,9 @@ public sealed class AcquisitionJobPollingService(
                 false, null, null, wasWaitingForInteraction, cancellationToken);
             return;
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException exception)
         {
-            Reschedule(job, TimeSpan.FromSeconds(30));
-            await jobs.SaveChangesAsync(cancellationToken);
+            await RecordUncollectedAsync(job, DescribeTransferFailure(exception), cancellationToken);
             return;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
@@ -758,14 +757,12 @@ public sealed class AcquisitionJobPollingService(
         }
         catch (TimeoutException)
         {
-            Reschedule(job, TimeSpan.FromSeconds(30));
-            await jobs.SaveChangesAsync(cancellationToken);
+            await RecordUncollectedAsync(job, "The source took too long to send the file.", cancellationToken);
             return;
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException exception)
         {
-            Reschedule(job, TimeSpan.FromSeconds(30));
-            await jobs.SaveChangesAsync(cancellationToken);
+            await RecordUncollectedAsync(job, DescribeTransferFailure(exception), cancellationToken);
             return;
         }
         catch (InvalidExternalProviderOutputException exception)
@@ -811,6 +808,26 @@ public sealed class AcquisitionJobPollingService(
         }
 
         await FinishStagedOutputsAsync(job, stageResult.MediaAssetIds, status.Phase, wasWaitingForInteraction, cancellationToken);
+    }
+
+    /// <summary>The status code only: the exception's own text can carry the source's address.</summary>
+    private static string DescribeTransferFailure(HttpRequestException exception) =>
+        exception.StatusCode is { } status
+            ? $"The source answered with error {(int)status} when asked for the file."
+            : "The connection to the source failed while fetching the file.";
+
+    /// <summary>
+    /// The source finished but its files did not arrive. It is tried again, and says so meanwhile, rather than looking
+    /// like a download that is still under way.
+    /// </summary>
+    private async Task RecordUncollectedAsync(
+        ProviderAcquisitionJob job, string message, CancellationToken cancellationToken)
+    {
+        job.ApplyStatus(
+            ProviderAcquisitionJobLifecycleState.Running, ProviderJobPickup.FailedPhase, null, null, null, null, null,
+            job.ProgressPercent, job.ProgressBytesCompleted, job.ProgressBytesTotal, message,
+            clock.UtcNow.AddSeconds(30), clock.UtcNow);
+        await jobs.SaveChangesAsync(cancellationToken);
     }
 
     private async Task FinishStagedOutputsAsync(

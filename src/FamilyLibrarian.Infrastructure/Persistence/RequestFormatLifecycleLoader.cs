@@ -130,7 +130,7 @@ internal sealed class RequestFormatLifecycleLoader(AppDbContext database, IProvi
         RequestFormatLifecycle.AwaitingApproval or RequestFormatLifecycle.ApprovalPaused or
         RequestFormatLifecycle.PolicyBlocked or
         RequestFormatLifecycle.ApprovedWaiting or RequestFormatLifecycle.ApprovedHeld or
-        RequestFormatLifecycle.PendingReconciliation or
+        RequestFormatLifecycle.PendingReconciliation or RequestFormatLifecycle.NotCollected or
         RequestFormatLifecycle.WithdrawalPending or RequestFormatLifecycle.AwaitingNextCheck;
 
     /// <summary>The newest live job of each format, or else its newest unfinished one (a failed job still tells a story).</summary>

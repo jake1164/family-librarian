@@ -73,6 +73,7 @@ public sealed record FormatAttentionView(
             RequestFormatLifecycle.ApprovedWaiting => "Approved, waiting",
             RequestFormatLifecycle.ApprovedHeld => "Approved, held",
             RequestFormatLifecycle.PendingReconciliation => "Confirming with source",
+            RequestFormatLifecycle.NotCollected => "Finished, not collected",
             RequestFormatLifecycle.WithdrawalPending => "Withdrawal pending",
             RequestFormatLifecycle.AwaitingNextCheck => "Awaiting next check",
             _ => null
@@ -133,6 +134,7 @@ public static class RequestFormatLifecycle
     public const string ApprovedHeld = "ApprovedHeld";
     public const string ApprovedHeldAction = "ApprovedHeldAction";
     public const string PendingReconciliation = "PendingReconciliation";
+    public const string NotCollected = "NotCollected";
     public const string WithdrawalPending = "WithdrawalPending";
     public const string AwaitingNextCheck = "AwaitingNextCheck";
 
@@ -213,6 +215,13 @@ public static class RequestFormatLifecycle
 
         if (jobIsLive)
         {
+            // The source has finished, so what it could not say earlier about the start no longer matters.
+            if (ProviderJobPickup.HasFailed(facts.JobPhase))
+            {
+                return Quiet(NotCollected,
+                    "The source finished this download, but the file could not be collected. It is tried again.");
+            }
+
             // An outcome the provider cannot yet state comes before any other grant case, and nothing else is started.
             if (facts.JobHold == ProviderJobFormatHold.Unconfirmed)
             {
@@ -364,7 +373,7 @@ public static class RequestFormatLifecycle
             AwaitingNextCheck when baseProgress?.Code == RequestFormatProgress.FileRemovedCode =>
                 Requester(AwaitingNextCheck, "Waiting for the next scheduled check."),
             AwaitingApproval or ApprovalPaused => Requester(LibrarianReviewing, "A librarian is reviewing this."),
-            ApprovedWaiting or ApprovedHeld or ApprovedHeldAction or PendingReconciliation => Requester(BeingArranged, "This is being arranged."),
+            ApprovedWaiting or ApprovedHeld or ApprovedHeldAction or PendingReconciliation or NotCollected => Requester(BeingArranged, "This is being arranged."),
             _ => baseProgress
         };
 

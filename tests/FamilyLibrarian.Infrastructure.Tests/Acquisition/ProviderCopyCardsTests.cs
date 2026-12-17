@@ -115,6 +115,36 @@ public sealed class ProviderCopyCardsTests
     }
 
     [TestMethod]
+    // A wrong copy was replaced and other copies now wait for approval: that wait is not about the discarded file.
+    [DataRow("AwaitingApproval")]
+    [DataRow("SecurityReviewRequired")]
+    [DataRow("SecurityScanInProgress")]
+    public void ADiscardedFileNeverHoldsTheFormat(string code)
+    {
+        var job = Completed();
+        var format = new RequestFormatView(
+            job.RequestFormatId, RequestMediaType.Audiobook, RequestFormatStatus.Requested,
+            new RequestFormatProgressView(code, code));
+
+        var described = ProviderCopyCards.Describe(job, format, isCurrentFile: true, live: null, isFileDiscarded: true);
+
+        Assert.AreEqual("NotUsed", described.Stage);
+        Assert.AreEqual(ProviderCopyAlternatives.Open, described.Alternatives);
+    }
+
+    [TestMethod]
+    public void ADeliveredCopyStaysDeliveredAfterItsStagedFileIsCleanedUp()
+    {
+        var job = Completed();
+        var format = new RequestFormatView(
+            job.RequestFormatId, RequestMediaType.Audiobook, RequestFormatStatus.Available, null);
+
+        var described = ProviderCopyCards.Describe(job, format, isCurrentFile: true, live: null, isFileDiscarded: true);
+
+        Assert.AreEqual("Delivered", described.Stage);
+    }
+
+    [TestMethod]
     public void ALaterFilesProgressIsNotReportedAsThisCopys()
     {
         var described = Describe(Completed(), new RequestFormatProgressView("Publishing", "Publishing"), isCurrentFile: false);

@@ -2,6 +2,10 @@ using FamilyLibrarian.Domain.Acquisition;
 
 namespace FamilyLibrarian.Application.Acquisition;
 
+/// <param name="JobId">The local acquisition that produced the file.</param>
+/// <param name="FileDiscarded">Whether that file was destroyed, rejected or ruled out, so nothing will be made of it.</param>
+public sealed record CurrentAcquisition(Guid JobId, bool FileDiscarded);
+
 public interface IProviderAcquisitionJobStore
 {
     Task<ProviderAcquisitionJob?> FindAsync(Guid id, CancellationToken cancellationToken);
@@ -62,9 +66,9 @@ public interface IProviderAcquisitionJobStore
     /// For each of these formats that has a received file, the local acquisition that produced the newest one: the file
     /// the format's progress describes. Formats whose newest file came from no recorded acquisition are absent.
     /// </summary>
-    Task<IReadOnlyDictionary<Guid, Guid>> ListCurrentAcquisitionsAsync(
+    Task<IReadOnlyDictionary<Guid, CurrentAcquisition>> ListCurrentAcquisitionsAsync(
         IReadOnlyCollection<Guid> requestFormatIds, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyDictionary<Guid, Guid>>(new Dictionary<Guid, Guid>());
+        Task.FromResult<IReadOnlyDictionary<Guid, CurrentAcquisition>>(new Dictionary<Guid, CurrentAcquisition>());
 
     /// <summary>Jobs for this format that have not finished: queued, running or waiting on a person.</summary>
     Task<IReadOnlyList<ProviderAcquisitionJob>> ListActiveForFormatAsync(Guid requestFormatId, CancellationToken cancellationToken) =>

@@ -196,6 +196,30 @@ public sealed class SupervisedCopiesPanelRenderTests
     }
 
     [TestMethod]
+    [DataRow(null, null, true)]
+    [DataRow("AwaitingApproval", ProviderCopyRules.Open, true)]
+    [DataRow("Failed", ProviderCopyRules.Open, true)]
+    [DataRow("Withdrawn", ProviderCopyRules.Open, true)]
+    [DataRow("ApprovedWaiting", ProviderCopyRules.AcknowledgeToStart, false)]
+    [DataRow("Confirming", ProviderCopyRules.Closed, false)]
+    [DataRow("Downloading", ProviderCopyRules.Closed, false)]
+    public async Task TheAskToChooseWarningIsShownOnlyWhileNoCopyIsChosen(
+        string? stage, string? alternatives, bool shown)
+    {
+        var response = new SupervisedSearchResponse(
+            true, [new SupervisedFormatResponse(FormatId, "Ebook", true, [], HeldForAdministrator: true)]);
+        ProviderCopyResponse[] copies = stage is null
+            ? []
+            : [new(Guid.NewGuid(), FormatId, "Ebook", "example-source", "Example Source", "items/1", Release: null,
+                Stage: stage, ChipStatus: "Requested", ProgressCode: null, Label: stage, Explanation: "",
+                Alternatives: alternatives!, CanCancel: false, CanRetryWithdrawal: false)];
+
+        var html = await RenderAsync(response, copies);
+
+        Assert.AreEqual(shown, html.Contains("Let the ordinary copy download", StringComparison.Ordinal), html);
+    }
+
+    [TestMethod]
     [DataRow(30, 20, 5, "Ratio 1.50 → 1.20 if counted.", false)]
     [DataRow(30, 20, 10, "Ratio 1.50 → 1.00 if counted.", false)]
     [DataRow(30, 20, 11, "Ratio 1.50 → 0.96 if counted.", true)]
@@ -251,7 +275,8 @@ public sealed class SupervisedCopiesPanelRenderTests
 
     private static bool IsOpen(string html) => Regex.IsMatch(html, @"<details[^>]*\sopen[\s=>]");
 
-    private static async Task<string> RenderAsync(SupervisedSearchResponse response)
+    private static async Task<string> RenderAsync(
+        SupervisedSearchResponse response, IReadOnlyList<ProviderCopyResponse>? copies = null)
     {
         var http = new HttpClient(new Handler(response)) { BaseAddress = new Uri("http://localhost/") };
         var antiforgery = new AntiforgeryTokenProvider(http);
@@ -264,7 +289,8 @@ public sealed class SupervisedCopiesPanelRenderTests
         await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);
         return await renderer.Dispatcher.InvokeAsync(async () =>
             (await renderer.RenderComponentAsync<SupervisedCopiesPanel>(ParameterView.FromDictionary(
-                new Dictionary<string, object?> { ["RequestId"] = Guid.NewGuid() }))).ToHtmlString());
+                new Dictionary<string, object?> { ["RequestId"] = Guid.NewGuid(), ["Copies"] = copies ?? [] })))
+                .ToHtmlString());
     }
 
     private sealed class Handler(SupervisedSearchResponse response) : HttpMessageHandler
