@@ -1,6 +1,7 @@
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Matching;
 using FamilyLibrarian.Application.Providers;
+using FamilyLibrarian.Domain.Catalog;
 using FamilyLibrarian.Domain.Requests;
 
 namespace FamilyLibrarian.Application.Acquisition;
@@ -44,7 +45,6 @@ public static class SearchVariantPlanner
     {
         ArgumentNullException.ThrowIfNull(requested);
 
-        var isbn13 = requested.Isbn13Candidates.FirstOrDefault();
         var work = new ExternalProviderWorkEvidence(
             // Search on the title without its subtitle so a long catalog title still finds the release; the
             // verification afterwards still uses the full identity.
@@ -59,7 +59,16 @@ public static class SearchVariantPlanner
             requested.Language,
             requested.PublicationYear,
             requested.Publisher,
-            Identifiers: isbn13 is null ? [] : [new BookIdentifier("isbn13", isbn13)]);
+            // Every edition's ISBN goes in this one request. A separate search per ISBN repeats the same title query at a
+            // source that searches by title, and used up its whole time limit before any other title was tried.
+            Identifiers:
+            [
+                .. requested.Isbn13Candidates
+                    .Where(isbn => !string.IsNullOrWhiteSpace(isbn))
+                    .Select(isbn => isbn.Trim())
+                    .Distinct(StringComparer.Ordinal)
+                    .Select(isbn => new BookIdentifier("isbn13", isbn))
+            ]);
         return new SearchVariant(SearchVariantKind.Base, string.Empty, work, edition);
     }
 
@@ -81,17 +90,6 @@ public static class SearchVariantPlanner
             }
         }
 
-        // Other editions' ISBNs: the base request sends only the first.
-        var baseIsbn = requested.Isbn13Candidates.FirstOrDefault();
-        foreach (var isbn in requested.Isbn13Candidates
-                     .Where(isbn => !string.IsNullOrWhiteSpace(isbn) && !string.Equals(isbn, baseIsbn, StringComparison.Ordinal))
-                     .Select(isbn => isbn.Trim())
-                     .Order(StringComparer.Ordinal))
-        {
-            Add(SearchVariantKind.Isbn, isbn, baseVariant.Work,
-                baseVariant.Edition with { Identifiers = [new BookIdentifier("isbn13", isbn)] });
-        }
-
         var baseTitle = baseVariant.Work.Title;
         foreach (var alternate in requested.AlternateTitles ?? [])
         {
@@ -102,6 +100,14 @@ public static class SearchVariantPlanner
 
             var reduced = ExternalSearchTitle.Build(alternate);
             if (reduced.Length == 0 || string.Equals(Normalize(reduced), Normalize(baseTitle), StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // Editions include translations. Search one only when it carries the book's name or is in its language;
+            // every stored title still counts when a result is verified.
+            if (!ContainsTitle(reduced, baseTitle) &&
+                requested.SameLanguageTitles?.Contains(alternate, StringComparer.Ordinal) != true)
             {
                 continue;
             }
@@ -130,6 +136,10 @@ public static class SearchVariantPlanner
 
         return variants;
     }
+
+    private static bool ContainsTitle(string title, string baseTitle) =>
+        $" {CatalogText.NormalizeForMatch(title)} ".Contains(
+            $" {CatalogText.NormalizeForMatch(baseTitle)} ", StringComparison.Ordinal);
 
     /// <summary>"Last, First" and, when the first name is more than an initial, "F. Last".</summary>
     private static IEnumerable<string> AuthorForms(string? author)

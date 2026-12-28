@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Catalog.Discovery;
+using FamilyLibrarian.Application.Matching;
 using FamilyLibrarian.Domain.Catalog;
 
 namespace FamilyLibrarian.Infrastructure.Metadata;
@@ -255,7 +256,7 @@ public sealed partial class HardcoverBookMetadataProvider(
             Id,
             DisplayName,
             book.Id.ToString(CultureInfo.InvariantCulture),
-            title,
+            PackagedTitle.Clean(title),
             authors,
             description,
             coverUrl,

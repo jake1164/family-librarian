@@ -114,3 +114,6 @@ public sealed record CatalogIssueReportResponse(
     string? NextCursor);
 
 public sealed record CatalogIssueResponse(string Kind, string Subject, string? Reason, IReadOnlyList<Guid> Ids, DateTimeOffset? ObservedAtUtc);
+
+/// <summary>An administrator's corrected title for a saved book.</summary>
+public sealed record RenameWorkRequest(string Title);

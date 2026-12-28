@@ -72,6 +72,21 @@ public sealed class Work
     }
 
     /// <summary>Records the identity class of a Work being created. A saved Work's class is never reassigned.</summary>
+    /// <summary>An administrator's correction of the title. False when it is already that title.</summary>
+    public bool Rename(string canonicalTitle, DateTimeOffset atUtc)
+    {
+        var title = Author.RequireText(canonicalTitle, nameof(canonicalTitle));
+        if (string.Equals(title, CanonicalTitle, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        CanonicalTitle = title;
+        NormalizedTitle = CatalogText.NormalizeForMatch(title);
+        UpdatedAtUtc = atUtc;
+        return true;
+    }
+
     public void SetVersionClass(string versionClass)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(versionClass);

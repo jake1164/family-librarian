@@ -182,7 +182,7 @@ public sealed partial class ExternalProviderRecheckService(
                         var identity = new BookIdentity(
                             work.Title, work.PrimaryAuthor, work.Isbn13s,
                             work.Authors, work.Series, work.Language, work.PublicationYear, work.Publisher,
-                            work.AlternateTitles);
+                            work.AlternateTitles, work.SameLanguageTitles);
                         // Candidates already ruled out for this format must not
                         // be nominated again -- a requester's "keep looking",
                         // and any candidate a previous unattended attempt

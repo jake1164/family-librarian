@@ -27,6 +27,9 @@ public interface IWorkLookup
 /// example, an original-language edition title), never provider-supplied
 /// labels or inferred translations.
 /// </param>
+/// <param name="SameLanguageTitles">
+/// The <paramref name="AlternateTitles"/> recorded on an edition in the Work's language (English when that is unknown).
+/// </param>
 /// <param name="FirstPublicationDate">From the catalog Work; null when unknown. Anchors the AF-10 recheck scale.</param>
 public sealed record WorkSummary(
     Guid WorkId,
@@ -41,4 +44,5 @@ public sealed record WorkSummary(
     IReadOnlyList<string>? AlternateTitles = null,
     DateOnly? FirstPublicationDate = null,
     int? CatalogPageCount = null,
-    int? CatalogAudioSeconds = null);
+    int? CatalogAudioSeconds = null,
+    IReadOnlyList<string>? SameLanguageTitles = null);

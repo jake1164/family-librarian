@@ -219,7 +219,8 @@ public sealed record BookIdentity(
     string? Language = null,
     int? PublicationYear = null,
     string? Publisher = null,
-    IReadOnlyList<string>? AlternateTitles = null);
+    IReadOnlyList<string>? AlternateTitles = null,
+    IReadOnlyList<string>? SameLanguageTitles = null);
 
 /// <summary>Advertises store-offer discovery. No concrete implementation ships in M8.</summary>
 public interface IStoreOfferProvider

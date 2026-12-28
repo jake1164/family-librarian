@@ -724,7 +724,7 @@ internal static class AdminRequestEndpoints
         var identity = new BookIdentity(
             work.Title, work.PrimaryAuthor, work.Isbn13s,
             work.Authors, work.Series, work.Language, work.PublicationYear, work.Publisher,
-            work.AlternateTitles);
+            work.AlternateTitles, work.SameLanguageTitles);
 
         IReadOnlyList<FulfillmentOption> options;
         try

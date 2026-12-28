@@ -25,7 +25,7 @@ public sealed partial class ExternalProviderRecheckService
         var prepared = new Dictionary<string, PreparedSearch>(StringComparer.OrdinalIgnoreCase);
         if (searchGuidance is null || work is null || !await searchGuidance.IsEnabledAsync(cancellationToken)) return prepared;
         var identity = new BookIdentity(work.Title, work.PrimaryAuthor, work.Isbn13s, work.Authors, work.Series,
-            work.Language, work.PublicationYear, work.Publisher, work.AlternateTitles);
+            work.Language, work.PublicationYear, work.Publisher, work.AlternateTitles, work.SameLanguageTitles);
         var cycleStart = clock.UtcNow;
         foreach (var provider in scheduled)
         {

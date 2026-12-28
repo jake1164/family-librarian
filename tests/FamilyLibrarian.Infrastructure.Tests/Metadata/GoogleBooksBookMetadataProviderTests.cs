@@ -11,6 +11,22 @@ namespace FamilyLibrarian.Infrastructure.Tests.Metadata;
 public sealed class GoogleBooksBookMetadataProviderTests
 {
     [TestMethod]
+    public async Task ATieInVolumeIsShownByItsBookTitleAndItsEditionKeepsThePrintedName()
+    {
+        using var handler = new StubHttpMessageHandler((_, _) => JsonResponse(
+            """
+            {"items":[{"id":"tie-in-1","volumeInfo":{"title":"Insurgent Movie Tie-in Edition","authors":["Veronica Roth"]}}]}
+            """));
+        using var httpClient = CreateHttpClient(handler);
+
+        var results = await CreateProvider(httpClient).SearchAsync(new BookSearchQuery("Insurgent"), CancellationToken.None);
+
+        var candidate = results.Candidates.Single();
+        Assert.AreEqual("Insurgent", candidate.Title);
+        Assert.AreEqual("Insurgent Movie Tie-in Edition", candidate.Editions.Single().Title);
+    }
+
+    [TestMethod]
     public async Task SearchAsyncNormalizesVolumeEvidenceAndAddsTheKeyInTheHandler()
     {
         Uri? requestedUri = null;

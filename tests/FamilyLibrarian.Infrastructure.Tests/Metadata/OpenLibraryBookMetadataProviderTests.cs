@@ -292,6 +292,26 @@ public sealed class OpenLibraryBookMetadataProviderTests
     }
 
     [TestMethod]
+    public async Task AnUntaggedEditionUnderAnotherNameDoesNotRetitleOrRelabelAWorkPublishedInEnglish()
+    {
+        using var handler = new StubHttpMessageHandler((_, _) =>
+            JsonResponse(
+                """
+                {"docs":[{"key":"/works/OL15719630W","title":"Divergent","author_name":["Veronica Roth"],
+                  "publisher":["POCKET JEUNESSE"],"language":["dut","fre","eng"],
+                  "editions":{"docs":[{"key":"/books/OL43667328M","title":"Insurgent"}]}}]}
+                """));
+        using var httpClient = CreateHttpClient(handler);
+
+        var results = await CreateProvider(httpClient).SearchAsync(new BookSearchQuery("Insurgent"), CancellationToken.None);
+
+        var candidate = results.Candidates.Single();
+        Assert.AreEqual("Divergent", candidate.Title);
+        Assert.AreEqual("en", candidate.Language);
+        Assert.IsNull(candidate.Publisher);
+    }
+
+    [TestMethod]
     public async Task SearchAsyncUsesValidatedIsbnQueryAndKeepsAYearOnlyDateAtYearPrecision()
     {
         Uri? requestedUri = null;
@@ -444,7 +464,7 @@ public sealed class OpenLibraryBookMetadataProviderTests
 
         Assert.HasCount(1, results.Candidates);
         var candidate = results.Candidates[0];
-        Assert.AreEqual("Threshing Day (Wing and Claw Collection)", candidate.Title);
+        Assert.AreEqual("Threshing Day", candidate.Title);
         Assert.AreEqual(
             "https://covers.openlibrary.org/b/id/15260611-L.jpg?default=false",
             candidate.CoverUrl);
@@ -658,6 +678,47 @@ public sealed class OpenLibraryBookMetadataProviderTests
         Assert.IsNotNull(candidate);
         Assert.AreEqual("Killing Floor", candidate.Title);
         Assert.AreEqual("Jove Books", candidate.Publisher);
+    }
+
+    [TestMethod]
+    public async Task GetDetailsAsyncKeepsTheWorkTitleWhenTheEditionOnlyAddsPackagingToIt()
+    {
+        // Live OL16325201W: a text search returns the edition "Insurgent", but
+        // the key: lookup returns an arbitrary English one, here the movie
+        // tie-in. A request was saved and searched for under that name.
+        using var handler = new StubHttpMessageHandler((request, _) =>
+            request.RequestUri!.AbsolutePath.EndsWith("editions.json", StringComparison.Ordinal)
+                ? JsonResponse("""{ "entries": [] }""")
+                : JsonResponse(
+                    """
+                    {
+                      "docs": [
+                        {
+                          "key": "/works/OL16325201W",
+                          "title": "Insurgent",
+                          "author_name": ["Veronica Roth"],
+                          "editions": {
+                            "docs": [
+                              {
+                                "key": "/books/OL1M",
+                                "title": "Insurgent Movie Tie-in Edition (Divergent Series)",
+                                "language": ["eng"]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                    """));
+        using var httpClient = CreateHttpClient(handler);
+        var provider = CreateProvider(httpClient);
+
+        var candidate = await provider.GetDetailsAsync("OL16325201W", CancellationToken.None);
+
+        Assert.IsNotNull(candidate);
+        Assert.AreEqual("Insurgent", candidate.Title);
+        // The packaged title stays on the edition, so it can still be recognised.
+        Assert.AreEqual("Insurgent Movie Tie-in Edition (Divergent Series)", candidate.Editions.Single().Title);
     }
 
     [TestMethod]

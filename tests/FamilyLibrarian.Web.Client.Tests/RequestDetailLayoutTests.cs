@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using FamilyLibrarian.Contracts.Catalog;
 using Bunit;
 using FamilyLibrarian.Contracts.Acquisition;
 using FamilyLibrarian.Contracts.Realtime;
@@ -114,6 +115,28 @@ public sealed class RequestDetailLayoutTests
     }
 
     [TestMethod]
+    public async Task AnAdministratorCanSendACorrectedTitleForTheRequestedBook()
+    {
+        renamedTo = null;
+        await using var context = NewContext();
+        var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+
+        cut.WaitForElement("button.request-edit-title").Click();
+        cut.Find(".request-title-field input").Input(" There and Back Again ");
+        cut.Find("button.request-save-title").Click();
+
+        cut.WaitForAssertion(() => Assert.AreEqual("There and Back Again", renamedTo));
+    }
+
+    private static string? renamedTo;
+
+    private static async Task<HttpResponseMessage> RenameAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        renamedTo = (await request.Content!.ReadFromJsonAsync<RenameWorkRequest>(cancellationToken))!.Title;
+        return new HttpResponseMessage(HttpStatusCode.NoContent);
+    }
+
+    [TestMethod]
     public async Task AfterOneOfTwoFormatsIsRemovedOnlyTheOtherIsConfirmedAsRemovedByHand()
     {
         delivered = ["Ebook", "Audiobook"];
@@ -225,6 +248,7 @@ public sealed class RequestDetailLayoutTests
         {
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/replace-copy", StringComparison.Ordinal)) return ReplaceCopyAsync(request, cancellationToken);
+            if (path.EndsWith("/title", StringComparison.Ordinal)) return RenameAsync(request, cancellationToken);
             object? body = path switch
             {
                 _ when path.EndsWith("/provider-activity", StringComparison.Ordinal) => new ProviderActivityResponse(

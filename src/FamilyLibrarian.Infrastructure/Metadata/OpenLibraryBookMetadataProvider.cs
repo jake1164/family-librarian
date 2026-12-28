@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Catalog.Discovery;
+using FamilyLibrarian.Application.Matching;
 using FamilyLibrarian.Domain.Catalog;
 using Microsoft.Extensions.Options;
 
@@ -173,8 +174,8 @@ public sealed partial class OpenLibraryBookMetadataProvider(
             // An untagged edition only lends the fields that describe the
             // physical record. Its title and language are not confirmed to be
             // the preferred ones, so the work title stays.
-            Title = languageConfirmed && !string.IsNullOrWhiteSpace(edition.Title)
-                ? edition.Title.Trim()
+            Title = languageConfirmed
+                ? DisplayTitle(edition.Title, candidate.WorkTitle ?? candidate.Title)
                 : candidate.Title,
             CoverUrl = GetCoverUrl(FirstCoverId(edition.Covers)) ?? candidate.CoverUrl,
             Publisher = edition.Publishers?
@@ -207,6 +208,14 @@ public sealed partial class OpenLibraryBookMetadataProvider(
             edition.StartsWith(work, StringComparison.Ordinal) &&
             (edition.Length == work.Length || edition[work.Length] == ' ');
     }
+
+    // An edition's title stands in for the work's only when it names the book differently (the work title is often in
+    // another language). The work title plus edition wording ("... Movie Tie-in Edition") is one printing's packaging,
+    // and a request saved under it is searched for under a name few releases carry.
+    private static string DisplayTitle(string? editionTitle, string workTitle) =>
+        string.IsNullOrWhiteSpace(editionTitle) || TitleMatchesWorkTitle(editionTitle, workTitle)
+            ? PackagedTitle.Clean(workTitle)
+            : PackagedTitle.Clean(editionTitle);
 
     private static string NormalizeTitle(string? value)
     {
@@ -358,11 +367,18 @@ public sealed partial class OpenLibraryBookMetadataProvider(
         // silently substitute a completely different-language title instead
         // of just keeping the one real edition's own.
         var editionConfirmedOtherLanguage = primaryEditionLanguage is not null && !useEditionFields;
+        // The work's language list says every language it was ever published in. When English is one of them, an
+        // untagged edition under another name is not evidence of what the book is called: observed live, a search for
+        // "insurgent" returned the work "Divergent" with an untagged edition titled "Insurgent".
+        var workHasPreferredLanguage = GetStrings(document.Languages).Any(code => string.Equals(
+            LanguageCodeNormalizer.Normalize(code), PreferredLanguage, StringComparison.OrdinalIgnoreCase));
         var useEditionRecord = primaryEdition is not null && !editionConfirmedOtherLanguage &&
-            (trustUntaggedEditionTitle || useEditionFields);
-        var displayTitle = useEditionRecord && !string.IsNullOrWhiteSpace(primaryEdition!.Title)
-            ? primaryEdition.Title.Trim()
-            : title;
+            (useEditionFields || (trustUntaggedEditionTitle &&
+                (!workHasPreferredLanguage || TitleMatchesWorkTitle(primaryEdition.Title, title))));
+        // Then the work's mixed publisher list is no better: it named a French house on an English book.
+        var rejectedUntaggedEdition = trustUntaggedEditionTitle && primaryEdition is not null &&
+            primaryEditionLanguage is null && !useEditionRecord;
+        var displayTitle = useEditionRecord ? DisplayTitle(primaryEdition!.Title, title) : PackagedTitle.Clean(title);
 
         // The cover is tied to the title, not to the looser language rule the
         // other fields use: whichever edition's title is being shown must be
@@ -376,8 +392,9 @@ public sealed partial class OpenLibraryBookMetadataProvider(
         var coverId = useEditionRecord ? primaryEdition!.CoverId ?? document.CoverId : document.CoverId;
         var publisher = useEditionFields
             ? FirstString(primaryEdition!.Publishers) ?? FirstString(document.Publishers)
-            : FirstString(document.Publishers);
-        var language = useEditionFields
+            : rejectedUntaggedEdition ? null : FirstString(document.Publishers);
+        // Never the first of a mixed list when English is in it: that labelled English books "Dutch".
+        var language = useEditionFields || workHasPreferredLanguage
             ? PreferredLanguage
             : LanguageCodeNormalizer.Normalize(FirstString(document.Languages));
 
@@ -398,7 +415,7 @@ public sealed partial class OpenLibraryBookMetadataProvider(
             GetDescription(document.Description),
             GetCoverUrl(coverId),
             firstPublished?.Date,
-            GetEditions(document, displayTitle),
+            GetEditions(document, title),
             [],
             publisher,
             document.NumberOfPagesMedian is > 0 ? document.NumberOfPagesMedian : null,
@@ -409,7 +426,7 @@ public sealed partial class OpenLibraryBookMetadataProvider(
                 .ToArray(),
             SourceUrl: $"https://openlibrary.org/works/{externalId}",
             Language: language,
-            WorkTitle: title)
+            WorkTitle: PackagedTitle.Clean(title))
         {
             PublicationDatePrecision = PublicationDateParser.Stated(firstPublished),
             // first_publish_date is Open Library's work-level original publication date.

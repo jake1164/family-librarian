@@ -26,6 +26,13 @@ public sealed class AlternateWorkTitlesTests
         Assert.IsTrue(AlternateWorkTitles.IsUsable(title, Authors));
 
     [TestMethod]
+    [DataRow("Special Edition")]
+    [DataRow("Collector's Edition")]
+    [DataRow("The Movie Tie-in Edition")]
+    public void ATitleThatIsOnlyEditionWordingIsNotUsable(string title) =>
+        Assert.IsFalse(AlternateWorkTitles.IsUsable(title, Authors));
+
+    [TestMethod]
     public void EveryCreditedAuthorIsConsidered() =>
         Assert.IsFalse(AlternateWorkTitles.IsUsable("Jack Carr", ["Rebecca Yarros", "Carr, Jack (Joint pseudonym)"]));
 
