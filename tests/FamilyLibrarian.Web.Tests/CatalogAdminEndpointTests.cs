@@ -56,6 +56,7 @@ public sealed class CatalogAdminEndpointTests
         var routes = new (HttpMethod Method, string Url)[]
         {
             (HttpMethod.Post, $"/api/v1/admin/catalog/works/{workId}/refresh"),
+            (HttpMethod.Put, $"/api/v1/admin/catalog/works/{workId}/title"),
             (HttpMethod.Get, $"/api/v1/admin/catalog/works/{workId}/sources"),
             (HttpMethod.Get, "/api/v1/admin/catalog/issues?category=possible-duplicates")
         };
@@ -115,6 +116,32 @@ public sealed class CatalogAdminEndpointTests
         Assert.AreEqual(HttpStatusCode.Conflict, retired.StatusCode);
         using var problem = JsonDocument.Parse(await retired.Content.ReadAsStringAsync());
         Assert.AreEqual("catalog.work_retired", problem.RootElement.GetProperty("code").GetString());
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ title
+
+    [TestMethod]
+    public async Task AnAdministratorCanCorrectASavedTitleAndTheChangeIsAudited()
+    {
+        await using var rig = await ObservationRig.CreateAsync();
+        rig.Demo.Records["r"] = Book("demo", "r", "Packaged Book Movie Tie-in Edition", ["Re Writer"], [Edition("Packaged Book", Isbn1)]);
+        var workId = (await rig.ResolveAsync("demo", "r")).Work.Id;
+        var url = $"/api/v1/admin/catalog/works/{workId}/title";
+        using var admin = await AdminAsync(rig);
+
+        using var blank = await admin.PutAsJsonAsync(url, new RenameWorkRequest("  "));
+        Assert.AreEqual(HttpStatusCode.BadRequest, blank.StatusCode);
+        using var unknown = await admin.PutAsJsonAsync($"/api/v1/admin/catalog/works/{Guid.NewGuid()}/title", new RenameWorkRequest("Any"));
+        Assert.AreEqual(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        using var response = await admin.PutAsJsonAsync(url, new RenameWorkRequest(" Packaged Book "));
+
+        Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode, await response.Content.ReadAsStringAsync());
+        var work = await rig.DbAsync(database => database.Works.AsNoTracking().SingleAsync(item => item.Id == workId));
+        Assert.AreEqual("Packaged Book", work.CanonicalTitle);
+        Assert.AreEqual("packaged book", work.NormalizedTitle);
+        Assert.AreEqual(1, await rig.DbAsync(database =>
+            database.AuditEvents.CountAsync(item => item.Action == "catalog.work_title_changed")));
     }
 
     // ------------------------------------------------------------------------------------------------------------ sources

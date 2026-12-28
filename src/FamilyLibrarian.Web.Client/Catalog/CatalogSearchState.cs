@@ -39,6 +39,7 @@ public sealed class CatalogSearchState : IDisposable
         HasMore = false;
         CompletedRunId = null;
         AvailabilityByResultKey.Clear();
+        IncludeOtherLanguages = false;
     }
 
     public void Dispose()
@@ -53,6 +54,9 @@ public sealed class CatalogSearchState : IDisposable
     public int CurrentPage { get; set; } = 1;
     public bool HasMore { get; set; }
     public Guid? CompletedRunId { get; set; }
+
+    /// <summary>Whether results stated to be in another language are shown. Kept across searches until a reload or sign-out.</summary>
+    public bool IncludeOtherLanguages { get; set; }
 
     /// <summary>
     /// Availability is a point-in-time enrichment result. A fresh catalog

@@ -2,6 +2,29 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [v1.0.0-alpha.7.14] — 2026-12-28
+
+Plain book titles, fewer repeated searches, English search results, and source
+warnings that mean something. No database upgrade. FLP-Fetch 0.51.5 is
+recommended; either app can be updated first.
+
+### Fixes
+
+- A book is shown and saved under its own title, not one printing's packaging such as "Movie Tie-in Edition".
+  Books already saved keep their title until you edit it.
+- A search card no longer takes its title from an unlabelled edition with another name, or calls a book with
+  English editions "Dutch" or another language.
+- A source search sends every ISBN at once instead of searching the same title once for each. Extra titles are
+  searched only when they could find the book.
+- Source warnings count only sources that are switched on and have a problem of their own. A book whose copy
+  failed is no longer counted against its source, and the Tasks page lists the sources it counts.
+- A source that is switched off no longer shows the result of its last check, and its **Test** button is off.
+
+### Changes
+
+- Search shows English results, and those with no stated language. **Include other languages** shows the rest.
+- An administrator can change a book's title from the request page. Waiting requests are then searched again.
+
 ## [v1.0.0-alpha.7.13] — 2026-12-17
 
 Fixes for choosing and following copies that need approval. Update FLP-Fetch to

@@ -120,6 +120,9 @@ internal static class AdminTasksEndpoints
         PublishingQueueService publishing,
         SystemReadinessService readiness,
         ProviderBrowserLinks browserLinks,
+        IProviderRegistry registry,
+        IExternalProviderStore externalProviders,
+        ProviderAdminService builtIns,
         IClock clock,
         CancellationToken cancellationToken)
     {
@@ -148,6 +151,16 @@ internal static class AdminTasksEndpoints
         var systemReadiness = await readiness.GetReadinessAsync(cancellationToken);
         var publishingIssues = systemReadiness.DegradedComponents
             .Where(component => component.Category == SystemReadinessCategories.Publishing)
+            .ToArray();
+
+        // Sources with a problem now, each once: repeated failed lookups or a block, and a failing health check.
+        var sourceIssues = (await AdminRequestEndpoints.CurrentSourceIssuesAsync(
+                providerAttempts, registry, externalProviders, builtIns, browserLinks, clock, cancellationToken))
+            .Select(issue => new DegradedSystemComponentResponse(
+                SystemReadinessCategories.Source, issue.DisplayName, issue.Summary))
+            .Concat(systemReadiness.DegradedComponents
+                .Where(component => component.Category == SystemReadinessCategories.Source))
+            .DistinctBy(issue => issue.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
         var requestResponses = requestList
@@ -215,7 +228,7 @@ internal static class AdminTasksEndpoints
                 FamilyLibrarian.Domain.Acquisition.MediaAssetStorageState.Processing or
                 FamilyLibrarian.Domain.Acquisition.MediaAssetStorageState.Unmatched or
                 FamilyLibrarian.Domain.Acquisition.MediaAssetStorageState.Rejected),
-            providerResponses.Count(attempt => attempt.Outcome is "Failed" or "Blocked"),
+            sourceIssues.Length,
             importResponses.Count(import => import.Status != "Available") +
             deliveryResponses.Count(delivery => delivery.Status != "Delivered") +
             kindleDeliveryResponses.Count(attempt => attempt.Status == "Failed" && !attempt.KindleDeleted) +
@@ -230,6 +243,7 @@ internal static class AdminTasksEndpoints
             importResponses,
             deliveryResponses,
             kindleDeliveryResponses,
-            publishingIssues));
+            publishingIssues,
+            sourceIssues));
     }
 }

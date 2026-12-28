@@ -138,7 +138,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
     {
         // No variant is the base search, exactly as before variants existed. A variant is the one search that found a
         // candidate, re-run to re-derive it; one the current catalog data no longer plans yields nothing.
-        var search = variant is null || variant.IsBase
+        // A copy remembered as found by a per-ISBN search: the base search now carries that ISBN.
+        var search = variant is null || variant.IsBase || variant.Kind == Acquisition.SearchVariantKind.Isbn
             ? Acquisition.SearchVariantPlanner.BaseVariant(identity)
             : variant.Kind == Acquisition.SearchVariantKind.AiSuggestion
                 ? Acquisition.SearchGuidanceVariants.Restore(identity, variant)

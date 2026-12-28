@@ -414,7 +414,8 @@
 
                 <MudDivider Class="my-2" />
                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
-                    <MudButton Variant="Variant.Outlined" Disabled="@providersBusy" OnClick="@(() => TestProviderAsync(provider.Id))">
+                    <MudButton Variant="Variant.Outlined" Class="provider-test"
+                               Disabled="@(providersBusy || !provider.IsEnabled)" OnClick="@(() => TestProviderAsync(provider.Id))">
                         Test connection
                     </MudButton>
                     <MudButton Variant="Variant.Outlined" Color="Color.Error" Disabled="@providersBusy"
@@ -422,12 +423,16 @@
                         Remove provider
                     </MudButton>
                 </MudStack>
-                @if (IsCardDirty(provider))
+                @if (!provider.IsEnabled)
+                {
+                    <MudText Typo="Typo.caption">This source is switched off, so it is not tested or checked. Enable it to test it.</MudText>
+                }
+                else if (IsCardDirty(provider))
                 {
                     <MudText Typo="Typo.caption">Test connection checks the saved settings. Save your changes first.</MudText>
                 }
 
-                @if (provider.LastTestedAtUtc is not null)
+                @if (provider.IsEnabled && provider.LastTestedAtUtc is not null)
                 {
                     <MudText Typo="Typo.body2" Class="mt-2">
                         <MudIcon Icon="@(provider.LastTestSucceeded == true ? Icons.Material.Filled.CheckCircle : Icons.Material.Filled.Error)"
@@ -1063,7 +1068,15 @@
             if (result.Succeeded)
             {
                 Snackbar.Saved(change.Value ? "Source enabled." : "Source disabled.");
-                _ = CheckProviderHealthAsync(id);
+                // A source that has never been connected to has declared nothing yet, and could not be tested while off.
+                if (change.Value && providers?.FirstOrDefault(provider => provider.Id == id) is { CachedProtocolVersion: null })
+                {
+                    await TestProviderAsync(id);
+                }
+                else
+                {
+                    _ = CheckProviderHealthAsync(id);
+                }
             }
         }
         finally

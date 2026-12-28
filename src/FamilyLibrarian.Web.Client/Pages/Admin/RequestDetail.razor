@@ -49,6 +49,30 @@
             <MudLink Href="@($"works/{request.Request.WorkId}")" Class="request-work-record" Typo="Typo.body2">
                 View the book record and its catalog sources
             </MudLink>
+            @if (titleDraft is null)
+            {
+                <div>
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Class="request-edit-title"
+                               StartIcon="@Icons.Material.Filled.Edit"
+                               OnClick="@(() => titleDraft = request.Request.WorkTitle)">
+                        Edit title
+                    </MudButton>
+                </div>
+            }
+            else
+            {
+                <MudStack Spacing="2" Class="mt-2">
+                    <MudTextField T="string" @bind-Value="titleDraft" Class="request-title-field" Label="Book title" MaxLength="1000" Immediate="true"
+                                  HelperText="Sources are searched by this title. Waiting requests for this book are searched again." />
+                    <MudStack Row="true" Spacing="1">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="request-save-title"
+                                   Disabled="@(isBusy || string.IsNullOrWhiteSpace(titleDraft))" OnClick="SaveTitleAsync">
+                            Save title
+                        </MudButton>
+                        <MudButton Variant="Variant.Text" Disabled="isBusy" OnClick="@(() => titleDraft = null)">Cancel</MudButton>
+                    </MudStack>
+                </MudStack>
+            }
         </div>
 
         @if (request.Participants is not null)
@@ -561,6 +585,7 @@
     private AdminBookRequestResponse? request;
     private WorkFulfillmentOptionsResponse? fulfillment;
     private ProviderInteractionResponse? waitingInteraction;
+    private string? titleDraft;
     private string? adminNote;
     private string? transitionReason;
     private bool isLoading = true;
@@ -836,6 +861,38 @@
         catch (HttpRequestException)
         {
             errorMessage = "The file could not be fetched. Please try again.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task SaveTitleAsync()
+    {
+        if (request is null || string.IsNullOrWhiteSpace(titleDraft))
+        {
+            return;
+        }
+
+        isBusy = true;
+        errorMessage = null;
+        try
+        {
+            if (await Catalog.RenameWorkAsync(request.Request.WorkId, titleDraft.Trim()))
+            {
+                titleDraft = null;
+                Snackbar.Add("Title saved.", Severity.Success);
+                await LoadAsync(preserveDraft: true);
+            }
+            else
+            {
+                errorMessage = "The title could not be saved.";
+            }
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "The title could not be saved. Please try again.";
         }
         finally
         {

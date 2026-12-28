@@ -681,6 +681,19 @@ public sealed class BookRequest
         return true;
     }
 
+    /// <summary>
+    /// Makes every source due again for a waiting request, because what is searched for has changed. A request that is
+    /// not waiting, or that has a question open, is left alone.
+    /// </summary>
+    public void SearchAgain(DateTimeOffset atUtc)
+    {
+        if (Status == RequestStatus.PendingAcquisition && QuestionKind is null)
+        {
+            StatusChangedAtUtc = atUtc;
+            UpdatedAtUtc = atUtc;
+        }
+    }
+
     public void SetAdminNote(string? adminNote, DateTimeOffset atUtc)
     {
         AdminNote = CleanNote(adminNote, MaxAdminNoteLength, nameof(adminNote));

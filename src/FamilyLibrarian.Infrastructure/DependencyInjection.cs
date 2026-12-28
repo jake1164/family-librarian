@@ -222,6 +222,7 @@ public static class DependencyInjection
         services.AddSingleton<ICatalogResolutionDiagnostics, CatalogResolutionLog>();
         services.AddScoped<OrphanedWorkRetirement>();
         services.AddScoped<CatalogWorkResolver>();
+        services.AddScoped<WorkTitleService>();
         services.AddScoped<CatalogObservationService>();
         services.AddScoped<ICatalogEvidenceReader, CatalogEvidenceReader>();
         services.AddScoped<CatalogEvidenceInspector>();

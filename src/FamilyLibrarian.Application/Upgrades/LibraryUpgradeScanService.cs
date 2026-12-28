@@ -168,7 +168,7 @@ public sealed class LibraryUpgradeScanService(
         var work = await workLookup.FindAsync(subject.WorkId, cancellationToken);
         if (work is null) return false;
         var identity = new BookIdentity(work.Title, work.PrimaryAuthor, work.Isbn13s, work.Authors, work.Series, work.Language,
-            work.PublicationYear, work.Publisher, work.AlternateTitles);
+            work.PublicationYear, work.Publisher, work.AlternateTitles, work.SameLanguageTitles);
         var variant = SearchVariantPlanner.Plan(identity, subject.MediaType)[0];
         foreach (var provider in enabled)
         {

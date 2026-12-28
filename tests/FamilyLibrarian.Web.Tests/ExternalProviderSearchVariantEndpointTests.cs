@@ -143,9 +143,9 @@ public sealed class ExternalProviderSeriesVariantFindsTheBookEndpointTests
 
         Assert.AreEqual("Submitted", outcome.Attempts.Single().Outcome);
         Assert.AreEqual("series-hit", client.SubmittedCandidates.Single());
-        // Three searches find it (base, other ISBN, series + position; the strong result ends the list before the author
-        // spellings), then acquiring re-derives it by re-running exactly the series search: four searches in all.
-        CollectionAssert.AreEqual(new List<string> { "The Hobbit", "The Hobbit", "Middle-earth 0", "Middle-earth 0" }, client.SearchedTitles);
+        // Two searches find it (base, series + position; the strong result ends the list before the author spellings),
+        // then acquiring re-derives it by re-running exactly the series search: three searches in all.
+        CollectionAssert.AreEqual(new List<string> { "The Hobbit", "Middle-earth 0", "Middle-earth 0" }, client.SearchedTitles);
     }
 }
 
@@ -330,8 +330,8 @@ public sealed class ExternalProviderVariantFallbackWalkEndpointTests
 
         Assert.AreEqual(ManualImportOutcome.AcquisitionInProgress, outcome.Direct!.Outcome, outcome.Direct.Error);
         Assert.AreEqual("series-hit", client.SubmittedCandidates.Single());
-        // Base, other ISBN, then the series search that finds it: the walk stops at the first hit.
-        CollectionAssert.AreEqual(new List<string> { "The Hobbit", "The Hobbit", "Middle-earth 0" }, client.SearchedTitles);
+        // Base, then the series search that finds it: the walk stops at the first hit.
+        CollectionAssert.AreEqual(new List<string> { "The Hobbit", "Middle-earth 0" }, client.SearchedTitles);
     }
 }
 
@@ -365,9 +365,9 @@ public sealed class ExternalProviderVariantNotFoundAnywhereEndpointTests
         Assert.AreEqual(ManualImportOutcome.Invalid, outcome.Direct!.Outcome);
         Assert.AreEqual("The provider did not return this copy in its latest results. Search again and choose a current result.", outcome.Direct.Error);
         Assert.IsEmpty(client.SubmittedCandidates);
-        // Base, other ISBN, series + position, then the one author spelling this work plans ("Tolkien, J. R. R.").
+        // Base, series + position, then the one author spelling this work plans ("Tolkien, J. R. R.").
         CollectionAssert.AreEqual(
-            new List<string> { "The Hobbit", "The Hobbit", "Middle-earth 0", "The Hobbit" }, client.SearchedTitles);
+            new List<string> { "The Hobbit", "Middle-earth 0", "The Hobbit" }, client.SearchedTitles);
     }
 }
 

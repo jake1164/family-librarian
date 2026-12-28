@@ -368,6 +368,13 @@ URL is a user-facing deep-link hint, never a credential-bearing download URL.
 
 ---
 
+### Search result language
+
+Catalog search shows English results and results whose source states no
+language. A result stated to be in another language is hidden, with a count,
+until the user turns on **Include other languages** on the search page. The
+choice lasts until the page is reloaded or the user signs out.
+
 ### Language consent
 
 Automatic matching defaults to English; missing language metadata stays eligible.

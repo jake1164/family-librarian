@@ -16,7 +16,7 @@ public sealed class SearchVariantPlannerTests
         Authors: [new BookAuthor("Rebecca Yarros", "author")],
         Series: [new BookSeries("The Empyrean", "2")],
         Language: "en", PublicationYear: 2023, Publisher: "Example Press",
-        AlternateTitles: ["Iron Flame (Collector's Edition)", "Flamme de fer"]);
+        AlternateTitles: ["Iron Flame (Collector's Edition)", "Flamme de fer", "Iron Flame Film Tie In"]);
 
     [TestMethod]
     public void VariantsAreOrderedPreciseFirstAndChangeOneDimension()
@@ -27,8 +27,7 @@ public sealed class SearchVariantPlannerTests
             new[]
             {
                 (SearchVariantKind.Base, ""),
-                (SearchVariantKind.Isbn, "9780000000028"),
-                (SearchVariantKind.AlternateTitle, "FLAMME DE FER"),
+                (SearchVariantKind.AlternateTitle, "IRON FLAME FILM TIE IN"),
                 (SearchVariantKind.SeriesPosition, "THE EMPYREAN#2"),
                 (SearchVariantKind.AuthorVariant, "YARROS, REBECCA"),
                 (SearchVariantKind.AuthorVariant, "R. YARROS"),
@@ -37,14 +36,14 @@ public sealed class SearchVariantPlannerTests
     }
 
     [TestMethod]
-    public void TheBaseVariantIsExactlyTheRequestARecheckHasAlwaysSent()
+    public void TheBaseVariantCarriesTheRequestAndEveryEditionIsbn()
     {
         var baseVariant = SearchVariantPlanner.Plan(IronFlame("9780000000011", "9780000000028"), RequestMediaType.Ebook)[0];
 
         Assert.AreEqual("Iron Flame", baseVariant.Work.Title);
         Assert.AreEqual("Rebecca Yarros", baseVariant.Work.Authors.Single().Name);
         Assert.AreEqual("The Empyrean", baseVariant.Work.Series.Single().Name);
-        Assert.AreEqual("9780000000011", baseVariant.Edition.Identifiers.Single().Value);
+        AssertValues(baseVariant.Edition.Identifiers.Select(identifier => identifier.Value), "9780000000011", "9780000000028");
         Assert.AreEqual("en", baseVariant.Edition.Language);
     }
 
@@ -54,12 +53,8 @@ public sealed class SearchVariantPlannerTests
         var plan = SearchVariantPlanner.Plan(IronFlame("9780000000011", "9780000000028"), RequestMediaType.Ebook);
         var baseVariant = plan[0];
 
-        var isbn = plan.Single(variant => variant.Kind == SearchVariantKind.Isbn);
-        Assert.AreEqual(baseVariant.Work, isbn.Work);
-        Assert.AreEqual("9780000000028", isbn.Edition.Identifiers.Single().Value);
-
         var alternate = plan.Single(variant => variant.Kind == SearchVariantKind.AlternateTitle);
-        Assert.AreEqual("Flamme de fer", alternate.Work.Title);
+        Assert.AreEqual("Iron Flame Film Tie In", alternate.Work.Title);
         Assert.AreEqual(baseVariant.Work.Authors[0], alternate.Work.Authors[0]);
         Assert.AreEqual(baseVariant.Edition, alternate.Edition);
 
@@ -89,12 +84,27 @@ public sealed class SearchVariantPlannerTests
     }
 
     [TestMethod]
-    public void OtherIsbnsAreOrderedOrdinallyAndAreDeduplicated()
+    public void ManyIsbnsAreSentOnceInOneSearchAndPlanNoSearchOfTheirOwn()
     {
         var plan = SearchVariantPlanner.Plan(
             IronFlame("9780000000011", "9780000000046", "9780000000028", "9780000000046"), RequestMediaType.Audiobook);
 
-        AssertValues(plan.Where(variant => variant.Kind == SearchVariantKind.Isbn).Select(variant => variant.Key).ToArray(), "9780000000028", "9780000000046");
+        Assert.IsFalse(plan.Any(variant => variant.Kind == SearchVariantKind.Isbn));
+        AssertValues(plan[0].Edition.Identifiers.Select(identifier => identifier.Value),
+            "9780000000011", "9780000000046", "9780000000028");
+    }
+
+    [TestMethod]
+    public void ATitleWithoutTheBooksNameIsSearchedOnlyWhenItIsInTheSameLanguage()
+    {
+        var identity = new BookIdentity("Iron Flame", "Rebecca Yarros", [],
+            AlternateTitles: ["Flamme de fer", "The Second Empyrean Story"],
+            SameLanguageTitles: ["The Second Empyrean Story"]);
+
+        var plan = SearchVariantPlanner.Plan(identity, RequestMediaType.Ebook);
+
+        AssertValues(plan.Where(variant => variant.Kind == SearchVariantKind.AlternateTitle).Select(variant => variant.Work.Title),
+            "The Second Empyrean Story");
     }
 
     [TestMethod]
@@ -129,7 +139,7 @@ public sealed class SearchVariantPlannerTests
     [TestMethod]
     public void AVeryLongKeyIsBounded()
     {
-        var identity = new BookIdentity("Title", "A B", [], AlternateTitles: [new string('x', 1000)]);
+        var identity = new BookIdentity("Title", "A B", [], AlternateTitles: ["Title " + new string('x', 1000)]);
 
         var key = SearchVariantPlanner.Plan(identity, RequestMediaType.Ebook)
             .Single(variant => variant.Kind == SearchVariantKind.AlternateTitle).Key;

@@ -1,3 +1,5 @@
+using FamilyLibrarian.Domain.Catalog;
+
 namespace FamilyLibrarian.Application.Matching;
 
 /// <summary>Which catalog edition titles may stand as alternate titles of a work.</summary>
@@ -21,7 +23,22 @@ public static class AlternateWorkTitles
             .Select(author => DeterministicBookMatcher.AuthorTokens(author!))
             .Where(tokens => tokens.Count > 0)
             .ToArray();
-        return IsUsableForm(title, authors) && IsUsableForm(WorkTitleCore.Reduce(title), authors);
+        return !IsOnlyEditionWording(title) &&
+            IsUsableForm(title, authors) && IsUsableForm(WorkTitleCore.Reduce(title), authors);
+    }
+
+    // Some edition records are titled "Special Edition" and nothing else, which would match any book by the author
+    // released under that wording.
+    private static readonly HashSet<string> EditionWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "a", "an", "the", "s", "edition", "special", "collector", "collectors", "anniversary", "deluxe", "limited",
+        "exclusive", "movie", "film", "tie", "in", "cd", "hardcover", "paperback"
+    };
+
+    private static bool IsOnlyEditionWording(string title)
+    {
+        var words = CatalogText.NormalizeForMatch(title).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length > 0 && words.All(EditionWords.Contains);
     }
 
     private static bool IsUsableForm(string title, IReadOnlyList<HashSet<string>> authors)

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Catalog.Observation;
 using FamilyLibrarian.Contracts.Catalog;
 
@@ -19,9 +20,29 @@ internal static class CatalogAdminEndpoints
 
         admin.MapPost("/works/{workId:guid}/refresh", RefreshWorkAsync);
 
+        admin.MapPut("/works/{workId:guid}/title", RenameWorkAsync);
+
         // Read-only inspection: no route below writes, calls a provider, or returns an entity or a raw provider payload.
         admin.MapGet("/works/{workId:guid}/sources", GetWorkSourcesAsync);
         admin.MapGet("/issues", GetIssuesAsync);
+    }
+
+    private static async Task<IResult> RenameWorkAsync(
+        Guid workId,
+        RenameWorkRequest request,
+        WorkTitleService titles,
+        CancellationToken cancellationToken)
+    {
+        var title = request.Title?.Trim();
+        if (string.IsNullOrWhiteSpace(title) || title.Length > WorkTitleService.MaximumTitleLength)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["title"] = [$"Enter a title of up to {WorkTitleService.MaximumTitleLength} characters."]
+            });
+        }
+
+        return await titles.RenameAsync(workId, title, cancellationToken) ? Results.NoContent() : Results.NotFound();
     }
 
     private static readonly IReadOnlyDictionary<string, EvidenceIssueCategory> Categories =

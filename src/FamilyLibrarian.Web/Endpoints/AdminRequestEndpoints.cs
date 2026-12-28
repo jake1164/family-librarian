@@ -415,11 +415,67 @@ internal static class AdminRequestEndpoints
     // Enough recent lookups to see a run of failures for every provider.
     private const int RecentAttemptWindow = 300;
 
+    /// <summary>
+    /// The sources that have a problem of their own right now, shared by the header badge and the Tasks count. A book
+    /// that did not work out is not one, and neither is a source an administrator has switched off.
+    /// </summary>
+    internal static async Task<AdminProviderIssueResponse[]> CurrentSourceIssuesAsync(
+        IProviderAttemptRepository attempts,
+        IProviderRegistry registry,
+        IExternalProviderStore externalProviders,
+        ProviderAdminService builtIns,
+        ProviderBrowserLinks links,
+        IClock clock,
+        CancellationToken cancellationToken)
+    {
+        var recentAttempts = await attempts.ListRecentForHealthAsync(RecentAttemptWindow, cancellationToken);
+        var registeredExternalProviders = await externalProviders.ListAsync(cancellationToken);
+
+        var displayNames = registry.GetInstalledProviders()
+            .ToDictionary(provider => provider.Id, provider => provider.DisplayName, StringComparer.OrdinalIgnoreCase);
+        foreach (var provider in registeredExternalProviders)
+        {
+            displayNames[provider.ProviderId] = provider.DisplayName;
+        }
+
+        foreach (var disabled in (await builtIns.GetStatusesAsync(cancellationToken)).Where(source => !source.IsEnabled))
+        {
+            displayNames.Remove(disabled.ProviderId);
+        }
+
+        foreach (var disabled in registeredExternalProviders.Where(provider => !provider.IsEnabled))
+        {
+            displayNames.Remove(disabled.ProviderId);
+        }
+
+        var providerHealth = registeredExternalProviders.ToDictionary(
+            provider => provider.ProviderId,
+            provider => new ProviderHealthSnapshot(
+                provider.LastTestedAtUtc, provider.LastTestSucceeded,
+                provider.CachedSearchOperationStatus, provider.CachedAcquireOperationStatus),
+            StringComparer.OrdinalIgnoreCase);
+        await links.LoadAsync(cancellationToken);
+        return ProviderSourceHealth.CurrentIssues(recentAttempts, clock.UtcNow, providerHealth)
+            // Historic provider activity stays available on the request's
+            // timeline, but only a source that is installed or registered, and
+            // switched on, can be an active source-health issue.
+            .Where(attempt => displayNames.ContainsKey(attempt.ProviderId))
+            .OrderByDescending(attempt => attempt.AttemptedAtUtc)
+            .Select(attempt => new AdminProviderIssueResponse(
+                attempt.ProviderId,
+                displayNames.GetValueOrDefault(attempt.ProviderId, attempt.ProviderId),
+                (links.Text(attempt.ProviderId, attempt.Summary, ProviderBrowserLinks.WithheldText) ?? ProviderBrowserLinks.WithheldText),
+                attempt.AttemptedAtUtc,
+                attempt.IssueKind!.Value.ToString()))
+            .ToArray();
+    }
+
     private static async Task<IResult> GetAttentionAsync(
         BookRequestService requests,
         IProviderAttemptRepository attempts,
         IProviderRegistry registry,
         IExternalProviderStore externalProviders,
+        ProviderAdminService builtIns,
         ProviderInteractionService providerInteractions,
         ICurrentUser currentUser,
         IClock clock,
@@ -431,37 +487,9 @@ internal static class AdminRequestEndpoints
         // administrative projections sequential rather than fanning them out.
         // The same projection the queue filter and Tasks read: a format counts once, and routine waiting never does.
         var needsAttention = FormatAttentionCounts.From((await requests.ListOpenForAdminAsync(cancellationToken)).Select(item => item.Request));
-        var recentAttempts = await attempts.ListRecentForHealthAsync(RecentAttemptWindow, cancellationToken);
-        var registeredExternalProviders = await externalProviders.ListAsync(cancellationToken);
+        var providerIssues = await CurrentSourceIssuesAsync(
+            attempts, registry, externalProviders, builtIns, links, clock, cancellationToken);
         var waitingInteractions = await providerInteractions.ListAsync(currentUser.UserId, cancellationToken);
-
-        var displayNames = registry.GetInstalledProviders()
-            .ToDictionary(provider => provider.Id, provider => provider.DisplayName, StringComparer.OrdinalIgnoreCase);
-        foreach (var provider in registeredExternalProviders)
-        {
-            displayNames[provider.ProviderId] = provider.DisplayName;
-        }
-
-        var providerHealth = registeredExternalProviders.ToDictionary(
-            provider => provider.ProviderId,
-            provider => new ProviderHealthSnapshot(
-                provider.LastTestedAtUtc, provider.LastTestSucceeded,
-                provider.CachedSearchOperationStatus, provider.CachedAcquireOperationStatus),
-            StringComparer.OrdinalIgnoreCase);
-        await links.LoadAsync(cancellationToken);
-        var providerIssues = ProviderSourceHealth.CurrentIssues(recentAttempts, clock.UtcNow, providerHealth)
-            // Historic provider activity stays available on the request's
-            // timeline, but only currently installed/registered providers can
-            // be an active source-health issue.
-            .Where(attempt => displayNames.ContainsKey(attempt.ProviderId))
-            .OrderByDescending(attempt => attempt.AttemptedAtUtc)
-            .Select(attempt => new AdminProviderIssueResponse(
-                attempt.ProviderId,
-                displayNames.GetValueOrDefault(attempt.ProviderId, attempt.ProviderId),
-                (links.Text(attempt.ProviderId, attempt.Summary, ProviderBrowserLinks.WithheldText) ?? ProviderBrowserLinks.WithheldText),
-                attempt.AttemptedAtUtc,
-                attempt.IssueKind!.Value.ToString()))
-            .ToArray();
 
         var providerInteractionsWaiting = waitingInteractions
             .Select(interaction => new AdminProviderInteractionAttentionResponse(
@@ -724,7 +752,7 @@ internal static class AdminRequestEndpoints
         var identity = new BookIdentity(
             work.Title, work.PrimaryAuthor, work.Isbn13s,
             work.Authors, work.Series, work.Language, work.PublicationYear, work.Publisher,
-            work.AlternateTitles);
+            work.AlternateTitles, work.SameLanguageTitles);
 
         IReadOnlyList<FulfillmentOption> options;
         try
