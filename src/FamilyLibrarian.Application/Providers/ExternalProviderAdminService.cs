@@ -262,11 +262,6 @@ public sealed class ExternalProviderAdminService(
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
         }
 
-        if (!provider.IsEnabled)
-        {
-            return ExternalProviderCommandResult.Invalid("Enable this source to test its connection.");
-        }
-
         var apiKey = provider.HasApiKey
             ? protector.Unprotect(ExternalProviderSecretPurposes.ApiKey, provider.ProtectedApiKey!, provider.ApiKeyFormatVersion)
             : null;

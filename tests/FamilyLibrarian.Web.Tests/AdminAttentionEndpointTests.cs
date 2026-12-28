@@ -137,7 +137,7 @@ public sealed class AdminAttentionEndpointTests
         Assert.IsEmpty(await OtherSourceIssuesAsync(harness));
         Assert.IsEmpty((await AttentionAsync(harness)).ProviderIssues);
 
-        // Switched through the administrator's own endpoint: old results go, and it cannot be tested.
+        // Switched through the administrator's own endpoint: old results go.
         var id = (await harness.ReadAsync(database => database.ExternalProviders.AsNoTracking().SingleAsync())).Id;
         foreach (var enabled in new[] { true, false })
         {
@@ -149,8 +149,9 @@ public sealed class AdminAttentionEndpointTests
         var stored = await harness.ReadAsync(database => database.ExternalProviders.AsNoTracking().SingleAsync());
         Assert.IsNull(stored.LastTestedAtUtc);
         Assert.IsNull(stored.CachedHealthStatus);
-        Assert.AreEqual(HttpStatusCode.BadRequest,
-            (await harness.Admin.PostAsync($"/api/v1/admin/external-providers/{id}/test", null)).StatusCode);
+        // A source can still be tested before it is switched on; the screen is what leaves the button off.
+        (await harness.Admin.PostAsync($"/api/v1/admin/external-providers/{id}/test", null)).EnsureSuccessStatusCode();
+        Assert.IsEmpty(await OtherSourceIssuesAsync(harness));
     }
 
     [TestMethod]

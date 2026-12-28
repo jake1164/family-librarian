@@ -18,7 +18,7 @@ recommended; either app can be updated first.
   searched only when they could find the book.
 - Source warnings count only sources that are switched on and have a problem of their own. A book whose copy
   failed is no longer counted against its source, and the Tasks page lists the sources it counts.
-- A source that is switched off is not tested, and no longer shows the result of its last check.
+- A source that is switched off no longer shows the result of its last check, and its **Test** button is off.
 
 ### Changes
 
