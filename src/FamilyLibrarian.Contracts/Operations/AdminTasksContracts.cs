@@ -30,7 +30,8 @@ public sealed record AdminTasksResponse(
     IReadOnlyList<LibraryImportResponse> LibraryImports,
     IReadOnlyList<AudiobookshelfDeliveryResponse> Deliveries,
     IReadOnlyList<DeliveryAttemptResponse> KindleDeliveries,
-    IReadOnlyList<DegradedSystemComponentResponse> PublishingIssues);
+    IReadOnlyList<DegradedSystemComponentResponse> PublishingIssues,
+    IReadOnlyList<DegradedSystemComponentResponse>? SourceIssues = null);
 
 public sealed record AdminTaskSummaryResponse(
     int ActiveRequests,

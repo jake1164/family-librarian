@@ -27,6 +27,10 @@ public sealed class AdminAttentionEndpointTests
     private static async Task<AdminTasksResponse> TasksAsync(WaitingHarness harness) =>
         (await harness.Admin.GetFromJsonAsync<AdminTasksResponse>("/api/v1/admin/tasks/"))!;
 
+    // A test database never downloads the built-in catalogue, which is a source issue of its own.
+    private static async Task<DegradedSystemComponentResponse[]> OtherSourceIssuesAsync(WaitingHarness harness) =>
+        (await TasksAsync(harness)).SourceIssues!.Where(issue => issue.Name != "Project Gutenberg catalogue").ToArray();
+
     private static async Task<AdminRequestAttentionResponse> AttentionAsync(WaitingHarness harness) =>
         (await harness.Admin.GetFromJsonAsync<AdminRequestAttentionResponse>("/api/v1/admin/requests/attention"))!;
 
@@ -96,6 +100,57 @@ public sealed class AdminAttentionEndpointTests
             HttpStatusCode.BadRequest, (await harness.Admin.GetAsync("/api/v1/admin/requests/?attention=NotAReason")).StatusCode);
         Assert.AreEqual(HttpStatusCode.BadRequest, (await harness.Admin.GetAsync("/api/v1/admin/requests/?attention=None")).StatusCode);
         Assert.IsEmpty(harness.Client.SubmittedCandidates, "Counting an approval downloads nothing.");
+    }
+
+    [TestMethod]
+    public async Task ASourceIsReportedForItsOwnProblemOnlyAndNotOnceItIsSwitchedOff()
+    {
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        await using var harness = await WaitingHarness.CreateAsync(fixture);
+        var request = await harness.RequestHobbitAsync();
+        var format = request.Formats.Single().FormatId;
+        var providerId = (await harness.ReadAsync(database => database.ExternalProviders.AsNoTracking().SingleAsync())).ProviderId;
+
+        async Task RecordAsync(ProviderAttemptOutcome outcome) => await harness.ReadAsync(async database =>
+        {
+            database.ProviderAttempts.Add(new ProviderAttempt(
+                request.Id, format, providerId, outcome, "Recorded.", DateTimeOffset.UtcNow.AddMinutes(1), null));
+            return await database.SaveChangesAsync();
+        });
+
+        // One book whose copy did not work out says nothing about the source.
+        await RecordAsync(ProviderAttemptOutcome.Failed);
+        Assert.IsEmpty(await OtherSourceIssuesAsync(harness));
+        Assert.IsEmpty((await AttentionAsync(harness)).ProviderIssues);
+
+        await RecordAsync(ProviderAttemptOutcome.Blocked);
+        var tasks = await TasksAsync(harness);
+        Assert.HasCount(tasks.Summary.SourceAttention, tasks.SourceIssues!);
+        Assert.HasCount(1, await OtherSourceIssuesAsync(harness));
+        Assert.HasCount(1, (await AttentionAsync(harness)).ProviderIssues);
+
+        await harness.ReadAsync(async database =>
+        {
+            (await database.ExternalProviders.SingleAsync()).SetEnabled(false, null, DateTimeOffset.UtcNow);
+            return await database.SaveChangesAsync();
+        });
+        Assert.IsEmpty(await OtherSourceIssuesAsync(harness));
+        Assert.IsEmpty((await AttentionAsync(harness)).ProviderIssues);
+
+        // Switched through the administrator's own endpoint: old results go, and it cannot be tested.
+        var id = (await harness.ReadAsync(database => database.ExternalProviders.AsNoTracking().SingleAsync())).Id;
+        foreach (var enabled in new[] { true, false })
+        {
+            (await harness.Admin.PutAsJsonAsync(
+                $"/api/v1/admin/external-providers/{id}/enabled", new SetExternalProviderEnabledRequest(enabled)))
+                .EnsureSuccessStatusCode();
+        }
+
+        var stored = await harness.ReadAsync(database => database.ExternalProviders.AsNoTracking().SingleAsync());
+        Assert.IsNull(stored.LastTestedAtUtc);
+        Assert.IsNull(stored.CachedHealthStatus);
+        Assert.AreEqual(HttpStatusCode.BadRequest,
+            (await harness.Admin.PostAsync($"/api/v1/admin/external-providers/{id}/test", null)).StatusCode);
     }
 
     [TestMethod]

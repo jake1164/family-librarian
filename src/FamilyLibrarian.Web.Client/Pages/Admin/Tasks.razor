@@ -153,6 +153,17 @@
             <MudText Typo="Typo.body2" Class="mb-3">
                 The latest 50 provider lookups and acquisition outcomes. A lookup can find no match or be blocked before any file download begins.
             </MudText>
+            @foreach (var issue in snapshot.SourceIssues ?? [])
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2 source-issue">
+                    <MudText Typo="Typo.subtitle2">@issue.Name needs attention</MudText>
+                    @if (!string.IsNullOrWhiteSpace(issue.Detail))
+                    {
+                        <MudText Typo="Typo.body2">@issue.Detail</MudText>
+                    }
+                    <MudLink Href="settings/sources" Underline="Underline.Always">Review sources</MudLink>
+                </MudAlert>
+            }
             @if (snapshot.ProviderAttempts.Count == 0)
             {
                 <MudAlert Severity="Severity.Info" Dense="true">No source activity has been recorded yet.</MudAlert>
