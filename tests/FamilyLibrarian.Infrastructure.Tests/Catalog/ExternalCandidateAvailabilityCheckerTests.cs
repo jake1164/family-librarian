@@ -211,6 +211,13 @@ public sealed class ExternalCandidateAvailabilityCheckerTests
             new BookIdentity("Moby Dick", "Herman Melville", []), RequestMediaType.Ebook, CancellationToken.None);
 
         Assert.AreEqual(0, options.Count);
+        // Empty because the source failed, which is not the same as the source having nothing.
+        Assert.IsInstanceOfType<UnansweredSourceOptions>(options);
+
+        context.Client.Throw = false;
+        var answered = await context.Checker.FindAsync(
+            new BookIdentity("Moby Dick", "Herman Melville", []), RequestMediaType.Ebook, CancellationToken.None);
+        Assert.IsNotInstanceOfType<UnansweredSourceOptions>(answered);
     }
 
     [TestMethod]

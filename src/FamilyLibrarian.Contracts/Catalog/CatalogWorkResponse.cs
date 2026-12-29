@@ -51,7 +51,8 @@ public sealed record WorkFulfillmentOptionsResponse(
     RecommendationResponse? EbookRecommendation = null,
     RecommendationResponse? AudiobookRecommendation = null,
     FormatReadinessResponse? EbookReadiness = null,
-    FormatReadinessResponse? AudiobookReadiness = null);
+    FormatReadinessResponse? AudiobookReadiness = null,
+    bool SourceSearchIncomplete = false);
 
 /// <summary>
 /// Whether a user may request this format right now — a null value means

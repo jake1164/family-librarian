@@ -270,7 +270,8 @@ internal static class CatalogEndpoints
             ToRecommendationResponse(ranker.Recommend(ebook, profileId)),
             ToRecommendationResponse(ranker.Recommend(audiobook, profileId)),
             ToFormatReadinessResponse(ebookReadiness),
-            ToFormatReadinessResponse(audiobookReadiness)));
+            ToFormatReadinessResponse(audiobookReadiness),
+            ebook is UnansweredSourceOptions || audiobook is UnansweredSourceOptions));
     }
 
     /// <summary>

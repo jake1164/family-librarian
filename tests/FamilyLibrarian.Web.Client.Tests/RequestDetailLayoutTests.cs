@@ -130,6 +130,76 @@ public sealed class RequestDetailLayoutTests
 
     private static string? renamedTo;
 
+    // How the source search behind the Files section answers; unset, it is not found.
+    private static Func<Task<HttpResponseMessage>>? sourceSearch;
+
+    private const string Searching = "Searching sources for copies";
+
+    private static HttpResponseMessage Options(bool incomplete) => new(HttpStatusCode.OK)
+    {
+        Content = JsonContent.Create(new WorkFulfillmentOptionsResponse([], [], SourceSearchIncomplete: incomplete))
+    };
+
+    [TestMethod]
+    public async Task ASlowSourceSearchIsShownAsRunningAndALiveReloadDoesNotStartItAgain()
+    {
+        var searches = 0;
+        var answer = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sourceSearch = () =>
+        {
+            searches++;
+            return answer.Task;
+        };
+        try
+        {
+            await using var context = NewContext();
+            var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+            cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, Searching));
+
+            // Saving a title reloads the request the way a live update does.
+            renamedTo = null;
+            cut.WaitForElement("button.request-edit-title").Click();
+            cut.Find(".request-title-field input").Input("There and Back Again");
+            cut.Find("button.request-save-title").Click();
+            cut.WaitForAssertion(() => Assert.AreEqual("There and Back Again", renamedTo));
+            cut.WaitForAssertion(() => Assert.IsEmpty(cut.FindAll(".request-title-field")));
+
+            Assert.AreEqual(1, searches);
+            StringAssert.Contains(cut.Markup, Searching);
+
+            answer.SetResult(Options(incomplete: false));
+            cut.WaitForAssertion(() => Assert.DoesNotContain(Searching, cut.Markup));
+            Assert.DoesNotContain("A source did not answer", cut.Markup);
+            Assert.DoesNotContain("The source search did not finish", cut.Markup);
+        }
+        finally
+        {
+            sourceSearch = null;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true, "The source search did not finish")]
+    [DataRow(false, "A source did not answer in time")]
+    public async Task ASourceSearchThatDidNotAnswerIsSaidSo(bool requestFails, string message)
+    {
+        sourceSearch = () => requestFails
+            ? throw new HttpRequestException("gateway timeout")
+            : Task.FromResult(Options(incomplete: true));
+        try
+        {
+            await using var context = NewContext();
+            var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+
+            cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, message));
+            Assert.DoesNotContain(Searching, cut.Markup);
+        }
+        finally
+        {
+            sourceSearch = null;
+        }
+    }
+
     private static async Task<HttpResponseMessage> RenameAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         renamedTo = (await request.Content!.ReadFromJsonAsync<RenameWorkRequest>(cancellationToken))!.Title;
@@ -198,6 +268,7 @@ public sealed class RequestDetailLayoutTests
         context.Services.AddSingleton(new AdminRequestsApiClient(http, antiforgery));
         context.Services.AddSingleton(new MediaAssetsApiClient(http, antiforgery));
         context.Services.AddSingleton(new CatalogApiClient(http, antiforgery));
+        context.Services.AddSingleton(new CatalogAvailabilityApiClient(http, antiforgery));
         context.Services.AddSingleton(new ExternalProviderApiClient(http, antiforgery));
         context.Services.AddSingleton(new ProviderApprovalApiClient(http, antiforgery));
         context.Services.AddSingleton(new ProviderInteractionsApiClient(http, antiforgery));
@@ -247,6 +318,7 @@ public sealed class RequestDetailLayoutTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/fulfillment-options", StringComparison.Ordinal) && sourceSearch is not null) return sourceSearch();
             if (path.EndsWith("/replace-copy", StringComparison.Ordinal)) return ReplaceCopyAsync(request, cancellationToken);
             if (path.EndsWith("/title", StringComparison.Ordinal)) return RenameAsync(request, cancellationToken);
             object? body = path switch
