@@ -55,6 +55,7 @@ public sealed class WorkFulfillmentOptionsEndpointTests
         Assert.IsNotNull(response);
         Assert.AreEqual(0, response.Ebook.Count);
         Assert.AreEqual(0, response.Audiobook.Count);
+        Assert.IsFalse(response.SourceSearchIncomplete);
     }
 
     [TestMethod]
@@ -81,6 +82,7 @@ public sealed class WorkFulfillmentOptionsEndpointTests
         Assert.IsNotNull(response);
         Assert.AreEqual(0, response.Ebook.Count);
         Assert.AreEqual(0, response.Audiobook.Count);
+        Assert.IsTrue(response.SourceSearchIncomplete);
     }
 
     [TestMethod]

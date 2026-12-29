@@ -30,7 +30,8 @@ internal static class VariantScenario
         WebTestFixture fixture, VariantSearchProviderClient client, string providerId, int passes = 1, string? directResultId = null,
         Func<FamilyLibrarianAppFactory, BookRequestResponse, int, Task>? beforePass = null,
         Func<FamilyLibrarianAppFactory, HttpClient, BookRequestResponse, Task>? afterwards = null,
-        string? providerConfidence = null, Action<IServiceCollection>? configureServices = null)
+        string? providerConfidence = null, Action<IServiceCollection>? configureServices = null,
+        TimeSpan? searchTimeLimit = null)
     {
         await using var factory = new FamilyLibrarianAppFactory(
             fixture.ConnectionString,
@@ -101,8 +102,9 @@ internal static class VariantScenario
         {
             if (beforePass is not null) await beforePass(factory, request, pass);
             await using var scope = factory.Services.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<ExternalProviderRecheckService>()
-                .ProcessDueAsync(CancellationToken.None);
+            var recheck = scope.ServiceProvider.GetRequiredService<ExternalProviderRecheckService>();
+            if (searchTimeLimit is { } limit) recheck.SearchTimeLimit = limit;
+            await recheck.ProcessDueAsync(CancellationToken.None);
         }
 
         var attempts = await admin.GetFromJsonAsync<ProviderAttemptResponse[]>(
@@ -146,6 +148,38 @@ public sealed class ExternalProviderSeriesVariantFindsTheBookEndpointTests
         // Two searches find it (base, series + position; the strong result ends the list before the author spellings),
         // then acquiring re-derives it by re-running exactly the series search: three searches in all.
         CollectionAssert.AreEqual(new List<string> { "The Hobbit", "Middle-earth 0", "Middle-earth 0" }, client.SearchedTitles);
+    }
+}
+
+[TestClass]
+public sealed class ExternalProviderSlowSearchVariantsEndpointTests
+{
+    private static WebTestFixture? _fixture;
+
+    [ClassInitialize]
+    public static async Task InitializeAsync(TestContext testContext)
+    {
+        ArgumentNullException.ThrowIfNull(testContext);
+        _fixture = await WebTestFixture.CreateAsync();
+    }
+
+    [ClassCleanup]
+    public static async Task CleanupAsync()
+    {
+        if (_fixture is not null) await _fixture.DisposeAsync();
+    }
+
+    [TestMethod]
+    public async Task EverySearchGetsTheWholeTimeLimitSoSlowEarlierOnesDoNotCutOffLaterOnes()
+    {
+        // Three searches of 1.2 seconds each take longer together than the 3 second limit for one.
+        var client = new VariantSearchProviderClient(_ => []) { SearchDelay = TimeSpan.FromSeconds(1.2) };
+
+        var outcome = await VariantScenario.RunAsync(
+            WebTestFixture.Require(_fixture), client, "variant-slow-source", searchTimeLimit: TimeSpan.FromSeconds(3));
+
+        Assert.HasCount(3, client.SearchedTitles);
+        Assert.AreEqual("NoMatch", outcome.Attempts.Single().Outcome);
     }
 }
 
@@ -389,6 +423,9 @@ internal sealed class VariantSearchProviderClient(
 
     public List<string> SubmittedCandidates { get; } = [];
 
+    /// <summary>How long this source takes to answer a search.</summary>
+    public TimeSpan SearchDelay { get; set; }
+
     public static ExternalProviderCandidate Hobbit(
         string reference, bool withAuthor, string language = "en", IReadOnlyList<BookIdentifier>? echoIdentifiers = null) =>
         new(reference,
@@ -419,20 +456,22 @@ internal sealed class VariantSearchProviderClient(
         Task.FromResult(new ExternalProviderHealth(
             ProviderHealthStatus.Healthy, ProviderOperationalStatus.Available, ProviderOperationalStatus.Available));
 
-    public Task<IReadOnlyList<ExternalProviderCandidate>> SearchAsync(
+    public async Task<IReadOnlyList<ExternalProviderCandidate>> SearchAsync(
         string baseUrl, string? apiKey, ExternalProviderSearchRequest request, CancellationToken cancellationToken)
     {
         if (request.MediaType != RequestMediaType.Ebook)
         {
-            return Task.FromResult<IReadOnlyList<ExternalProviderCandidate>>([]);
+            return [];
         }
+
+        await Task.Delay(SearchDelay, cancellationToken);
 
         lock (_gate)
         {
             SearchedTitles.Add(request.Work.Title);
         }
 
-        return Task.FromResult(search(request));
+        return search(request);
     }
 
     public Task<ExternalProviderArtifact> AcquireAsync(

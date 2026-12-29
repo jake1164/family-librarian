@@ -51,9 +51,14 @@ public sealed partial class ExternalProviderRecheckService(
     RestrictedCopyGate? restrictedGate = null)
 {
     private const int BatchSize = 20;
-    private static readonly TimeSpan BackgroundSearchTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan TransientRetryDelay = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan HealthConfirmationTimeout = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// How long one search of a source may take. Each search of a pass gets the whole of it, so slow early searches do
+    /// not use up the time of the later ones; <see cref="PassTimeCap"/> bounds the pass as a whole.
+    /// </summary>
+    internal TimeSpan SearchTimeLimit { get; set; } = TimeSpan.FromMinutes(2);
 
     public Task<int> ProcessDueAsync(CancellationToken cancellationToken) => ProcessDueAsync(null, cancellationToken);
 
@@ -178,7 +183,7 @@ public sealed partial class ExternalProviderRecheckService(
                     try
                     {
                         searchCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                        searchCancellation.CancelAfter(BackgroundSearchTimeout);
+                        searchCancellation.CancelAfter(SearchTimeLimit);
                         var identity = new BookIdentity(
                             work.Title, work.PrimaryAuthor, work.Isbn13s,
                             work.Authors, work.Series, work.Language, work.PublicationYear, work.Publisher,
@@ -662,7 +667,7 @@ public sealed partial class ExternalProviderRecheckService(
                                                            searchCancellation?.IsCancellationRequested == true)
                     {
                         AddAttempt(request, format, provider, ProviderAttemptOutcome.Failed,
-                            $"The provider search did not complete within {BackgroundSearchTimeout.TotalMinutes:0} minutes and will be retried on its configured schedule.", nextCheck, sourceFailed: true);
+                            $"The provider search did not complete within {SearchTimeLimit.TotalMinutes:0} minutes and will be retried on its configured schedule.", nextCheck, sourceFailed: true);
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
@@ -799,7 +804,6 @@ public sealed partial class ExternalProviderRecheckService(
         CancellationTokenSource searchCancellation, Guid requestFormatId, bool retryPass, DateTimeOffset cycleStartUtc,
         CancellationToken cancellationToken)
     {
-        searchCancellation.CancelAfter(BackgroundSearchTimeout);
         var memory = (await attempts.ListVariantAttemptsAsync(requestFormatId, provider.ProviderId, cancellationToken)).ToList();
         var plan = SearchVariantPlanner.Plan(identity, mediaType).ToList();
         if (retryPass)
@@ -835,6 +839,8 @@ public sealed partial class ExternalProviderRecheckService(
             IReadOnlyList<FulfillmentOption> raw;
             try
             {
+                // Restarts the countdown for this search. A token that has already been cancelled stays cancelled.
+                searchCancellation.CancelAfter(SearchTimeLimit);
                 searchCancellation.Token.ThrowIfCancellationRequested();
                 raw = await candidateChecker.SearchVariantAsync(provider, identity, mediaType, plan[index], searchCancellation.Token);
             }

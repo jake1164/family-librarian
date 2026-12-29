@@ -10,6 +10,7 @@
 @inject AdminRequestsApiClient Requests
 @inject MediaAssetsApiClient MediaAssets
 @inject CatalogApiClient Catalog
+@inject CatalogAvailabilityApiClient AvailabilityCatalog
 @inject ExternalProviderApiClient ExternalProviders
 @inject ISnackbar Snackbar
 
@@ -341,6 +342,25 @@
                     <MudLink Href="@($"admin/security?requestId={RequestId}")">Security scans</MudLink>
                     to approve it before it can be delivered.
                 </MudText>
+                @if (isSearchingSources)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" role="status">
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                        <MudText Typo="Typo.body2">Searching sources for copies. This can take a few minutes.</MudText>
+                    </MudStack>
+                }
+                else if (sourceSearchFailed)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        The source search did not finish. Reload the page to search again.
+                    </MudAlert>
+                }
+                else if (fulfillment?.SourceSearchIncomplete == true)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        A source did not answer in time, so copies may be missing here. Reload the page to search again.
+                    </MudAlert>
+                }
                 @foreach (var format in request.Request.Formats)
                 {
                     @if (format.Status == "Available")
@@ -584,6 +604,8 @@
 
     private AdminBookRequestResponse? request;
     private WorkFulfillmentOptionsResponse? fulfillment;
+    private bool isSearchingSources;
+    private bool sourceSearchFailed;
     private ProviderInteractionResponse? waitingInteraction;
     private string? titleDraft;
     private string? adminNote;
@@ -633,7 +655,9 @@
 
     private async Task LoadAsync(bool preserveDraft = false)
     {
-        StopFulfillmentOptionsLoad();
+        // A reload of the same request keeps a search that is still running: restarting it on every live update would
+        // mean a slow source never gets to answer.
+        if (!preserveDraft) StopFulfillmentOptionsLoad();
         isLoading = !preserveDraft;
         errorMessage = null;
         if (!preserveDraft)
@@ -749,6 +773,10 @@
 
     private void StartFulfillmentOptionsLoad(Guid workId)
     {
+        if (isSearchingSources) return;
+        isSearchingSources = true;
+        sourceSearchFailed = false;
+        fulfillmentLoadCancellation?.Dispose();
         fulfillmentLoadCancellation = new CancellationTokenSource();
         _ = LoadFulfillmentOptionsAsync(workId, fulfillmentLoadCancellation.Token);
     }
@@ -757,24 +785,30 @@
     {
         try
         {
-            var loaded = await Catalog.GetFulfillmentOptionsAsync(workId, cancellationToken);
+            var loaded = await AvailabilityCatalog.GetFulfillmentOptionsAsync(workId, cancellationToken);
             await InvokeAsync(() =>
             {
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     fulfillment = loaded;
+                    isSearchingSources = false;
                     StateHasChanged();
                 }
             });
         }
-        catch (HttpRequestException)
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
         {
-            // Fulfillment suggestions are optional. Provider activity below is
-            // still the authoritative audit trail for this request.
-        }
-        catch (OperationCanceledException)
-        {
-            // Navigation, reload, or a provider timeout ends this optional load.
+            // The options are optional to the rest of the page, but an empty section must not read as "nothing found".
+            // A cancelled token means the page moved on and this result no longer matters.
+            await InvokeAsync(() =>
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    sourceSearchFailed = true;
+                    isSearchingSources = false;
+                    StateHasChanged();
+                }
+            });
         }
     }
 
@@ -1168,6 +1202,8 @@
         fulfillmentLoadCancellation?.Cancel();
         fulfillmentLoadCancellation?.Dispose();
         fulfillmentLoadCancellation = null;
+        isSearchingSources = false;
+        sourceSearchFailed = false;
     }
 
     public override void Dispose()

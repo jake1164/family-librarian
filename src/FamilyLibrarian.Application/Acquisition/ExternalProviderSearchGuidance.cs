@@ -100,7 +100,7 @@ public sealed partial class ExternalProviderRecheckService
             {
                 if (clock.UtcNow - start > PassTimeCap) { complete = false; break; }
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(searchDeadline);
-                limit.CancelAfter(BackgroundSearchTimeout);
+                limit.CancelAfter(SearchTimeLimit);
                 IReadOnlyList<FulfillmentOption> added;
                 try { added = await candidateChecker.SearchVariantAsync(provider, identity, format.MediaType, variant, limit.Token); }
                 catch (Exception exception) when (!cancellationToken.IsCancellationRequested && exception is HttpRequestException or OperationCanceledException)

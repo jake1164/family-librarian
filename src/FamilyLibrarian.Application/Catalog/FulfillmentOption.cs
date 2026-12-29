@@ -164,6 +164,13 @@ public sealed record FulfillmentOption(
 }
 
 /// <summary>
+/// Options from a lookup in which at least one external source timed out or could not be reached, so the list may be
+/// missing copies. An empty list of this kind does not mean that nothing was found.
+/// </summary>
+public sealed class UnansweredSourceOptions(IEnumerable<FulfillmentOption> options)
+    : System.Collections.ObjectModel.ReadOnlyCollection<FulfillmentOption>(options.ToArray());
+
+/// <summary>
 /// Deterministic classification of an audiobook candidate's narration, as
 /// far as a provider's own evidence supports -- never inferred beyond what
 /// that evidence states. See <c>Application.Acquisition.AudiobookCandidateSelector</c>.
@@ -449,6 +456,7 @@ public sealed class WorkFulfillmentOptionsService(
             }
         }
 
+        var unanswered = false;
         foreach (var provider in directAcquisitionProviders)
         {
             try
@@ -457,12 +465,14 @@ public sealed class WorkFulfillmentOptionsService(
             }
             catch (HttpRequestException)
             {
+                unanswered = true;
                 // The automatic worker records provider failures separately.
                 // This read model only needs to omit unavailable options.
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 // A provider timeout must not fail the containing page.
+                unanswered = true;
             }
         }
 
@@ -470,19 +480,23 @@ public sealed class WorkFulfillmentOptionsService(
 
         try
         {
-            options.AddRange(await FindExternalProviderOptionsAsync(workId, mediaType, cancellationToken));
+            var external = await FindExternalProviderOptionsAsync(workId, mediaType, cancellationToken);
+            unanswered |= external is UnansweredSourceOptions;
+            options.AddRange(external);
         }
         catch (HttpRequestException)
         {
+            unanswered = true;
             // An external provider's own search failure degrades to no
             // options from it, same as the four loops above.
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             // A provider timeout must not fail the containing page.
+            unanswered = true;
         }
 
-        return options;
+        return unanswered ? new UnansweredSourceOptions(options) : options;
     }
 
     private async Task AddOwnedOptionsAsync(
@@ -525,6 +539,7 @@ public sealed class WorkFulfillmentOptionsService(
 
         var identity = new BookIdentity(work.Title, work.PrimaryAuthor, work.Isbn13s);
         var found = await externalProviderChecker.FindAsync(identity, mediaType, cancellationToken);
-        return found.Select(option => option with { WorkId = workId }).ToArray();
+        var options = found.Select(option => option with { WorkId = workId }).ToArray();
+        return found is UnansweredSourceOptions ? new UnansweredSourceOptions(options) : options;
     }
 }
