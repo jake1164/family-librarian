@@ -149,4 +149,50 @@ public sealed class ExternalProviderTests
             () => provider.SetAutomaticAttemptLimit(
                 ExternalProvider.MaximumAutomaticAttemptLimit + 1, actorUserId: null, Now));
     }
+
+    [TestMethod]
+    public void AnArchivedSourceIsOffHasNoKeyAndCannotBeSwitchedOn()
+    {
+        var provider = new ExternalProvider("example-source", "Example Source", "https://source.invalid", Now);
+        provider.SetApiKey("protected", 1, "1234", actorUserId: null, Now);
+        provider.SetFallbackSearch(true, 60, actorUserId: null, Now);
+        provider.SetEnabled(true, actorUserId: null, Now);
+
+        provider.Archive(actorUserId: null, Now.AddDays(1));
+
+        Assert.AreEqual(Now.AddDays(1), provider.ArchivedAtUtc);
+        Assert.IsFalse(provider.IsEnabled);
+        Assert.IsFalse(provider.HasApiKey);
+        Assert.IsNull(provider.ApiKeyHint);
+        Assert.IsFalse(provider.FallbackSearchEnabled);
+        Assert.ThrowsExactly<InvalidOperationException>(() => provider.SetEnabled(true, actorUserId: null, Now));
+    }
+
+    [TestMethod]
+    public void ASourceRegisteredAgainKeepsItsIdentityAndNoneOfItsOldSettings()
+    {
+        var provider = new ExternalProvider("example-source", "Example Source", "https://source.invalid", Now);
+        Assert.ThrowsExactly<InvalidOperationException>(() => provider.Restore("Other", "https://other.invalid", null, Now));
+        var id = provider.Id;
+        provider.SetAutomaticAttemptLimit(1, actorUserId: null, Now);
+        provider.SetConfidenceLevels(ProviderConfidenceLevel.Liberal, ProviderConfidenceLevel.Liberal, null, null, Now);
+        provider.SetRecheckSchedule(ProviderRecheckSchedule.Manual, actorUserId: null, Now);
+        provider.RecordTestResult(
+            true, "ok", "2", "features:fallback-search", null, Now, "instance-a", managementUrl: "https://old.invalid", manifestReached: true);
+        provider.Archive(actorUserId: null, Now);
+
+        provider.Restore("Other", "https://other.invalid", actorUserId: null, Now.AddDays(1));
+
+        Assert.AreEqual((id, "example-source", "Other", "https://other.invalid"),
+            (provider.Id, provider.ProviderId, provider.DisplayName, provider.BaseUrl));
+        Assert.IsFalse(provider.IsArchived);
+        Assert.IsFalse(provider.IsEnabled);
+        Assert.AreEqual(ExternalProvider.DefaultAutomaticAttemptLimit, provider.AutomaticAttemptLimit);
+        Assert.AreEqual(ProviderConfidenceLevel.Strict, provider.ConfidenceLevel);
+        Assert.IsNull(provider.EbookConfidenceLevel);
+        Assert.AreEqual(ExternalProvider.DefaultRecheckSchedule, provider.RecheckSchedule);
+        Assert.IsNull(provider.CachedCapabilities);
+        Assert.IsNull(provider.CachedInstanceId);
+        Assert.IsNull(provider.CachedManagementUrl);
+    }
 }

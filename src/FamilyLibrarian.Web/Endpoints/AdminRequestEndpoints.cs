@@ -734,7 +734,7 @@ internal static class AdminRequestEndpoints
         }
 
         var provider = await externalProviders.FindByProviderIdAsync(providerId, cancellationToken);
-        if (provider is null)
+        if (provider is null or { IsArchived: true })
         {
             return Results.NotFound();
         }

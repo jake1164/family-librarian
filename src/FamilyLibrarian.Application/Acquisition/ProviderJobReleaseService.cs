@@ -37,8 +37,16 @@ public sealed class ProviderJobReleaseService(
     public async Task<ProviderJobReleaseResult> ReleaseAllAsync(CancellationToken cancellationToken)
     {
         int cancelled = 0, released = 0, failed = 0;
+        var archived = (await providers.ListAsync(cancellationToken))
+            .Where(provider => provider.IsArchived).Select(provider => provider.Id).ToHashSet();
         foreach (var job in await jobs.ListWithProviderJobAsync(MaximumJobs, cancellationToken))
         {
+            // A removed source has no key any more and may be gone; there is nobody to ask.
+            if (archived.Contains(job.ExternalProviderId))
+            {
+                continue;
+            }
+
             var wasRunning = job.LifecycleState is
                 ProviderAcquisitionJobLifecycleState.Queued or ProviderAcquisitionJobLifecycleState.Running or
                 ProviderAcquisitionJobLifecycleState.Waiting;

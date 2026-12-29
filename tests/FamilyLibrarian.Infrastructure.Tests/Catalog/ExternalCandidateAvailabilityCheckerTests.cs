@@ -599,7 +599,7 @@ public sealed class ExternalCandidateAvailabilityCheckerTests
 
         public void Remove(ExternalProvider provider) => Providers.Remove(provider);
 
-        public Task<bool> HasActivityAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task<ExternalProviderUsage> GetUsageAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(ExternalProviderUsage.None);
 
         public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }

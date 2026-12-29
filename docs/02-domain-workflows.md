@@ -1524,6 +1524,15 @@ and records the outcome. Candidates permitted by the source's download confidenc
 proceed through the normal security and identity checks within the provider's
 attempt limit; other reviewable candidates go to `NeedsReview`.
 
+An administrator can switch an external source off, which keeps its registration and
+key, or remove it. Removing depends on what refers to it. With no downloads or alerts on
+record, it is deleted. With only finished ones, it is archived: switched off, its key
+deleted, and hidden from every list except **Archived sources**, while its downloads,
+alerts and link rules keep referring to it. While a download is unfinished here,
+including one whose file has not been collected yet, removal is refused. An archived
+source cannot be changed. Registering its provider id again restores it with its history
+and default settings, switched off and without a key.
+
 External sources have a download confidence level with optional ebook and audiobook
 overrides. Suggest only permits discovery and review, but no unattended downloads,
 including multipart audiobook sets. A librarian may explicitly choose a reviewed copy.

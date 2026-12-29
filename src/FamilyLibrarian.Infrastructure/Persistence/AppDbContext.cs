@@ -1222,6 +1222,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(provider => provider.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
             entity.Property(provider => provider.Version).HasColumnName("xmin").IsRowVersion();
 
+            entity.Property(provider => provider.ArchivedAtUtc).HasColumnName("archived_at_utc").HasColumnType("timestamp with time zone");
+            entity.Ignore(provider => provider.IsArchived);
+
             entity.HasIndex(provider => provider.ProviderId).IsUnique();
         });
     }

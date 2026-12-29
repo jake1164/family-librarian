@@ -84,7 +84,7 @@ internal static class ProviderBrowserLinkEndpoints
             return Invalid("Use an exact HTTP or HTTPS origin and informational path prefix ending in /.");
         }
 
-        if (!await database.ExternalProviders.AnyAsync(provider => provider.Id == registrationId, ct))
+        if (!await database.ExternalProviders.AnyAsync(provider => provider.Id == registrationId && provider.ArchivedAtUtc == null, ct))
             return Results.NotFound();
 
         var row = await database.ProviderBrowserLinks.FindAsync([registrationId], ct);
