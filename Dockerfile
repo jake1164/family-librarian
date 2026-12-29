@@ -1,4 +1,8 @@
-FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+# Run the SDK on the builder's own architecture. The publish output is portable IL
+# with no native libraries, so one publish serves every target platform; without
+# this, the arm64 release image compiles under QEMU emulation, which is very slow.
+# A dependency with architecture-specific assets would need TARGETARCH handling here.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 COPY ["Directory.Build.props", "Directory.Packages.props", "FamilyLibrarian.slnx", "./"]
