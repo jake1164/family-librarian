@@ -2,6 +2,20 @@
 
 All notable changes to Family Librarian are documented here. Newest release at the top.
 
+## [v1.0.0-alpha.7.15] — 2026-12-29
+
+Searches give slow sources more time to respond. No database upgrade.
+FLP-Fetch 0.51.6 is recommended for faster searches with many results.
+
+### Fixes
+
+- The **Files** section on the admin request page shows when it is searching for copies.
+  Live updates to the same request let the search finish.
+- The request page warns when a search fails or a source does not answer. It shows any
+  copies found by other sources and tells you how to retry.
+- Each search variant in a background recheck gets its own time limit, so a slow early
+  search leaves time for later variants within the overall limit.
+
 ## [v1.0.0-alpha.7.14] — 2026-12-28
 
 Plain book titles, fewer repeated searches, English search results, and source
