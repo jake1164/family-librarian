@@ -17,6 +17,8 @@ using FamilyLibrarian.Infrastructure.Persistence;
 using FamilyLibrarian.Web.Tests.Harness;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -862,6 +864,8 @@ public sealed class LibraryUpgradeReplacementTests
         Assert.AreEqual(RequestFormatStatus.Requested, original.Formats.Single().Status);
         var report = await a.WithDb(db => db.BookRequests.AsNoTracking().SingleAsync(r => r.Id == reportId));
         Assert.AreEqual(RequestStatus.Cancelled, report.Status, "The report is closed; it never enters automatic acquisition.");
+        Assert.IsNotNull(report.ReportResolvedAtUtc);
+        await AssertListedAsAsync(a, reportId, "Resolved");
         Assert.IsTrue(await a.WithDb(db => db.NotificationEvents.AnyAsync(n =>
             n.SubjectId == a.RequestId.ToString() && n.Title.Contains("wrong copy was removed"))), "The requester is told.");
     }
@@ -885,6 +889,7 @@ public sealed class LibraryUpgradeReplacementTests
         Assert.AreEqual(RequestFormatStatus.Requested, original.Formats.Single().Status);
         Assert.AreEqual(RequestStatus.Cancelled, (await a.WithDb(db => db.BookRequests.AsNoTracking().SingleAsync(r => r.Id == reportId))).Status,
             "Approving it later would remove the good copy.");
+        await AssertListedAsAsync(a, reportId, "Resolved");
         Assert.IsTrue(await a.WithDb(db => db.NotificationEvents.AnyAsync(n =>
             n.SubjectId == a.RequestId.ToString() && n.Title.Contains("wrong copy was removed"))), "The requester is told.");
     }
@@ -968,6 +973,55 @@ public sealed class LibraryUpgradeReplacementTests
         Assert.AreEqual(MediaAssetStorageState.Destroyed, await AssetStateAsync(a, a.OldAssetId));
         Assert.AreEqual(MediaAssetStorageState.Destroyed, await AssetStateAsync(a, audio.AssetId));
         if (fromReport) Assert.AreEqual(RequestStatus.Cancelled, (await RequestAsync(a, reportId)).Status);
+    }
+
+    [TestMethod]
+    public async Task ADeclinedReportIsNotShownAsResolved()
+    {
+        await using var a = await ArrangeAsync(RequestMediaType.Ebook, acquiring: false);
+        var reportId = await ReportWrongCopyAsync(a, RequestMediaType.Ebook);
+        var version = (await ListedAsync(a, reportId)).Request.Version;
+
+        var response = await a.Admin.PostAsJsonAsync($"/api/v1/admin/requests/{reportId}/transitions",
+            new ChangeBookRequestStatusRequest("Cancelled", "This is the right book.", version));
+
+        response.EnsureSuccessStatusCode();
+        await AssertListedAsAsync(a, reportId, "Cancelled");
+    }
+
+    [TestMethod]
+    [TestCategory("Migration")]
+    public async Task UpgradingMarksReportsThatWereAlreadyActedOnAsResolved()
+    {
+        await using var a = await ArrangeAsync(RequestMediaType.Ebook, acquiring: false);
+        var reportId = await ReportWrongCopyAsync(a, RequestMediaType.Ebook);
+        (await a.Admin.PostAsync($"/api/v1/admin/requests/{reportId}/approve-replacement", content: null))
+            .EnsureSuccessStatusCode();
+        var resolvedAt = (await RequestAsync(a, reportId)).ReportResolvedAtUtc;
+
+        // Back to the schema before this change, with the same rows in it; then forward again, as an upgrade does.
+        await a.WithDb(async db =>
+        {
+            var migrations = db.Database.GetMigrations().ToList();
+            var index = migrations.FindIndex(name => name.EndsWith("_WrongCopyReportResolved", StringComparison.Ordinal));
+            Assert.IsGreaterThan(0, index);
+            await db.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
+            await db.Database.MigrateAsync();
+            return 0;
+        });
+
+        Assert.AreEqual(resolvedAt, (await RequestAsync(a, reportId)).ReportResolvedAtUtc);
+        Assert.IsNull((await RequestAsync(a, a.RequestId)).ReportResolvedAtUtc, "An ordinary request is not a report.");
+    }
+
+    private static async Task<AdminBookRequestResponse> ListedAsync(Arranged a, Guid id) =>
+        (await a.Admin.GetFromJsonAsync<AdminBookRequestResponse>($"/api/v1/admin/requests/{id}"))!;
+
+    private static async Task AssertListedAsAsync(Arranged a, Guid id, string status)
+    {
+        Assert.AreEqual(status, (await ListedAsync(a, id)).Request.Status);
+        var mine = (await a.Admin.GetFromJsonAsync<BookRequestListResponse>("/api/v1/me/requests"))!;
+        Assert.AreEqual(status, mine.Active.Concat(mine.History).Single(request => request.Id == id).Status);
     }
 
     [TestMethod]

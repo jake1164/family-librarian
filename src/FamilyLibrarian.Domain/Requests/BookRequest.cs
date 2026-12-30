@@ -115,6 +115,12 @@ public sealed class BookRequest
 
     public bool RequiresManualFulfillment { get; private set; }
 
+    /// <summary>
+    /// When a wrong-copy report was acted on. The report's status is <see cref="RequestStatus.Cancelled"/> so that it leaves
+    /// every queue; this tells it apart from one that was declined or withdrawn.
+    /// </summary>
+    public DateTimeOffset? ReportResolvedAtUtc { get; private set; }
+
     /// <summary>Why this request is <see cref="RequestStatus.NeedsReview"/> -- null otherwise. See SELFSERV-1.</summary>
     public RequestReviewCategory? ReviewCategory { get; private set; }
 
@@ -177,6 +183,15 @@ public sealed class BookRequest
                                      (format.MediaType == RequestMediaType.Audiobook && participant.WantsAudiobook))
                 .All(format => format.Status == RequestFormatStatus.Available))
         .Select(participant => participant.UserId);
+
+    /// <summary>Closes a wrong-copy report because the reported copy has been removed.</summary>
+    public void ResolveWrongCopyReport(Guid actorUserId, string reason, DateTimeOffset atUtc)
+    {
+        if (!RequiresManualFulfillment || VersionKind != "Replacement")
+            throw new InvalidOperationException("Only a wrong-copy report can be resolved.");
+        TransitionTo(RequestStatus.Cancelled, actorUserId, reason, atUtc);
+        ReportResolvedAtUtc = atUtc;
+    }
 
     public void RequireVersionReview(string kind, string details, Guid actorUserId, DateTimeOffset atUtc)
     {

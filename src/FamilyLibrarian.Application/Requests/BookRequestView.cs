@@ -30,7 +30,8 @@ public sealed record BookRequestView(
     string? VersionDetails = null,
     IReadOnlyList<Guid>? DeliveryTargetIds = null,
     IReadOnlyList<RequestKindleDeliveryView>? KindleDeliveries = null,
-    RequestNeedsReviewView? NeedsReview = null)
+    RequestNeedsReviewView? NeedsReview = null,
+    bool IsResolvedReport = false)
 {
     public bool IsActive => RequestStatusTransitions.IsActive(Status);
 }

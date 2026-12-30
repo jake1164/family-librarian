@@ -77,6 +77,10 @@
                 <MudCardContent>
                     <MudStack Spacing="1">
                         <MudText Typo="Typo.h6">@item.Request.WorkTitle</MudText>
+                        @if (item.Request is { RequiresManualFulfillment: true, VersionKind: VersionKinds.WrongCopy })
+                        {
+                            <MudText Typo="Typo.subtitle2">@VersionKinds.Label(item.Request.VersionKind)</MudText>
+                        }
                         <MudText Typo="Typo.body2">@string.Join(", ", item.Request.Authors)</MudText>
                         <MudText Typo="Typo.body2">
                             Requested by @item.RequesterDisplayName (@item.RequesterEmail)

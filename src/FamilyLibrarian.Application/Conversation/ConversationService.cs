@@ -1424,7 +1424,7 @@ public sealed partial class ConversationService(
         var active = mine.Where(request => request.IsActive).Take(5).ToArray();
         var recent = mine.Where(request => !request.IsActive).Take(3).ToArray();
         var shown = active.Concat(recent).Select(request => new ConversationRequestSummary(
-            request.Id, request.WorkTitle, string.Join(", ", request.Authors.Take(3)), Humanize(request.Status.ToString()),
+            request.Id, request.WorkTitle, string.Join(", ", request.Authors.Take(3)), request.IsResolvedReport ? "resolved" : Humanize(request.Status.ToString()),
             request.Formats.Select(format => $"{format.MediaType.ToString().ToLowerInvariant()}: {Humanize(format.Status.ToString())}").ToArray())).ToArray();
         var lines = new StringBuilder(active.Length > 0 ? "Your requests:" : "No open requests. Recent ones:");
         foreach (var item in shown)

@@ -74,7 +74,7 @@ public sealed class WrongCopyReplacementService(
         }
 
         var now = clock.UtcNow;
-        report.TransitionTo(RequestStatus.Cancelled, adminId,
+        report.ResolveWrongCopyReport(adminId,
             "Replacement approved: the wrong copy was removed and the book is being looked for again.", now);
         await requests.SaveChangesAsync(cancellationToken);
         await NotifyAsync(told, reporters, cancellationToken);
@@ -129,7 +129,7 @@ public sealed class WrongCopyReplacementService(
                 .Where(item => item is { RequiresManualFulfillment: true, VersionKind: "Replacement", IsActive: true } &&
                     item.Formats.All(format => replaced.Contains(format.MediaType))))
             {
-                report.TransitionTo(RequestStatus.Cancelled, adminId, "The wrong copy was already removed by an administrator.", now);
+                report.ResolveWrongCopyReport(adminId, "The wrong copy was already removed by an administrator.", now);
             }
         }
 
