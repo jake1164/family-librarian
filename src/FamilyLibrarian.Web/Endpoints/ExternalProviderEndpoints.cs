@@ -22,6 +22,7 @@ internal static class ExternalProviderEndpoints
         adminExternalProviders.MapGet("/", ListExternalProvidersAsync);
         adminExternalProviders.MapPost("/", CreateExternalProviderAsync);
         adminExternalProviders.MapPost("/release-downloads", ReleaseOutstandingDownloadsAsync);
+        adminExternalProviders.MapGet("/archived", ListArchivedExternalProvidersAsync);
         adminExternalProviders.MapPut("/{id:guid}/details", SetExternalProviderDetailsAsync);
         adminExternalProviders.MapPut("/{id:guid}/enabled", SetExternalProviderEnabledAsync);
         adminExternalProviders.MapPut("/{id:guid}/recheck-schedule", SetExternalProviderRecheckScheduleAsync);
@@ -68,6 +69,13 @@ internal static class ExternalProviderEndpoints
     private static async Task<IResult> ListExternalProvidersAsync(
         ExternalProviderAdminService service, CancellationToken cancellationToken) =>
         Results.Ok((await service.ListAsync(cancellationToken)).Select(ToExternalProviderResponse).ToArray());
+
+    private static async Task<IResult> ListArchivedExternalProvidersAsync(
+        ExternalProviderAdminService service, CancellationToken cancellationToken) =>
+        Results.Ok((await service.ListArchivedAsync(cancellationToken))
+            .Select(provider => new ArchivedExternalProviderResponse(
+                provider.ProviderId, provider.DisplayName, provider.ArchivedAtUtc))
+            .ToArray());
 
     private static async Task<IResult> CreateExternalProviderAsync(
         CreateExternalProviderRequest request, ExternalProviderAdminService service, CancellationToken cancellationToken) =>
@@ -156,8 +164,8 @@ internal static class ExternalProviderEndpoints
         Guid id, ExternalProviderAdminService service, CancellationToken cancellationToken)
     {
         var result = await service.RemoveAsync(id, cancellationToken);
-        return result.Outcome == ExternalProviderCommandOutcome.Success
-            ? Results.NoContent()
+        return result.Succeeded
+            ? Results.Ok(new ExternalProviderRemovalResponse(result.Archived))
             : Results.ValidationProblem(new Dictionary<string, string[]> { ["externalProvider"] = [result.Error!] });
     }
 

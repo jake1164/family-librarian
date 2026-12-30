@@ -4,6 +4,18 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ## [Unreleased]
 
+Any external source can now be removed. The database is upgraded, so back it up first.
+
+### Fixes
+
+- **Remove provider** works for a source you have downloaded from. The source is switched off, its stored key is
+  deleted, and it moves to **Archived sources** on the Sources page, so your download history stays readable.
+  Before, such a source could only be switched off and stayed in the list for good.
+  - A source nothing was downloaded from is deleted, as before.
+  - A source with a download still in progress cannot be removed until that download finishes or is cancelled.
+  - Registering the same provider id again brings an archived source back with its history. It starts with default
+    settings, switched off and without a key.
+
 ### Changes
 
 - Administrators can use **Download for review** in **Security scans** to inspect an

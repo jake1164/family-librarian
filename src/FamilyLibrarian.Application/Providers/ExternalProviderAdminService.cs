@@ -16,7 +16,20 @@ public sealed class ExternalProviderAdminService(
     Acquisition.IAutomaticFulfillmentSignal? fulfillmentSignal = null)
 {
     public async Task<IReadOnlyList<ExternalProviderStatus>> ListAsync(CancellationToken cancellationToken) =>
-        (await store.ListAsync(cancellationToken)).Select(ToStatus).ToArray();
+        (await store.ListAsync(cancellationToken)).Where(provider => !provider.IsArchived).Select(ToStatus).ToArray();
+
+    /// <summary>Removed sources kept because downloads or alerts refer to them, most recently removed first.</summary>
+    public async Task<IReadOnlyList<ArchivedExternalProvider>> ListArchivedAsync(CancellationToken cancellationToken) =>
+        (await store.ListAsync(cancellationToken))
+            .Where(provider => provider.IsArchived)
+            .OrderByDescending(provider => provider.ArchivedAtUtc)
+            .Select(provider => new ArchivedExternalProvider(
+                provider.ProviderId, provider.DisplayName, provider.ArchivedAtUtc!.Value))
+            .ToArray();
+
+    /// <summary>An archived source is history: no command may change it, and it reads as gone.</summary>
+    private async Task<ExternalProvider?> FindRegisteredAsync(Guid id, CancellationToken cancellationToken) =>
+        await store.FindAsync(id, cancellationToken) is { IsArchived: false } provider ? provider : null;
 
     public async Task<ExternalProviderCommandResult> CreateAsync(
         string providerId, string displayName, string baseUrl, CancellationToken cancellationToken)
@@ -32,9 +45,20 @@ public sealed class ExternalProviderAdminService(
             return ExternalProviderCommandResult.Invalid("Enter a valid http(s) base URL.");
         }
 
-        if (await store.FindByProviderIdAsync(providerId, cancellationToken) is not null)
+        if (await store.FindByProviderIdAsync(providerId.Trim(), cancellationToken) is { } existing)
         {
-            return ExternalProviderCommandResult.Invalid("That provider id is already registered.");
+            if (!existing.IsArchived)
+            {
+                return ExternalProviderCommandResult.Invalid("That provider id is already registered.");
+            }
+
+            // The id belongs to a source removed earlier, whose history still uses it. This is that source coming back.
+            existing.Restore(displayName, baseUrl, currentUser.UserId, clock.UtcNow);
+            await store.SaveChangesAsync(cancellationToken);
+            await audit.WriteAsync(
+                AuditActions.ExternalProviderRestored, AuditSubjectTypes.ExternalProvider, existing.Id.ToString(),
+                new { existing.ProviderId }, cancellationToken);
+            return ExternalProviderCommandResult.Success(ToStatus(existing));
         }
 
         var provider = new ExternalProvider(providerId, displayName, baseUrl, clock.UtcNow);
@@ -51,7 +75,7 @@ public sealed class ExternalProviderAdminService(
     public async Task<ExternalProviderCommandResult> SetEnabledAsync(
         Guid id, bool isEnabled, CancellationToken cancellationToken)
     {
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null)
         {
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
@@ -72,7 +96,7 @@ public sealed class ExternalProviderAdminService(
     public async Task<ExternalProviderCommandResult> SetRecheckScheduleAsync(
         Guid id, ProviderRecheckSchedule schedule, CancellationToken cancellationToken)
     {
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null)
         {
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
@@ -108,7 +132,7 @@ public sealed class ExternalProviderAdminService(
                 $"and {ExternalProvider.MaximumAutomaticAttemptLimit}.");
         }
 
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null)
         {
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
@@ -140,7 +164,7 @@ public sealed class ExternalProviderAdminService(
                 $"{ExternalProvider.MaximumInconclusiveSourceGraceMinutes} minutes.");
         }
 
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null)
         {
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
@@ -172,7 +196,7 @@ public sealed class ExternalProviderAdminService(
             audiobook is { } audioLevel && !Enum.IsDefined(audioLevel))
             return ExternalProviderCommandResult.Invalid("Choose Strict, Standard, or Liberal for each confidence level.");
 
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null) return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
         provider.SetConfidenceLevels(level, ebook, audiobook, currentUser.UserId, clock.UtcNow);
         await store.SaveChangesAsync(cancellationToken);
@@ -184,7 +208,7 @@ public sealed class ExternalProviderAdminService(
     public async Task<ExternalProviderCommandResult> SetDetailsAsync(
         Guid id, string displayName, string baseUrl, CancellationToken cancellationToken)
     {
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null)
         {
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
@@ -215,7 +239,7 @@ public sealed class ExternalProviderAdminService(
             return ExternalProviderCommandResult.Invalid("An API key is required.");
         }
 
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null)
         {
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
@@ -238,7 +262,7 @@ public sealed class ExternalProviderAdminService(
 
     public async Task<ExternalProviderCommandResult> ClearApiKeyAsync(Guid id, CancellationToken cancellationToken)
     {
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null)
         {
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
@@ -256,7 +280,7 @@ public sealed class ExternalProviderAdminService(
 
     public async Task<ExternalProviderCommandResult> TestConnectionAsync(Guid id, CancellationToken cancellationToken)
     {
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null)
         {
             return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
@@ -338,31 +362,45 @@ public sealed class ExternalProviderAdminService(
         return ExternalProviderCommandResult.Success(ToStatus(provider));
     }
 
-    public async Task<ExternalProviderCommandResult> RemoveAsync(Guid id, CancellationToken cancellationToken)
+    /// <summary>
+    /// Removes a source. One that never downloaded anything is deleted; one that did is archived, because its downloads
+    /// and alerts are history and are never deleted with it. One with a download still under way is left alone.
+    /// </summary>
+    public async Task<ExternalProviderRemovalResult> RemoveAsync(Guid id, CancellationToken cancellationToken)
     {
-        var provider = await store.FindAsync(id, cancellationToken);
+        var provider = await FindRegisteredAsync(id, cancellationToken);
         if (provider is null)
         {
-            return ExternalProviderCommandResult.Invalid("That provider no longer exists.");
+            return ExternalProviderRemovalResult.Refused("That provider no longer exists.");
         }
 
-        // Downloads and alerts made through the source are history and are never deleted with it. The database would
-        // refuse the delete anyway; say why, and what to do instead, rather than fail.
-        if (await store.HasActivityAsync(id, cancellationToken))
+        var usage = await store.GetUsageAsync(id, cancellationToken);
+        if (usage == ExternalProviderUsage.ActiveDownload)
         {
-            return ExternalProviderCommandResult.Invalid(
-                $"{provider.DisplayName} has downloads or alerts on record, so it cannot be removed. " +
-                "Switch it off instead; it is then no longer searched or used.");
+            return ExternalProviderRemovalResult.Refused(
+                $"{provider.DisplayName} still has a download in progress, so it cannot be removed yet. " +
+                "Switch it off to stop new ones, then remove it when the download has finished or been cancelled.");
         }
 
-        store.Remove(provider);
+        var archived = usage == ExternalProviderUsage.History;
+        if (archived)
+        {
+            provider.Archive(currentUser.UserId, clock.UtcNow);
+        }
+        else
+        {
+            store.Remove(provider);
+        }
+
         await store.SaveChangesAsync(cancellationToken);
 
         await audit.WriteAsync(
-            AuditActions.ExternalProviderRemoved, AuditSubjectTypes.ExternalProvider, id.ToString(),
-            new { provider.ProviderId }, cancellationToken);
+            archived ? AuditActions.ExternalProviderArchived : AuditActions.ExternalProviderRemoved,
+            AuditSubjectTypes.ExternalProvider, id.ToString(), new { provider.ProviderId }, cancellationToken);
+        // As when it is switched off: an ordinary download may have been waiting for this source.
+        fulfillmentSignal?.Request();
 
-        return ExternalProviderCommandResult.Success(status: null);
+        return new ExternalProviderRemovalResult(true, archived, null);
     }
 
     /// <summary>
@@ -456,6 +494,15 @@ public sealed record ExternalProviderStatus(
     bool SupportsFallbackSearch,
     bool FallbackSearchEnabled,
     int InconclusiveSourceGraceMinutes);
+
+/// <summary>A removed source that is kept only so its history stays readable.</summary>
+public sealed record ArchivedExternalProvider(string ProviderId, string DisplayName, DateTimeOffset ArchivedAtUtc);
+
+/// <param name="Archived">The source was kept as history rather than deleted.</param>
+public sealed record ExternalProviderRemovalResult(bool Succeeded, bool Archived, string? Error)
+{
+    public static ExternalProviderRemovalResult Refused(string error) => new(false, false, error);
+}
 
 public sealed record ExternalProviderCommandResult(
     ExternalProviderCommandOutcome Outcome, ExternalProviderStatus? Status, string? Error)

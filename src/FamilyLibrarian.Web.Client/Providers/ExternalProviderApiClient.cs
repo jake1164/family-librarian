@@ -37,6 +37,22 @@ public sealed class ExternalProviderApiClient(HttpClient httpClient, Antiforgery
         return response ?? [];
     }
 
+    /// <summary>Empty when it could not be read: it is information only, and must not keep the page from loading.</summary>
+    public async Task<IReadOnlyList<ArchivedExternalProviderResponse>> GetArchivedProvidersAsync(
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await httpClient.GetFromJsonAsync<ArchivedExternalProviderResponse[]>(
+                $"{ProvidersPath}/archived", cancellationToken) ?? [];
+        }
+        catch (Exception exception) when (exception is HttpRequestException or NotSupportedException
+            or System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
     /// <summary>Null when it could not be read here; the rest of the page stands on its own.</summary>
     public async Task<ProviderAccountsResponse?> GetAccountsAsync(Guid id, CancellationToken cancellationToken = default)
     {
@@ -113,14 +129,18 @@ public sealed class ExternalProviderApiClient(HttpClient httpClient, Antiforgery
         return response.IsSuccessStatusCode;
     }
 
-    public async Task<ExternalProviderResult> RemoveProviderAsync(Guid id, CancellationToken cancellationToken = default)
+    public async Task<ExternalProviderRemoval> RemoveProviderAsync(Guid id, CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"{ProvidersPath}/{id}");
         await antiforgery.AttachAsync(request, cancellationToken);
         using var response = await httpClient.SendAsync(request, cancellationToken);
-        return response.IsSuccessStatusCode
-            ? new ExternalProviderResult(true, null, null)
-            : new ExternalProviderResult(false, await ReadErrorAsync(response, cancellationToken), null);
+        if (!response.IsSuccessStatusCode)
+        {
+            return new ExternalProviderRemoval(false, false, await ReadErrorAsync(response, cancellationToken));
+        }
+
+        var removal = await response.Content.ReadFromJsonAsync<ExternalProviderRemovalResponse>(cancellationToken);
+        return new ExternalProviderRemoval(true, removal?.Archived == true, null);
     }
 
     // --- Shared send helpers ---------------------------------------------------
@@ -171,3 +191,5 @@ public sealed class ExternalProviderApiClient(HttpClient httpClient, Antiforgery
 
 public sealed record ExternalProviderResult(bool Succeeded, string? Error, ExternalProviderResponse? Provider);
 
+/// <param name="Archived">The source was kept as history rather than deleted.</param>
+public sealed record ExternalProviderRemoval(bool Succeeded, bool Archived, string? Error);

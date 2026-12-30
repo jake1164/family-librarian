@@ -56,7 +56,7 @@ public sealed class ExternalProviderEndpointTests
         Assert.IsTrue(list.Any(provider => provider.Id == created.Id));
 
         var remove = await client.DeleteAsync($"/api/v1/admin/external-providers/{created.Id}");
-        Assert.AreEqual(HttpStatusCode.NoContent, remove.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, remove.StatusCode);
 
         var listAfter = await client.GetFromJsonAsync<ExternalProviderResponse[]>("/api/v1/admin/external-providers/");
         Assert.IsNotNull(listAfter);

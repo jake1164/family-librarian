@@ -37,13 +37,26 @@ public sealed class ExternalProviderSourceCardTests
         Assert.AreEqual(instanceReplaced, cut.Markup.Contains("different instance id", StringComparison.Ordinal));
     }
 
-    private static BunitContext NewContext(bool instanceReplaced)
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ArchivedSourcesAreListedAsHistoryOnlyWhenThereAreAny(bool any)
+    {
+        await using var context = NewContext(instanceReplaced: false, archived: any);
+        var cut = context.Render<ExternalProviders>();
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, "Instance: instance-a"));
+
+        cut.WaitForAssertion(() => Assert.AreEqual(any, cut.Markup.Contains("Archived sources", StringComparison.Ordinal)));
+        Assert.AreEqual(any, cut.Markup.Contains("Retired Source (retired-source), removed", StringComparison.Ordinal));
+    }
+
+    private static BunitContext NewContext(bool instanceReplaced, bool archived = false)
     {
         var context = new BunitContext();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddMudServices();
         context.AddAuthorization().SetAuthorized("admin");
-        var http = new HttpClient(new FakeServer(instanceReplaced)) { BaseAddress = new Uri("http://localhost/") };
+        var http = new HttpClient(new FakeServer(instanceReplaced, archived)) { BaseAddress = new Uri("http://localhost/") };
         var antiforgery = new AntiforgeryTokenProvider(http);
         context.Services.AddSingleton(new ExternalProviderApiClient(http, antiforgery));
         context.Services.AddSingleton(new MetadataIntegrationsApiClient(http, antiforgery));
@@ -54,13 +67,25 @@ public sealed class ExternalProviderSourceCardTests
         return context;
     }
 
-    private sealed class FakeServer(bool instanceReplaced) : HttpMessageHandler
+    private sealed class FakeServer(bool instanceReplaced, bool archived) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             // Everything else on the page is informational and optional.
-            Task.FromResult(request.RequestUri!.AbsolutePath.Trim('/') == "api/v1/admin/external-providers"
-                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new[] { Provider() }) }
-                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            Task.FromResult(request.RequestUri!.AbsolutePath.Trim('/') switch
+            {
+                "api/v1/admin/external-providers" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new[] { Provider() })
+                },
+                "api/v1/admin/external-providers/archived" when archived => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new[]
+                    {
+                        new ArchivedExternalProviderResponse("retired-source", "Retired Source", DateTimeOffset.UtcNow)
+                    })
+                },
+                _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            });
 
         private ExternalProviderResponse Provider() => new(
             Guid.NewGuid(), "example-source", "Example Source", "http://example-source.test", true, "Daily", 3, false, null, null,

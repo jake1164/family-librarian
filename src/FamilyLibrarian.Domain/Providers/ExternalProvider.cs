@@ -243,10 +243,61 @@ public sealed class ExternalProvider
 
     public uint Version { get; private set; }
 
+    /// <summary>
+    /// When an administrator removed this source while downloads or alerts still referred to it. The row stays so that
+    /// history keeps its name and its link rules; the source itself is off, has no key and is not offered anywhere.
+    /// </summary>
+    public DateTimeOffset? ArchivedAtUtc { get; private set; }
+
+    public bool IsArchived => ArchivedAtUtc is not null;
+
     public bool HasApiKey => !string.IsNullOrEmpty(ProtectedApiKey);
+
+    /// <summary>Retires the source: switched off, its key deleted, kept only as history.</summary>
+    public void Archive(Guid? actorUserId, DateTimeOffset archivedAtUtc)
+    {
+        SetEnabled(false, actorUserId, archivedAtUtc);
+        ClearApiKey(actorUserId, archivedAtUtc);
+        FallbackSearchEnabled = false;
+        ArchivedAtUtc = archivedAtUtc;
+    }
+
+    /// <summary>
+    /// Registers an archived source again under its old id, so its history continues. Everything else starts as it does
+    /// for a new source: switched off, no key, default settings, and nothing assumed about what now answers.
+    /// </summary>
+    public void Restore(string displayName, string baseUrl, Guid? actorUserId, DateTimeOffset restoredAtUtc)
+    {
+        if (!IsArchived)
+        {
+            throw new InvalidOperationException("Only an archived source can be registered again.");
+        }
+
+        SetDetails(displayName, baseUrl, actorUserId, restoredAtUtc);
+        ArchivedAtUtc = null;
+        RecheckSchedule = DefaultRecheckSchedule;
+        AutomaticAttemptLimit = DefaultAutomaticAttemptLimit;
+        InconclusiveSourceGraceMinutes = DefaultInconclusiveSourceGraceMinutes;
+        ConfidenceLevel = ProviderConfidenceLevel.Strict;
+        EbookConfidenceLevel = null;
+        AudiobookConfidenceLevel = null;
+        ConfidenceReviewedAtUtc = restoredAtUtc;
+        CachedProtocolVersion = null;
+        CachedProviderVersion = null;
+        CachedCapabilities = null;
+        CachedInstanceId = null;
+        InstanceReplacedSincePreviousTest = false;
+        CachedManagementUrl = null;
+        CachedDocumentationUrl = null;
+    }
 
     public void SetEnabled(bool isEnabled, Guid? actorUserId, DateTimeOffset updatedAtUtc)
     {
+        if (isEnabled && IsArchived)
+        {
+            throw new InvalidOperationException("An archived source cannot be switched on.");
+        }
+
         // Switching a source back on can make it eligible for restricted searches again, which makes any answer it gave
         // before it was switched off a stale one.
         if (isEnabled && !IsEnabled)

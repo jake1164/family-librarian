@@ -1,4 +1,5 @@
 using FamilyLibrarian.Application.Providers;
+using FamilyLibrarian.Domain.Acquisition;
 using FamilyLibrarian.Domain.Providers;
 using FamilyLibrarian.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -32,9 +33,25 @@ public sealed class ExternalProviderStore(AppDbContext database) : IExternalProv
             provider => provider.ProviderId == normalized, cancellationToken);
     }
 
-    public async Task<bool> HasActivityAsync(Guid id, CancellationToken cancellationToken) =>
-        await database.ProviderAcquisitionJobs.AnyAsync(job => job.ExternalProviderId == id, cancellationToken) ||
-        await database.ProviderInteractionAlerts.AnyAsync(alert => alert.ExternalProviderId == id, cancellationToken);
+    public async Task<ExternalProviderUsage> GetUsageAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var jobs = database.ProviderAcquisitionJobs.Where(job => job.ExternalProviderId == id);
+        // A job the source has finished is still due while its file has to be collected.
+        if (await jobs.AnyAsync(
+                job => job.NextPollAtUtc != null ||
+                    job.LifecycleState == ProviderAcquisitionJobLifecycleState.Queued ||
+                    job.LifecycleState == ProviderAcquisitionJobLifecycleState.Running ||
+                    job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting,
+                cancellationToken))
+        {
+            return ExternalProviderUsage.ActiveDownload;
+        }
+
+        return await jobs.AnyAsync(cancellationToken) ||
+            await database.ProviderInteractionAlerts.AnyAsync(alert => alert.ExternalProviderId == id, cancellationToken)
+                ? ExternalProviderUsage.History
+                : ExternalProviderUsage.None;
+    }
 
     public void Add(ExternalProvider provider) => database.ExternalProviders.Add(provider);
 

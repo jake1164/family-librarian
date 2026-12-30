@@ -41,6 +41,12 @@ public sealed record ExternalProviderResponse(
 /// <param name="Operation"><c>search</c>, <c>acquire</c>, or <c>general</c>.</param>
 public sealed record ExternalProviderHealthIssueResponse(string Operation, string? Code, string Message);
 
+/// <summary>A removed source kept only so the downloads made through it stay readable.</summary>
+public sealed record ArchivedExternalProviderResponse(string ProviderId, string DisplayName, DateTimeOffset ArchivedAtUtc);
+
+/// <param name="Archived">The source had downloads or alerts on record, so it was archived rather than deleted.</param>
+public sealed record ExternalProviderRemovalResponse(bool Archived);
+
 public sealed record CreateExternalProviderRequest(string ProviderId, string DisplayName, string BaseUrl);
 
 public sealed record SetExternalProviderDetailsRequest(string DisplayName, string BaseUrl);

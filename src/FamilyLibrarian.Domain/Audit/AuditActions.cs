@@ -116,6 +116,8 @@ public static class AuditActions
     public const string ExternalProviderApiKeyCleared = "external_provider.api_key_cleared";
     public const string ExternalProviderTested = "external_provider.tested";
     public const string ExternalProviderRemoved = "external_provider.removed";
+    public const string ExternalProviderArchived = "external_provider.archived";
+    public const string ExternalProviderRestored = "external_provider.restored";
     public const string ProviderBrowserNetworksChanged = "provider.browser_networks_changed";
     public const string ProviderBrowserHomeConnectionChanged = "provider.browser_home_connection_changed";
     public const string ProviderBrowserLinkRuleChanged = "provider.browser_link_rule_changed";

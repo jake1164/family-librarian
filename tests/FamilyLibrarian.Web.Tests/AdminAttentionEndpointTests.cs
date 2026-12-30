@@ -374,7 +374,7 @@ public sealed class AdminAttentionEndpointTests
         CollectionAssert.Contains(before.Attention.SourceNames.ToList(), "Waiting Source");
 
         var removed = await harness.Admin.DeleteAsync($"/api/v1/admin/external-providers/{(await SupervisedSetup.ProviderAsync(harness)).Id}");
-        Assert.AreEqual(HttpStatusCode.NoContent, removed.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, removed.StatusCode);
         Assert.AreEqual(1, await harness.ReadAsync(database => database.RequestReviewCandidates.CountAsync()), "The stored copy is kept as history.");
 
         await AssertAgreeAsync(harness, request.Id, approval: 0, matchReview: 1, "the source was removed");

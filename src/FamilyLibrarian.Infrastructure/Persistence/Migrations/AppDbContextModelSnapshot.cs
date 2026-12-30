@@ -4330,6 +4330,10 @@ namespace FamilyLibrarian.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("api_key_set_at_utc");
 
+                    b.Property<DateTimeOffset?>("ArchivedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("archived_at_utc");
+
                     b.Property<string>("AudiobookConfidenceLevel")
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)")

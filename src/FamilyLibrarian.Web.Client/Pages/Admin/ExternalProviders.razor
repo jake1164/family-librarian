@@ -527,6 +527,27 @@
     }
 </MudPaper>
 
+@if (archivedProviders.Count > 0)
+{
+    <MudPaper Class="pa-4 mt-6" Elevation="1">
+        <MudText Typo="Typo.h6" Class="mb-2">Archived sources</MudText>
+        <MudText Typo="Typo.body2" Class="mb-2">
+            Removed sources that books were downloaded from, kept so your download history stays readable. They are
+            never searched or contacted. To use one again, register it above with the same provider id.
+        </MudText>
+        <ul class="ml-6">
+            @foreach (var archived in archivedProviders)
+            {
+                <li>
+                    <MudText Typo="Typo.body2" Inline="true">
+                        @archived.DisplayName (@archived.ProviderId), removed @archived.ArchivedAtUtc.ToLocalTime().ToString("d")
+                    </MudText>
+                </li>
+            }
+        </ul>
+    </MudPaper>
+}
+
 @code {
     private bool HasUnsavedChanges => !string.IsNullOrEmpty(newProviderId) ||
         !string.IsNullOrEmpty(newProviderDisplayName) || !string.IsNullOrEmpty(newProviderBaseUrl) ||
@@ -540,6 +561,7 @@
         (providerDrafts.TryGetValue(provider.Id, out var draft) && !draft.Matches(draftSources[provider.Id]));
 
     private IReadOnlyList<ExternalProviderResponse>? providers;
+    private IReadOnlyList<ArchivedExternalProviderResponse> archivedProviders = [];
     private static readonly string[] ConfidenceLevels = ["Strict", "Standard", "Liberal", "SuggestOnly"];
     private readonly Dictionary<Guid, ProviderDraft> providerDrafts = [];
 
@@ -1023,7 +1045,11 @@
 
     // --- Providers -------------------------------------------------------------
 
-    private async Task LoadProvidersAsync() => providers = await Api.GetProvidersAsync();
+    private async Task LoadProvidersAsync()
+    {
+        providers = await Api.GetProvidersAsync();
+        archivedProviders = await Api.GetArchivedProvidersAsync();
+    }
 
     private async Task RegisterProviderAsync()
     {
@@ -1160,7 +1186,9 @@
     private async Task RemoveProviderAsync(ExternalProviderResponse provider)
     {
         if (!await Dialogs.ConfirmRemovalAsync($"Remove {provider.DisplayName}?",
-                "This removes the source and its stored settings and key. Family Librarian stops searching it.",
+                "Family Librarian stops using this source and deletes its stored key. If anything was downloaded from it, " +
+                "it moves to Archived sources so your history stays readable; otherwise it is deleted. " +
+                "Books already in your library are not affected.",
                 "Remove provider"))
         {
             return;
@@ -1176,7 +1204,9 @@
                 apiKeyDrafts.Remove(provider.Id);
                 baseUrlDrafts.Remove(provider.Id);
                 await LoadProvidersAsync();
-                Snackbar.Saved($"Removed {provider.DisplayName}.");
+                Snackbar.Saved(removal.Archived
+                    ? $"Removed {provider.DisplayName}. Its download history is kept under Archived sources."
+                    : $"Removed {provider.DisplayName}.");
             }
             else
             {
