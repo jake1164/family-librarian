@@ -72,6 +72,7 @@ public sealed class CatalogEvidenceMigrationTests
             "default_request_format", "setup_wizard_seen_at_utc", "setup_completed_steps", "setup_skipped_steps"
         ],
         ["requests.request_formats"] = ["acquisition_failed_at_utc", "awaiting_source_since_utc"],
+        ["requests.book_requests"] = ["report_resolved_at_utc"],
         ["acquisition.provider_attempts"] = ["found_no_eligible_source"],
         ["acquisition.library_upgrades"] = ["start_deferred_at_utc"],
         ["requests.request_status_history"] = ["is_note"],

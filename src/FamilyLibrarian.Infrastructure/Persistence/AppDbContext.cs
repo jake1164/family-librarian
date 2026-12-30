@@ -872,6 +872,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(request => request.AdminNote).HasColumnName("admin_note").HasMaxLength(BookRequest.MaxAdminNoteLength);
             entity.Property(request => request.RequiresManualFulfillment).HasColumnName("requires_manual_fulfillment");
             entity.Property(request => request.VersionKind).HasColumnName("version_kind").HasMaxLength(32);
+            entity.Property(request => request.ReportResolvedAtUtc).HasColumnName("report_resolved_at_utc")
+                .HasColumnType("timestamp with time zone");
             entity.Property(request => request.VersionDetails).HasColumnName("version_details").HasMaxLength(BookRequest.MaxNoteLength);
             entity.Property(request => request.ReviewCategory).HasColumnName("review_category").HasConversion<string>().HasMaxLength(32);
             entity.Property(request => request.QuestionKind).HasColumnName("question_kind").HasConversion<string>().HasMaxLength(32);

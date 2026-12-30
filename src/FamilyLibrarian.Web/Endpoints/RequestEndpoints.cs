@@ -223,8 +223,10 @@ internal static class RequestEndpoints
         request.WorkTitle,
         request.Authors,
         request.CoverUrl,
-        request.Status.ToString(),
-        DescribeStatus(request.Status),
+        request.IsResolvedReport ? "Resolved" : request.Status.ToString(),
+        request.IsResolvedReport
+            ? "The wrong copy was removed and the book is being looked for again."
+            : DescribeStatus(request.Status),
         request.IsActive,
         request.Formats
             .Select(format => new BookRequestFormatResponse(

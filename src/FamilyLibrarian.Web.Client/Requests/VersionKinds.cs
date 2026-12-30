@@ -9,5 +9,5 @@ public static class VersionKinds
     public const string WrongCopy = "Replacement";
     public const string SpecificVersion = "Edition";
 
-    public static string Label(string? kind) => kind == WrongCopy ? "Wrong copy" : "Specific version";
+    public static string Label(string? kind) => kind == WrongCopy ? "Wrong-copy report" : "Specific version";
 }

@@ -257,7 +257,7 @@ public static class MediaTypeVisuals
     /// </summary>
     public static Color StatusColor(string status, string? progressCode = null) => status switch
     {
-        "Available" or "Trusted" or "Archived" or "Passed" => Color.Success,
+        "Available" or "Trusted" or "Archived" or "Passed" or "Resolved" => Color.Success,
         // A better copy of a delivered book (library upgrades): found and waiting for a person (or about to start) needs attention;
         // fetching, delivering and removing the old copy are the system working; replaced is done; set aside is settled.
         "Proposed" => Color.Warning,
@@ -313,6 +313,7 @@ public static class MediaTypeVisuals
         "NeedsReview" => "Needs review",
         "NotAvailable" => "Not available",
         "Cancelled" => "Cancelled",
+        "Resolved" => "Resolved",
         "Available" => "Available",
         _ => status
     };

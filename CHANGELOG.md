@@ -8,6 +8,8 @@ Any external source can now be removed. The database is upgraded, so back it up 
 
 ### Fixes
 
+- A wrong-copy report that has been acted on shows as **Resolved** instead of **Cancelled**, including reports
+  handled before this update. Request lists label each one **Wrong-copy report**.
 - **Remove provider** works for a source you have downloaded from. The source is switched off, its stored key is
   deleted, and it moves to **Archived sources** on the Sources page, so your download history stays readable.
   Before, such a source could only be switched off and stayed in the list for good.

@@ -795,7 +795,11 @@ public sealed class RequestRepository(
                 .Where(link => database.DeliveryTargets.Any(target =>
                     target.Id == link.DeliveryTargetId && target.DeletedAtUtc == null))
                 .Select(link => link.DeliveryTargetId)
-                .ToList());
+                .ToList(),
+            null,
+            null,
+            request.ReportResolvedAtUtc != null &&
+                !request.Participants.Any(participant => participant.UserId == userId && participant.WithdrawnAtUtc != null));
 
     /// <summary>
     /// The queue projection explicitly joins the Identity user. This association
@@ -830,7 +834,11 @@ public sealed class RequestRepository(
                 request.Participants.Count(participant => participant.WithdrawnAtUtc == null),
                 request.RequiresManualFulfillment,
                 request.VersionKind,
-                request.VersionDetails),
+                request.VersionDetails,
+                null,
+                null,
+                null,
+                request.ReportResolvedAtUtc != null),
             user.DisplayName,
             user.Email!,
             request.StatusHistory
