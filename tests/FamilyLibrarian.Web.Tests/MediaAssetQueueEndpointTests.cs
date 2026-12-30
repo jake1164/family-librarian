@@ -227,9 +227,10 @@ public sealed class MediaAssetQueueEndpointTests
         client.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, token);
         var (requestId, formatId) = await CreateEbookRequestAsync(client);
 
+        var bytes = EpubTestFixture.BuildMinimalEpubBytes(subject: "Free Sample");
         var upload = await client.PostAsync(
             $"/api/v1/admin/requests/{requestId}/formats/{formatId}/manual-import",
-            BuildUpload(EpubTestFixture.BuildMinimalEpubBytes(subject: "Free Sample"), "book.epub"));
+            BuildUpload(bytes, "book.epub"));
         var imported = await upload.Content.ReadFromJsonAsync<ManualImportResultResponse>();
         Assert.IsNotNull(imported);
 
@@ -250,6 +251,38 @@ public sealed class MediaAssetQueueEndpointTests
             held.Evidence.Items.Single(item => item.FindingId == "ev-corroboration").Code,
             "A completeness cue is not an identity contradiction; title and author were corroborated.");
 
+        Assert.IsTrue(held.CanDownloadForReview);
+        var downloadPath = $"/api/v1/admin/media-assets/{imported.MediaAssetId}/review-download";
+        using var anonymous = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var unauthorized = await anonymous.GetAsync(downloadPath);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+
+        using var member = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var memberLogin = await member.PostAsJsonAsync("/api/auth/login", new LoginRequest
+        {
+            Email = WebTestFixture.UserEmail,
+            Password = WebTestFixture.UserPassword
+        });
+        Assert.AreEqual(HttpStatusCode.NoContent, memberLogin.StatusCode);
+        using var forbidden = await member.GetAsync(downloadPath);
+        Assert.AreEqual(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        client.DefaultRequestHeaders.Remove(AntiforgeryTokenEndpoint.HeaderName);
+        using var download = await client.GetAsync(downloadPath);
+        Assert.AreEqual(HttpStatusCode.OK, download.StatusCode);
+        Assert.AreEqual("attachment", download.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.AreEqual("book.epub", download.Content.Headers.ContentDisposition?.FileNameStar);
+        Assert.AreEqual("application/octet-stream", download.Content.Headers.ContentType?.MediaType);
+        Assert.IsTrue(download.Headers.CacheControl?.NoStore);
+        CollectionAssert.AreEqual(bytes, await download.Content.ReadAsByteArrayAsync());
+
+        var afterDownload = await client.GetFromJsonAsync<MediaAssetAdminListResponse>("/api/v1/admin/media-assets/");
+        var stillHeld = afterDownload!.Assets.Single(entry => entry.AssetId == imported.MediaAssetId);
+        Assert.AreEqual(held.IdentityHoldCode, stillHeld.IdentityHoldCode);
+        Assert.AreEqual("Unmatched", stillHeld.StorageState);
+        Assert.IsEmpty(stillHeld.LatestEvaluation!.Approvals);
+
+        client.DefaultRequestHeaders.Add(AntiforgeryTokenEndpoint.HeaderName, token);
         var overridden = await client.PostAsJsonAsync(
             $"/api/v1/admin/media-assets/{imported.MediaAssetId}/override-identity", new { reason = "Confirmed complete by hand." });
         Assert.IsTrue(overridden.IsSuccessStatusCode, overridden.StatusCode.ToString());
@@ -260,6 +293,9 @@ public sealed class MediaAssetQueueEndpointTests
         var recent = await client.GetFromJsonAsync<MediaAssetAdminListResponse>("/api/v1/admin/media-assets/recent?limit=100");
         var released = recent!.Assets.Single(entry => entry.AssetId == imported.MediaAssetId);
         Assert.IsNull(released.IdentityHoldCode);
+        Assert.IsFalse(released.CanDownloadForReview);
+        using var releasedDownload = await client.GetAsync(downloadPath);
+        Assert.AreEqual(HttpStatusCode.NotFound, releasedDownload.StatusCode);
         var marker = released.Evidence!.Items.Single(item => item.Code == "artifact.identity_attestation.admin_override");
         Assert.AreEqual("identity-override", marker.RecordKind);
         Assert.AreEqual("identity.hold.completeness_sample_marker", marker.Value, "It names the hold that was overridden.");
@@ -465,6 +501,9 @@ public sealed class MediaAssetQueueEndpointTests
         Assert.AreEqual("Rejected", rejected.StorageState, "Never Trusted, never published.");
         Assert.IsNotNull(rejected.LatestEvaluation);
         Assert.AreEqual(nameof(SecurityEvaluationStatus.Failed), rejected.LatestEvaluation.Status);
+        Assert.IsFalse(rejected.CanDownloadForReview);
+        using var rejectedDownload = await client.GetAsync($"/api/v1/admin/media-assets/{imported.MediaAssetId}/review-download");
+        Assert.AreEqual(HttpStatusCode.NotFound, rejectedDownload.StatusCode);
         Assert.IsEmpty(rejected.LatestEvaluation.Approvals, "Nothing, including policy approval, ran on a failed evaluation.");
         var structure = rejected.LatestEvaluation.ValidationResults.Single(result => result.ValidatorId == "epub-structure");
         Assert.IsFalse(structure.IsValid);
@@ -565,6 +604,9 @@ public sealed class MediaAssetQueueEndpointTests
             Assert.IsNotNull(pending.LatestEvaluation);
             Assert.AreEqual("Pending", pending.LatestEvaluation.Status);
             Assert.IsNull(pending.LatestEvaluation.CompletedAtUtc);
+            Assert.IsFalse(pending.CanDownloadForReview);
+            using var pendingDownload = await client.GetAsync($"/api/v1/admin/media-assets/{pending.AssetId}/review-download", timeout.Token);
+            Assert.AreEqual(HttpStatusCode.NotFound, pendingDownload.StatusCode);
             while (signals.Reader.TryRead(out _)) { }
 
             scanner.Release.TrySetResult();
