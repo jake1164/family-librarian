@@ -9,8 +9,8 @@
 
 <PageTitle>Security scans · Family Librarian</PageTitle>
 
-@* The role attribute is UX only. Every endpoint behind this page independently
-   requires the Admin policy and an anti-forgery token. *@
+@* The role attribute is UX only. The host requires the Admin policy for all
+   actions and an anti-forgery token for changes. *@
 <MudText Typo="Typo.h4" GutterBottom="true">Security scans</MudText>
 <MudText Typo="Typo.body1" Class="mb-6">
     Recent imported and acquired files, including completed scans and deleted files.
@@ -173,7 +173,14 @@ else
                 <ArtifactEvidencePanel Evidence="asset.Evidence" Origin="asset.Origin" />
                 <AdminArtifactSemanticFinding Finding="asset.SemanticFinding" />
 
-                <MudStack Row="true" Spacing="2" Class="mt-3">
+                <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" Class="mt-3">
+                    @if (asset.CanDownloadForReview)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary"
+                                   Href="@($"api/v1/admin/media-assets/{asset.AssetId}/review-download")" download="">
+                            Download for review
+                        </MudButton>
+                    }
                     @if (CanEvaluate(asset))
                     {
                         <MudButton Variant="Variant.Filled"
@@ -230,9 +237,17 @@ else
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
                         <MudText Typo="Typo.body2">
-                            Only confirm if you've checked the file itself (title/author page) against the reason above
-                            and are sure this is the right book. This skips the automatic identity check and approves
-                            the file for publishing.
+                            @if (asset.CanDownloadForReview)
+                            {
+                                <text>Use Download for review to open the ebook on your device. Check the title and author
+                                    and address the reason shown above. If Family Librarian flagged missing content, verify
+                                    that the chapters are present.</text>
+                            }
+                            else
+                            {
+                                <text>Check the file itself against the reason shown above before deciding.</text>
+                            }
+                            Approving here overrides the identity hold and releases the file for publishing.
                         </MudText>
                         <MudTextField T="string" @bind-Value="overrideReason" Class="mt-2"
                                       Label="Why is this file correct? (required, shown in the audit log)"
