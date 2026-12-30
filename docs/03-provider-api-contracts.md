@@ -1460,9 +1460,9 @@ calls that require it until a new credential is configured. Provider adapters
 receive only their scoped configuration and never database or unrelated provider
 credentials.
 
-For the .NET 10 host, the protection-key persistence and encryption design must be
+For the .NET 11 host, the protection-key persistence and encryption design must be
 reviewed against the current
-[ASP.NET Core Data Protection guidance](https://learn.microsoft.com/aspnet/core/security/data-protection/configuration/default-settings?view=aspnetcore-10.0),
+[ASP.NET Core Data Protection guidance](https://learn.microsoft.com/aspnet/core/security/data-protection/configuration/default-settings?view=aspnetcore-11.0),
 especially for Docker deployments.
 
 ---

@@ -133,6 +133,11 @@ public sealed class EpubValidator : IAssetValidator
             {
                 return new ValidationOutcome(false, "META-INF/container.xml is not valid XML.");
             }
+            catch (InvalidDataException)
+            {
+                // The entry's bytes do not match its stored checksum, or cannot be decompressed. Trying again cannot help.
+                return new ValidationOutcome(false, "META-INF/container.xml is corrupt.");
+            }
 
             if (string.IsNullOrWhiteSpace(rootfilePath))
             {
@@ -151,9 +156,17 @@ public sealed class EpubValidator : IAssetValidator
             // missing, empty, or lists no content document present in the archive is rejected. A package
             // we cannot parse is left to the identity verifier exactly as before, and nothing here
             // looks at how much content there is (no minimum chapter count or length).
-            if (await HasUsableSpineAsync(archive, rootfilePath, cancellationToken) == false)
+            // A package whose bytes are damaged is different: the file itself is corrupt, so it is rejected.
+            try
             {
-                return new ValidationOutcome(false, NoReadingOrderMessage);
+                if (await HasUsableSpineAsync(archive, rootfilePath, cancellationToken) == false)
+                {
+                    return new ValidationOutcome(false, NoReadingOrderMessage);
+                }
+            }
+            catch (InvalidDataException)
+            {
+                return new ValidationOutcome(false, "The EPUB package file is corrupt.");
             }
 
             return new ValidationOutcome(true, null);

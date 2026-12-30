@@ -4,6 +4,7 @@ using FamilyLibrarian.Domain.ModelGateway;
 using FamilyLibrarian.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace FamilyLibrarian.Infrastructure.DecisionCapture;
 
@@ -38,9 +39,11 @@ public sealed class DecisionOutcomeWriter(IServiceScopeFactory scopes) : IDecisi
                 await database.SaveChangesAsync(cancellationToken);
                 attached++;
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+                { SqlState: PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.ForeignKeyViolation })
             {
-                // The same fact was recorded concurrently; the unique key keeps it once.
+                // Either the same fact was recorded concurrently (the unique key keeps it once) or retention just deleted the
+                // decision. Any other failure, such as a lost connection, reaches the recorder, which logs it.
                 database.ChangeTracker.Clear();
             }
         }

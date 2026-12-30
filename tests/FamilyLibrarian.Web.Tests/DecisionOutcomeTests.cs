@@ -8,10 +8,13 @@ using FamilyLibrarian.Domain.DecisionCapture;
 using FamilyLibrarian.Domain.ModelGateway;
 using FamilyLibrarian.Domain.Requests;
 using FamilyLibrarian.Domain.Security;
+using FamilyLibrarian.Infrastructure.DecisionCapture;
 using FamilyLibrarian.Infrastructure.Persistence;
 using FamilyLibrarian.Web.Tests.Harness;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace FamilyLibrarian.Web.Tests;
 
@@ -85,6 +88,47 @@ public sealed class DecisionOutcomeTests
         Assert.IsTrue(rows.Single(row => row.SnapshotId == assessment.Id).InfluencedByModelNote, "The administrator could see a note that the model produced.");
         Assert.IsFalse(rows.Single(row => row.SnapshotId == hold.Id).InfluencedByModelNote, "That decision's reply was rejected, so there was no note to see.");
         Assert.AreEqual(0, await database.DecisionOutcomes.CountAsync(outcome => outcome.SnapshotId == other.Id));
+    }
+
+    [TestMethod]
+    [DataRow(PostgresErrorCodes.UniqueViolation, false, DisplayName = "already recorded concurrently")]
+    [DataRow(PostgresErrorCodes.ForeignKeyViolation, false, DisplayName = "decision deleted by retention")]
+    [DataRow(null, true, DisplayName = "connection lost")]
+    public async Task OnlyAHarmlessSaveConflictIsIgnoredAndALostConnectionIsReported(string? sqlState, bool reported)
+    {
+        await using var factory = Factory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var asset = Guid.NewGuid();
+        database.DecisionSnapshots.Add(Snapshot(ModelRole.ArtifactValidationAssessment, asset.ToString("N"), assetId: asset));
+        await database.SaveChangesAsync();
+        Exception cause = sqlState is null
+            ? new NpgsqlException("The connection was lost.")
+            : new PostgresException("conflict", "ERROR", "ERROR", sqlState);
+        await using var services = new ServiceCollection()
+            .AddDbContext<AppDbContext>(options => options.UseNpgsql(WebTestFixture.Require(fixture).ConnectionString)
+                .AddInterceptors(new FailEverySave(cause)))
+            .BuildServiceProvider();
+        var writer = new DecisionOutcomeWriter(services.GetRequiredService<IServiceScopeFactory>());
+        Task<int> WriteAsync() => writer.WriteAsync(new DecisionOutcomeFact(
+            DecisionOutcomeKind.FileRejected, "admin-rejection", DecisionOutcomeStrength.Strong, DecisionOutcomeTarget.File(asset)),
+            DateTimeOffset.UtcNow, CancellationToken.None);
+
+        if (reported)
+        {
+            await Assert.ThrowsExactlyAsync<DbUpdateException>(WriteAsync);
+        }
+        else
+        {
+            Assert.AreEqual(0, await WriteAsync());
+        }
+    }
+
+    private sealed class FailEverySave(Exception cause) : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+            throw new DbUpdateException("The save failed.", cause);
     }
 
     [TestMethod]
