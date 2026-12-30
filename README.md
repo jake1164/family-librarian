@@ -227,7 +227,9 @@ Administrators also get:
   files, including completed scans and deleted-file records. The shared
   SignalR connection delivers admin-only scan updates as they happen; the page shows start,
   completion, and individual check timestamps and reloads after reconnecting.
-  Retry, identity review, and deletion actions remain available where appropriate.
+  Administrators can download a clean ebook held for identity review and inspect
+  it on their device before deciding. Retry, review, and deletion actions appear
+  where appropriate.
   Confirmed malware bytes are deleted automatically; clean, matching EPUB imports
   proceed automatically;
 - **Publishing settings**, for configuring CWA and Audiobookshelf; and

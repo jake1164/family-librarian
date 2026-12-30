@@ -25,7 +25,8 @@ public sealed record MediaAssetAdminResponse(
     Guid? BundleId = null,
     int? BundleTrackCount = null,
     DateTimeOffset? RuledOutAtUtc = null,
-    DateTimeOffset? RemovalDateUtc = null);
+    DateTimeOffset? RemovalDateUtc = null,
+    bool CanDownloadForReview = false);
 
 public sealed record AdminArtifactSemanticClaimResponse(string Kind, string Stance, IReadOnlyList<string> EvidenceIds, string Note);
 

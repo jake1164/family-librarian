@@ -44,6 +44,7 @@
 
     @if (Account.Facts is { } facts)
     {
+        <MudText Typo="Typo.body2" data-vip>VIP: @Vip(facts.Vip)</MudText>
         <MudText Typo="Typo.body2">Free download allowances: @Number(facts.FreeDownloadAllowances)</MudText>
         <MudText Typo="Typo.body2">Ratio: @(facts.RatioUnbounded ? "Unlimited" : facts.Ratio?.ToString("0.##", CultureInfo.InvariantCulture) ?? "Unknown")</MudText>
         <MudText Typo="Typo.body2" data-obligations>
@@ -159,6 +160,15 @@
         var local = at.ToLocalTime();
         return $"Observed {Age(at)}, at {local:G} (UTC{local:zzz}).";
     }
+
+    private static string Vip(ProviderAccountVipResponse? vip) => vip switch
+    {
+        null => "Unknown",
+        { Active: true, UntilUtc: { } until } => $"Active until {Local(until)}",
+        { Active: true } => "Active",
+        { UntilUtc: { } until } when until <= DateTimeOffset.UtcNow => $"Ended {Local(until)}",
+        _ => "Not VIP"
+    };
 
     private static string Number(long? value) => value?.ToString("N0", CultureInfo.InvariantCulture) ?? "Unknown";
 

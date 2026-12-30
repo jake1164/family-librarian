@@ -12,7 +12,7 @@ namespace FamilyLibrarian.Web.Tests;
 // forever"): a scheduled recheck re-runs the whole list, a retry pass re-runs only the base search and variants that returned
 // something, and the variant that found the chosen candidate is stored with it so a review pick starts with that search.
 // A candidate below the confidence threshold also rebuilds the pool before the explicit human confirmation is applied.
-// Demo Hobbit work: variants are base, other ISBN, "Middle-earth 0", "Tolkien, J. R. R.".
+// Demo Hobbit work: variants are base (with every ISBN), "Middle-earth 0", "Tolkien, J. R. R.".
 
 [TestClass]
 public sealed class ExternalProviderSearchVariantMemoryEndpointTests
@@ -39,12 +39,12 @@ public sealed class ExternalProviderSearchVariantMemoryEndpointTests
             rows = await RowsAsync(factory, request.Id));
 
         CollectionAssert.AreEqual(
-            new List<string> { "Base", "Isbn", "SeriesPosition" }, rows.Select(row => row.VariantKind).ToList());
+            new List<string> { "Base", "SeriesPosition" }, rows.Select(row => row.VariantKind).ToList());
         Assert.IsTrue(rows.All(row => row.TimesTried == 1 && row.ProviderId == "variant-memory-source"));
-        CollectionAssert.AreEqual(new List<int> { 0, 0, 1 }, rows.Select(row => row.LastResultCount).ToList());
-        Assert.AreEqual("MIDDLE-EARTH#0", rows[2].VariantKey);
+        CollectionAssert.AreEqual(new List<int> { 0, 1 }, rows.Select(row => row.LastResultCount).ToList());
+        Assert.AreEqual("MIDDLE-EARTH#0", rows[1].VariantKey);
         Assert.IsNull(rows[0].FoundSelectedAtUtc);
-        Assert.IsNotNull(rows[2].FoundSelectedAtUtc, "The variant that found the downloaded candidate is marked.");
+        Assert.IsNotNull(rows[1].FoundSelectedAtUtc, "The variant that found the downloaded candidate is marked.");
     }
 
     [TestMethod]
@@ -64,9 +64,9 @@ public sealed class ExternalProviderSearchVariantMemoryEndpointTests
             },
             afterwards: async (factory, _, request) => rows = await RowsAsync(factory, request.Id));
 
-        Assert.HasCount(4, rows);
+        Assert.HasCount(3, rows);
         Assert.IsTrue(rows.All(row => row.TimesTried == 2), string.Join(",", rows.Select(row => row.TimesTried)));
-        Assert.HasCount(8, client.SearchedTitles);
+        Assert.HasCount(6, client.SearchedTitles);
     }
 
     [TestMethod]
@@ -95,7 +95,7 @@ public sealed class ExternalProviderSearchVariantMemoryEndpointTests
                 await database.SaveChangesAsync();
             });
 
-        Assert.AreEqual(4, searchesBeforeRetry, "The first, scheduled pass ran the whole list.");
+        Assert.AreEqual(3, searchesBeforeRetry, "The first, scheduled pass ran the whole list.");
         Assert.AreEqual(2, client.SearchedTitles.Count - searchesBeforeRetry, "The retry pass ran the base search and the productive series variant only.");
     }
 
@@ -127,7 +127,7 @@ public sealed class ExternalProviderSearchVariantMemoryEndpointTests
         Assert.IsTrue(pick!.IsSuccessStatusCode, pick.StatusCode.ToString());
         Assert.AreEqual("series-hit", client.SubmittedCandidates.Single());
         CollectionAssert.AreEqual(
-            new List<string> { "Middle-earth 0", "The Hobbit", "The Hobbit", "The Hobbit" },
+            new List<string> { "Middle-earth 0", "The Hobbit", "The Hobbit" },
             client.SearchedTitles.Skip(searchesBeforePick).ToList(),
             "Revalidation starts with the stored variant, then rebuilds the confidence pool from the other variants for this uncorroborated candidate.");
     }
@@ -145,9 +145,9 @@ public sealed class ExternalProviderSearchVariantMemoryEndpointTests
 
         var line = summary!.Single();
         Assert.AreEqual("variant-memory-summary", line.ProviderId);
-        Assert.AreEqual(3, line.DistinctVariants);
+        Assert.AreEqual(2, line.DistinctVariants);
         Assert.AreEqual("SeriesPosition", line.FoundByKind);
-        StringAssert.StartsWith(line.Summary, "Searched 3 way(s) at variant-memory-summary, last on ");
+        StringAssert.StartsWith(line.Summary, "Searched 2 way(s) at variant-memory-summary, last on ");
         StringAssert.EndsWith(line.Summary, "; found by SeriesPosition");
     }
 }

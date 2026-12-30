@@ -4,10 +4,9 @@
 @using FamilyLibrarian.Web.Client.Policy
 @using Microsoft.AspNetCore.Authorization
 @inject PolicyApiClient PolicyApi
-@inject ISnackbar Snackbar
+@using FamilyLibrarian.Web.Client.Settings
 
 <PageTitle>Acquisition policy | Family Librarian</PageTitle>
-<SettingsDraftGuard IsDirty="@(savedAsk is not null && ask != savedAsk)" />
 
 <MudText Typo="Typo.h4" GutterBottom="true">Acquisition policy</MudText>
 <MudText Typo="Typo.body1" Class="mb-6">
@@ -20,7 +19,7 @@
 {
     <MudAlert Severity="Severity.Error">We could not load the acquisition policy settings.</MudAlert>
 }
-else if (savedAsk is null)
+else if (ask is null)
 {
     <MudProgressCircular Indeterminate="true" aria-label="Loading acquisition policy settings" />
 }
@@ -28,45 +27,37 @@ else
 {
     <MudPaper Class="pa-4" Elevation="1">
         <MudStack Spacing="3">
-            <MudSwitch T="bool" @bind-Value="ask" Disabled="@busy" Color="Color.Primary"
-                       Label="Ask me when a restricted copy exists" />
+            <SettingSwitch Value="@ask.Value" Changing="SetAskAsync" Color="Color.Primary"
+                           Label="Ask me when a restricted copy exists" />
 
             <MudAlert Severity="Severity.Info" Dense="true">
-                @if (ask)
+                @if (ask.Value)
                 {
                     <text>
-                        <strong>On.</strong> Wait for ordinary and restricted searches to finish or time out. If a
-                        restricted source has a usable copy, choose on the request. Otherwise, the best ordinary copy
-                        found downloads automatically.
+                        <strong>On.</strong> When a restricted source has a usable copy, even one that cannot be
+                        downloaded yet, the ordinary copy is held. On the request, choose the restricted copy or
+                        choose <strong>Let the ordinary copy download</strong>. With no usable restricted copy, the
+                        best ordinary copy downloads on its own, after both searches have answered or timed out.
                     </text>
                 }
                 else
                 {
                     <text>
-                        <strong>Off.</strong> Wait for ordinary searches to finish or time out, then download the
-                        best ordinary copy found. Restricted results appear on the request as they arrive.
+                        <strong>Off.</strong> The best ordinary copy downloads on its own, without waiting for
+                        restricted sources. Restricted copies are still listed on the request.
                     </text>
                 }
             </MudAlert>
             <MudText Typo="Typo.body2">
-                A usable copy is a sure title and author match that the source does not block. A restricted copy found
-                with no ordinary copy is always shown to you for approval, whichever way this is set.
+                A restricted copy never downloads until you choose it, whichever way this is set. A usable copy is a
+                sure title and author match that the source does not block.
             </MudText>
-
-            <MudButton Variant="Variant.Filled"
-                       Color="Color.Primary"
-                       Disabled="@(busy || ask == savedAsk)"
-                       OnClick="SaveAsync">
-                Save
-            </MudButton>
         </MudStack>
     </MudPaper>
 }
 
 @code {
-    private bool? savedAsk;
-    private bool ask = true;
-    private bool busy;
+    private bool? ask;
     private bool loadFailed;
 
     protected override Task OnInitializedAsync() => LoadAsync();
@@ -76,8 +67,7 @@ else
         try
         {
             var settings = await PolicyApi.GetSettingsAsync();
-            savedAsk = settings?.AskWhenRestrictedCopyExists ?? true;
-            ask = savedAsk.Value;
+            ask = settings?.AskWhenRestrictedCopyExists ?? true;
         }
         catch (HttpRequestException)
         {
@@ -85,25 +75,15 @@ else
         }
     }
 
-    private async Task SaveAsync()
+    private async Task SetAskAsync(SettingSwitchChange change)
     {
-        busy = true;
-        try
+        var result = await PolicyApi.SetAskWhenRestrictedCopyExistsAsync(change.Value);
+        if (!result.Succeeded)
         {
-            var result = await PolicyApi.SetAskWhenRestrictedCopyExistsAsync(ask);
-            if (!result.Succeeded)
-            {
-                Snackbar.Failed(result.Error ?? "That change could not be saved.");
-                return;
-            }
+            change.Refuse(result.Error);
+            return;
+        }
 
-            savedAsk = result.Settings?.AskWhenRestrictedCopyExists ?? ask;
-            ask = savedAsk.Value;
-            Snackbar.Add("Saved the acquisition policy.", Severity.Success);
-        }
-        finally
-        {
-            busy = false;
-        }
+        ask = result.Settings?.AskWhenRestrictedCopyExists ?? change.Value;
     }
 }

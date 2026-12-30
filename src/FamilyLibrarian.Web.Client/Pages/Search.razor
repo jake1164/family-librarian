@@ -34,6 +34,12 @@
                 </MudButton>
             </MudStack>
         </form>
+        <MudSwitch T="bool"
+                   Class="search-other-languages"
+                   Label="Include other languages"
+                   Color="Color.Primary"
+                   Value="SearchState.IncludeOtherLanguages"
+                   ValueChanged="SetIncludeOtherLanguages" />
     </MudPaper>
 
     @if (!string.IsNullOrWhiteSpace(errorMessage))
@@ -58,11 +64,21 @@
     }
     else if (results.Count > 0)
     {
-        var bestMatches = results.Where(IsBestMatch).ToArray();
-        var otherMatches = results.Where(result => !IsBestMatch(result)).ToArray();
+        var shownResults = results.Where(InShownLanguage).ToArray();
+        var hiddenCount = results.Count - shownResults.Length;
+        var bestMatches = shownResults.Where(IsBestMatch).ToArray();
+        var otherMatches = shownResults.Where(result => !IsBestMatch(result)).ToArray();
         var visibleResults = bestMatches.Length == 0 || showOtherMatches
-            ? results
+            ? shownResults
             : bestMatches;
+
+        @if (hiddenCount > 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="search-hidden-languages">
+                @hiddenCount @(hiddenCount == 1 ? "result" : "results") in other languages hidden.
+                Turn on "Include other languages" to see @(hiddenCount == 1 ? "it" : "them").
+            </MudText>
+        }
 
         <MudText Typo="Typo.h5">Results</MudText>
         <MudStack Spacing="0">
@@ -396,6 +412,7 @@
         var token = availabilityCancellation.Token;
         var uncached = resultsToCheck
             .Where(result => result.VersionKind is "Novel" or "Unspecified")
+            .Where(InShownLanguage)
             .Where(result => SearchState.AvailabilityByResultKey.GetValueOrDefault(ResultKey(result)) is not { IsComplete: true })
             .Where(result => availabilityStartedKeys.Add(ResultKey(result)))
             .ToArray();
@@ -546,6 +563,19 @@
         result.MatchKind is "Exact" or "Close";
 
     private void ShowOtherMatches() => showOtherMatches = true;
+
+    // A source that states no language may well hold the English book, so only a stated other language is hidden.
+    private bool InShownLanguage(CatalogBookCandidateResponse result) =>
+        SearchState.IncludeOtherLanguages ||
+        string.IsNullOrWhiteSpace(result.Language) ||
+        string.Equals(result.Language.Split('-')[0], "en", StringComparison.OrdinalIgnoreCase);
+
+    private void SetIncludeOtherLanguages(bool include)
+    {
+        SearchState.IncludeOtherLanguages = include;
+        // Hidden results were never checked against the library or the sources.
+        StartAvailabilityLoad(results, cancelPreviousBatch: false);
+    }
 
     private static int PrimarySeriesIndex(CatalogBookCandidateResponse result)
     {

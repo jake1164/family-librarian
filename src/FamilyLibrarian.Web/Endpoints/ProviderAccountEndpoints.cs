@@ -50,7 +50,8 @@ internal static class ProviderAccountEndpoints
                 facts.SessionValid,
                 facts.Warnings?.Select(warning => new ProviderAccountWarningResponse(warning.Code, warning.Message)).ToArray(),
                 facts.WarningsNotShown, facts.WarningsVerified,
-                facts.ObligationsObservedAtUtc)
+                facts.ObligationsObservedAtUtc,
+                facts.Vip is { } vip ? new ProviderAccountVipResponse(vip.Active, vip.UntilUtc) : null)
             : null,
         account.Capacity is { } capacity
             ? new ProviderAccountCapacityResponse(

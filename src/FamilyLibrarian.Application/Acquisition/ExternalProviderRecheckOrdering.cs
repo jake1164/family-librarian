@@ -67,7 +67,7 @@ public sealed partial class ExternalProviderRecheckService
 
         var identity = new BookIdentity(
             work.Title, work.PrimaryAuthor, work.Isbn13s, work.Authors, work.Series, work.Language, work.PublicationYear,
-            work.Publisher, work.AlternateTitles);
+            work.Publisher, work.AlternateTitles, work.SameLanguageTitles);
         foreach (var (provider, latest) in due.Where(item => !prepared.ContainsKey(item.Provider.ProviderId)))
         {
             var retry = latest?.Outcome == ProviderAttemptOutcome.Retrying;

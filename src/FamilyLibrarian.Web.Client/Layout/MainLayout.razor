@@ -305,16 +305,16 @@
     private bool conversationEnabled;
     private bool showKindleDeliveries;
 
-    private int ProviderIssueCount => adminAttention?.ProviderIssues.Count ?? 0;
-
     // Built-in sources (currently just the Gutenberg catalogue) report health
     // through SystemReadiness rather than the registered-provider ProviderIssues
     // pipeline, so the Sources badge has to combine both to catch either kind
-    // of failure.
-    private int SourceIssueCount => systemReadiness?.DegradedComponents
-        .Count(component => component.Category == SystemReadinessCategories.Source) ?? 0;
-
-    private int SourcesIssueCount => ProviderIssueCount + SourceIssueCount;
+    // of failure. A source reported by both counts once.
+    private int SourcesIssueCount => (adminAttention?.ProviderIssues.Select(issue => issue.DisplayName) ?? [])
+        .Concat(systemReadiness?.DegradedComponents
+            .Where(component => component.Category == SystemReadinessCategories.Source)
+            .Select(component => component.Name) ?? [])
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Count();
 
     private int PublishingIssueCount => systemReadiness?.DegradedComponents
         .Count(component => component.Category == SystemReadinessCategories.Publishing) ?? 0;

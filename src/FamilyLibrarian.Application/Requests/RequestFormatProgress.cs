@@ -20,6 +20,8 @@ public sealed record RequestFormatProgressView(string Code, string Description);
 /// </summary>
 public static class RequestFormatProgress
 {
+    public const string FileRemovedCode = "FileRemoved";
+
     public static readonly RequestFormatProgressView AwaitingSource = new(
         "AwaitingSource", "No source has this yet. The request stays open and is checked again automatically.");
 
@@ -77,8 +79,8 @@ public static class RequestFormatProgress
             "IdentityReviewRequired",
             "The file needs librarian identification before it can be delivered."),
         MediaAssetStorageState.Destroyed => Stage(
-            "FileRemoved",
-            "The submitted file was removed before delivery."),
+            FileRemovedCode,
+            "The received file was removed."),
             _ => null
         };
     }

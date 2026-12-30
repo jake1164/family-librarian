@@ -144,6 +144,18 @@ public sealed class RequestFormatLifecycleTests
     }
 
     [TestMethod]
+    public void ARemovedFileGivesWayToWhatHappensNext()
+    {
+        var removed = new RequestFormatProgressView(RequestFormatProgress.FileRemovedCode, "The received file was removed.");
+
+        var result = RequestFormatLifecycle.Project(removed, Facts());
+
+        Assert.AreEqual(RequestFormatLifecycle.AwaitingNextCheck, result.Code);
+        Assert.AreEqual(
+            RequestFormatLifecycle.AwaitingNextCheck, RequestFormatLifecycle.ForRequester(removed, result)!.Code);
+    }
+
+    [TestMethod]
     public void AnUnreportedHoldIsNeverInventedFromAMissingFact()
     {
         // A waiting job whose provider reported neither an interaction nor a hold says nothing a person can act on.

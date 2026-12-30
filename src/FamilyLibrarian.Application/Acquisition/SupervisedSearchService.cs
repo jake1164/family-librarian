@@ -162,7 +162,9 @@ public sealed class SupervisedSearchService(
         {
             foreach (var provider in supervised)
             {
-                searches.Add(new SupervisedSearch(request.Id, format.Id, provider.Id, provider.ProviderId, cycle, clock.UtcNow));
+                // A format put back while the request was still open keeps its cycle, and the search already made in it.
+                if (await searches.FindAsync(format.Id, provider.Id, cycle, cancellationToken) is null)
+                    searches.Add(new SupervisedSearch(request.Id, format.Id, provider.Id, provider.ProviderId, cycle, clock.UtcNow));
             }
         }
     }
@@ -378,7 +380,7 @@ public sealed class SupervisedSearchService(
         record.RecordSearchConfiguration(provider.FallbackSearchEnabledAtUtc);
         var identity = new BookIdentity(
             work.Title, work.PrimaryAuthor, work.Isbn13s, work.Authors, work.Series, work.Language,
-            work.PublicationYear, work.Publisher, work.AlternateTitles);
+            work.PublicationYear, work.Publisher, work.AlternateTitles, work.SameLanguageTitles);
         var found = 0;
         try
         {

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="FamilyLibrarian.Infrastructure.Tests" />
+    <InternalsVisibleTo Include="FamilyLibrarian.Web.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../FamilyLibrarian.Domain/FamilyLibrarian.Domain.csproj" />

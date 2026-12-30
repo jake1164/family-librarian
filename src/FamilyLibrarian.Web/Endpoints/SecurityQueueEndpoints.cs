@@ -3,6 +3,8 @@ using FamilyLibrarian.Application.Security;
 using FamilyLibrarian.Application.SemanticAssessment;
 using FamilyLibrarian.Domain.Evidence;
 using FamilyLibrarian.Domain.Acquisition;
+using FamilyLibrarian.Domain.Requests;
+using FamilyLibrarian.Domain.Security;
 using FamilyLibrarian.Contracts.Acquisition;
 using FamilyLibrarian.Web.Acquisition;
 using FamilyLibrarian.Contracts.Security;
@@ -22,6 +24,7 @@ internal static class SecurityQueueEndpoints
 
         adminMediaAssets.MapGet("/", ListMediaAssetsAsync);
         adminMediaAssets.MapGet("/recent", ListRecentMediaAssetsAsync);
+        adminMediaAssets.MapGet("/{assetId:guid}/review-download", DownloadForReviewAsync);
         adminMediaAssets.MapPost("/{assetId:guid}/evaluate", EvaluateMediaAssetAsync);
         adminMediaAssets.MapPost("/{assetId:guid}/retry-identity", RetryIdentityAsync);
         adminMediaAssets.MapPost("/{assetId:guid}/override-identity", OverrideIdentityAsync);
@@ -64,6 +67,38 @@ internal static class SecurityQueueEndpoints
         var (retention, _, _) = await maintenance.EffectiveAsync(cancellationToken);
         return Results.Ok(new MediaAssetAdminListResponse(entries.Select(entry => ToMediaAssetAdminResponse(entry, findings, retention)).ToArray()));
     }
+
+    private static async Task<IResult> DownloadForReviewAsync(
+        Guid assetId,
+        HttpContext context,
+        ISecurityEvaluationRepository repository,
+        IAssetStagingStore staging,
+        CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var asset = await repository.FindAssetAsync(assetId, cancellationToken);
+        if (asset is not { MediaType: RequestMediaType.Ebook, StorageState: MediaAssetStorageState.Unmatched } ||
+            !HasCleanEvaluation(await repository.FindLatestEvaluationAsync(assetId, cancellationToken)))
+        {
+            return Results.NotFound();
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(asset.OriginalFilename.Replace('\\', '/'));
+        var downloadName = (string.IsNullOrWhiteSpace(stem) ? "review" : stem) + asset.Format;
+        try
+        {
+            var content = await staging.OpenAsync(MediaAssetStorageState.Unmatched, asset.StoredFilename, cancellationToken);
+            return Results.File(content, "application/octet-stream", downloadName);
+        }
+        catch (IOException exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return Results.NotFound();
+        }
+    }
+
+    private static bool HasCleanEvaluation(SecurityEvaluation? evaluation) =>
+        evaluation is { Status: SecurityEvaluationStatus.Passed, CompletedAtUtc: not null } &&
+        evaluation.ScanResults.Any(scan => scan.Status == ScanResultStatus.Clean);
 
     /// <summary>Show actionable hold/release decisions and their citations ahead of advisory shadow notes.</summary>
     private static async Task<IReadOnlyDictionary<string, SemanticFinding>> LoadFindingsAsync(
@@ -140,7 +175,9 @@ internal static class SecurityQueueEndpoints
             : null,
         entry.Asset.BundleId,
         entry.Asset.BundleTrackCount,
-        entry.Asset.RuledOutAtUtc);
+        entry.Asset.RuledOutAtUtc,
+        CanDownloadForReview: entry.Asset is { MediaType: RequestMediaType.Ebook, StorageState: MediaAssetStorageState.Unmatched } &&
+            HasCleanEvaluation(entry.LatestEvaluation));
 
     private static ArtifactEvidenceResponse ToEvidenceResponse(IReadOnlyList<FamilyLibrarian.Domain.Evidence.ArtifactEvidence> evidence) =>
         evidence.Count == 0

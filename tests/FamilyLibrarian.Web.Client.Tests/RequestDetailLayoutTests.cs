@@ -1,4 +1,5 @@
 using System.Net;
+using FamilyLibrarian.Contracts.Catalog;
 using Bunit;
 using FamilyLibrarian.Contracts.Acquisition;
 using FamilyLibrarian.Contracts.Realtime;
@@ -112,6 +113,149 @@ public sealed class RequestDetailLayoutTests
         StringAssert.Contains(link.TextContent, "book record");
     }
 
+    [TestMethod]
+    public async Task AnAdministratorCanSendACorrectedTitleForTheRequestedBook()
+    {
+        renamedTo = null;
+        await using var context = NewContext();
+        var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+
+        cut.WaitForElement("button.request-edit-title").Click();
+        cut.Find(".request-title-field input").Input(" There and Back Again ");
+        cut.Find("button.request-save-title").Click();
+
+        cut.WaitForAssertion(() => Assert.AreEqual("There and Back Again", renamedTo));
+    }
+
+    private static string? renamedTo;
+
+    // How the source search behind the Files section answers; unset, it is not found.
+    private static Func<Task<HttpResponseMessage>>? sourceSearch;
+
+    private const string Searching = "Searching sources for copies";
+
+    private static HttpResponseMessage Options(bool incomplete) => new(HttpStatusCode.OK)
+    {
+        Content = JsonContent.Create(new WorkFulfillmentOptionsResponse([], [], SourceSearchIncomplete: incomplete))
+    };
+
+    [TestMethod]
+    public async Task ASlowSourceSearchIsShownAsRunningAndALiveReloadDoesNotStartItAgain()
+    {
+        var searches = 0;
+        var answer = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sourceSearch = () =>
+        {
+            searches++;
+            return answer.Task;
+        };
+        try
+        {
+            await using var context = NewContext();
+            var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+            cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, Searching));
+
+            // Saving a title reloads the request the way a live update does.
+            renamedTo = null;
+            cut.WaitForElement("button.request-edit-title").Click();
+            cut.Find(".request-title-field input").Input("There and Back Again");
+            cut.Find("button.request-save-title").Click();
+            cut.WaitForAssertion(() => Assert.AreEqual("There and Back Again", renamedTo));
+            cut.WaitForAssertion(() => Assert.IsEmpty(cut.FindAll(".request-title-field")));
+
+            Assert.AreEqual(1, searches);
+            StringAssert.Contains(cut.Markup, Searching);
+
+            answer.SetResult(Options(incomplete: false));
+            cut.WaitForAssertion(() => Assert.DoesNotContain(Searching, cut.Markup));
+            Assert.DoesNotContain("A source did not answer", cut.Markup);
+            Assert.DoesNotContain("The source search did not finish", cut.Markup);
+        }
+        finally
+        {
+            sourceSearch = null;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true, "The source search did not finish")]
+    [DataRow(false, "A source did not answer in time")]
+    public async Task ASourceSearchThatDidNotAnswerIsSaidSo(bool requestFails, string message)
+    {
+        sourceSearch = () => requestFails
+            ? throw new HttpRequestException("gateway timeout")
+            : Task.FromResult(Options(incomplete: true));
+        try
+        {
+            await using var context = NewContext();
+            var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+
+            cut.WaitForAssertion(() => StringAssert.Contains(cut.Markup, message));
+            Assert.DoesNotContain(Searching, cut.Markup);
+        }
+        finally
+        {
+            sourceSearch = null;
+        }
+    }
+
+    private static async Task<HttpResponseMessage> RenameAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        renamedTo = (await request.Content!.ReadFromJsonAsync<RenameWorkRequest>(cancellationToken))!.Title;
+        return new HttpResponseMessage(HttpStatusCode.NoContent);
+    }
+
+    [TestMethod]
+    public async Task AfterOneOfTwoFormatsIsRemovedOnlyTheOtherIsConfirmedAsRemovedByHand()
+    {
+        delivered = ["Ebook", "Audiobook"];
+        replacements.Clear();
+        try
+        {
+            await using var context = NewContext();
+            var cut = context.Render<RequestDetail>(parameters => parameters.Add(p => p.RequestId, RequestId));
+            cut.WaitForElement("button.request-wrong-copy").Click();
+            for (var index = 0; index < 2; index++)
+                cut.FindAll(".request-wrong-copy-confirm input")[index].Change(true);
+
+            cut.Find("button.request-wrong-copy-remove").Click();
+
+            cut.WaitForElement("button.request-removed-continue");
+            StringAssert.Contains(cut.Markup, "The ebook copy was removed.");
+            cut.Find("button.request-removed-continue").Click();
+            cut.WaitForAssertion(() => Assert.HasCount(2, replacements));
+            Assert.HasCount(2, replacements[0]);
+            Assert.AreEqual(Audiobook, replacements[1].Single());
+        }
+        finally
+        {
+            delivered = null;
+        }
+    }
+
+    private static readonly Guid Audiobook = Guid.NewGuid();
+
+    // When set, the request's formats that are delivered; the first replacement takes the ebook out and then fails.
+    private static string[]? delivered;
+    private static readonly string[] PartlyRemoved = ["The ebook copy was removed. The audiobook copy could not be removed: refused."];
+    private static readonly List<IReadOnlyList<Guid>> replacements = [];
+
+    private static async Task<HttpResponseMessage> ReplaceCopyAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var body = await request.Content!.ReadFromJsonAsync<ReplaceWrongCopyRequest>(cancellationToken);
+        replacements.Add([.. body!.FormatIds!]);
+        if (replacements.Count > 1) return new HttpResponseMessage(HttpStatusCode.NoContent);
+        delivered = ["Audiobook"];
+        return new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = JsonContent.Create(new
+            {
+                errors = new { request = PartlyRemoved },
+                canConfirmRemoved = true
+            })
+        };
+    }
+
     private static BunitContext NewContext()
     {
         var context = new BunitContext();
@@ -123,6 +267,7 @@ public sealed class RequestDetailLayoutTests
         context.Services.AddSingleton(new AdminRequestsApiClient(http, antiforgery));
         context.Services.AddSingleton(new MediaAssetsApiClient(http, antiforgery));
         context.Services.AddSingleton(new CatalogApiClient(http, antiforgery));
+        context.Services.AddSingleton(new CatalogAvailabilityApiClient(http, antiforgery));
         context.Services.AddSingleton(new ExternalProviderApiClient(http, antiforgery));
         context.Services.AddSingleton(new ProviderApprovalApiClient(http, antiforgery));
         context.Services.AddSingleton(new ProviderInteractionsApiClient(http, antiforgery));
@@ -140,8 +285,12 @@ public sealed class RequestDetailLayoutTests
         var attention = new FormatAttentionResponse(
             "AwaitingApproval", "Administrator", "Approval", "A copy is waiting for your approval.", "Needs approval", 1, 0, [], []);
         var format = new BookRequestFormatResponse(Ebook, "Ebook", "Requested", "AwaitingApproval", "Needs approval", null, attention);
+        BookRequestFormatResponse[] formats = delivered is null
+            ? [format]
+            : [.. new[] { (Ebook, "Ebook"), (Audiobook, "Audiobook") }.Select(item => new BookRequestFormatResponse(
+                item.Item1, item.Item2, delivered.Contains(item.Item2) ? "Available" : "Requested", "Available", "Available", null, null))];
         var request = new BookRequestResponse(
-            RequestId, WorkId, "The Hobbit", ["J. R. R. Tolkien"], null, "NeedsReview", "Needs approval", true, [format],
+            RequestId, WorkId, "The Hobbit", ["J. R. R. Tolkien"], null, "NeedsReview", "Needs approval", true, formats,
             null, null, Now, Now, ["Cancelled"], 1,
             NeedsReview: new NeedsReviewResponse("PreferenceAmbiguity", [], "Several copies need a look."),
             RequiresManualFulfillment: replacementReport, VersionKind: replacementReport ? "Replacement" : null,
@@ -168,6 +317,9 @@ public sealed class RequestDetailLayoutTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/fulfillment-options", StringComparison.Ordinal) && sourceSearch is not null) return sourceSearch();
+            if (path.EndsWith("/replace-copy", StringComparison.Ordinal)) return ReplaceCopyAsync(request, cancellationToken);
+            if (path.EndsWith("/title", StringComparison.Ordinal)) return RenameAsync(request, cancellationToken);
             object? body = path switch
             {
                 _ when path.EndsWith("/provider-activity", StringComparison.Ordinal) => new ProviderActivityResponse(

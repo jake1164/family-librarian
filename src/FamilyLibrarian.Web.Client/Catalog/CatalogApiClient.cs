@@ -48,6 +48,16 @@ public sealed class CatalogApiClient(HttpClient httpClient, AntiforgeryTokenProv
             $"api/v1/catalog/candidates/{Uri.EscapeDataString(providerId)}/{Uri.EscapeDataString(externalId)}",
             cancellationToken);
 
+    /// <summary>Administrator correction of a saved book's title. False when the server refused it.</summary>
+    public async Task<bool> RenameWorkAsync(Guid workId, string title, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"api/v1/admin/catalog/works/{workId}/title")
+        { Content = JsonContent.Create(new RenameWorkRequest(title)) };
+        await antiforgery.AttachAsync(request, cancellationToken);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode;
+    }
+
     /// <summary>
     /// Turns a provider candidate into a canonical catalog Work.
     /// </summary>
@@ -83,17 +93,6 @@ public sealed class CatalogApiClient(HttpClient httpClient, AntiforgeryTokenProv
         await httpClient.GetFromJsonAsync<RequestFormatsResponse>(
             "api/v1/catalog/request-formats",
             cancellationToken);
-
-    public async Task<WorkFulfillmentOptionsResponse> GetFulfillmentOptionsAsync(
-        Guid workId,
-        CancellationToken cancellationToken = default)
-    {
-        var response = await httpClient.GetFromJsonAsync<WorkFulfillmentOptionsResponse>(
-            $"api/v1/catalog/works/{workId}/fulfillment-options",
-            cancellationToken);
-
-        return response ?? new WorkFulfillmentOptionsResponse([], []);
-    }
 
     public async Task<CandidateAvailabilityResponse> GetLibraryCopiesAsync(
         Guid workId,

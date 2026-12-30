@@ -48,6 +48,12 @@ neutral. Unknown submissions show **Resend (may create a duplicate)** so the
 explicit action communicates its consequence. Do not label an acknowledged
 submission as confirmed receipt.
 
+## Downloadable copies
+
+A copy that needs approval carries one chip: **↓ Downloadable** (green) when its source marked it so at search time,
+otherwise **Not downloadable yet** (blue). Labels, colors and icons are in `MediaTypeVisuals.DownloadLabel` /
+`DownloadColor` / `DownloadIcon`. Say "downloadable", not "free", for this.
+
 ## Health chips
 
 Every settings card with something to check shows one chip beside its title,
@@ -220,10 +226,11 @@ withdrawal. The host decides the stage; the page does not re-derive it.
   submission are all shown on the same card. A confirmation the source asks for
   is its own block, apart from the approval choices, and says it approves
   nothing new.
-- While a copy is active, the format's other copies are collapsed. They keep no
-  start button when nothing else may start; an approved copy still waiting leaves
-  the button, followed by the existing competing-copy acknowledgement. Blocked
-  copies stay inspectable by reason, with no action.
+- While a copy is active, the format's other copies are collapsed. When nothing
+  else may start they keep their start button, disabled, with a tooltip saying
+  why; an approved copy still waiting leaves the button enabled, followed by the
+  existing competing-copy acknowledgement. Blocked copies stay inspectable by
+  reason, with no action.
 - The review draft shows the same administrator-only provider inspection page
   as the search result, when allowed by the host's browser link policy.
 

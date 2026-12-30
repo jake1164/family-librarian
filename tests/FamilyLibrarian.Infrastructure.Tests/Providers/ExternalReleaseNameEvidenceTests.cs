@@ -395,6 +395,20 @@ public sealed class ExternalReleaseNameEvidenceTests
         Assert.IsTrue(DeterministicBookMatcher.HasDerivativeOrCombinedWorkMarker(release), release);
     }
 
+    // The tag's language code is what it says, not a word nobody can place. A foreign code is still a foreign release.
+    [TestMethod]
+    [DataRow("Onyx Storm [ENG / M4B]", "en")]
+    [DataRow("Onyx Storm by Rebecca Yarros [ENG / EPUB MOBI] [2025]", "en")]
+    [DataRow("Onyx Storm (M4B / eng)", "en")]
+    [DataRow("Onyx Storm [GER / M4B]", "de")]
+    public void ATagsLanguageIsAssertedAndLeavesNoUnexplainedWord(string release, string language)
+    {
+        var verdict = ExternalReleaseNameEvidence.Evaluate(release, ["Onyx Storm"], "Rebecca Yarros");
+
+        Assert.AreEqual(language, verdict.AssertedLanguage, release);
+        Assert.HasCount(0, verdict.UnexplainedTokens, string.Join(' ', verdict.UnexplainedTokens));
+    }
+
     [TestMethod]
     public void ARecognizedTagLeavesAnOtherwiseCleanReleaseStrict()
     {

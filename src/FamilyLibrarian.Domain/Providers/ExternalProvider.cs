@@ -254,6 +254,19 @@ public sealed class ExternalProvider
             FallbackSearchEnabledAtUtc = updatedAtUtc;
         }
 
+        // A source that is switched off is not checked, so what the last check found stops being true of it. What it
+        // declared about itself (version, capabilities) is kept, for jobs it already holds.
+        if (!isEnabled)
+        {
+            LastTestedAtUtc = null;
+            LastTestSucceeded = null;
+            LastTestMessage = null;
+            CachedHealthStatus = null;
+            CachedSearchOperationStatus = null;
+            CachedAcquireOperationStatus = null;
+            CachedHealthIssues = [];
+        }
+
         IsEnabled = isEnabled;
         Touch(actorUserId, updatedAtUtc);
     }

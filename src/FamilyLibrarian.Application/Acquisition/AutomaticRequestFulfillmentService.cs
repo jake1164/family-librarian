@@ -552,7 +552,7 @@ public sealed class AutomaticRequestFulfillmentService(
                     request.Id, format.Id, provider.Id, ProviderAttemptOutcome.Failed,
                     DescribeProviderFailure(exception),
                     clock.UtcNow,
-                    nextEligibleCheckAtUtc: null), []));
+                    nextEligibleCheckAtUtc: null).AsSourceFailure(), []));
             }
         }
 
@@ -610,7 +610,8 @@ public sealed class AutomaticRequestFulfillmentService(
             // review rather than retrying on its own, so the reason
             // should not claim otherwise.
             result = ManualImportResult.Invalid(
-                $"The file could not be processed: {exception.Message}");
+                $"The file could not be processed: {exception.Message}")
+                with { SourceFailed = exception is HttpRequestException or TaskCanceledException };
         }
 
         if (result.Outcome == ManualImportOutcome.Deferred)
@@ -625,7 +626,7 @@ public sealed class AutomaticRequestFulfillmentService(
             var retryAt = clock.UtcNow.AddMinutes(2);
             attempts.Add(new ProviderAttempt(
                 request.Id, format.Id, option.ProviderId, ProviderAttemptOutcome.Failed,
-                result.Error!, clock.UtcNow, nextEligibleCheckAtUtc: retryAt));
+                result.Error!, clock.UtcNow, nextEligibleCheckAtUtc: retryAt).AsSourceFailure(result.SourceFailed));
             await attempts.SaveChangesAsync(cancellationToken);
             await requests.SaveChangesAsync(cancellationToken);
             return false;
@@ -671,7 +672,7 @@ public sealed class AutomaticRequestFulfillmentService(
                 request.Id, format.Id, option.ProviderId,
                 needsConfirmation ? ProviderAttemptOutcome.CandidatesFound : ProviderAttemptOutcome.Failed,
                 result.Error ?? "The automatic copy could not be acquired.", clock.UtcNow,
-                nextEligibleCheckAtUtc: null));
+                nextEligibleCheckAtUtc: null).AsSourceFailure(result.SourceFailed));
             await MarkForReviewAsync(
                 request, RequestReviewCategory.SecurityOrIdentityFailure,
                 result.Error ?? "The automatic copy could not be acquired.", cancellationToken);

@@ -370,10 +370,7 @@ public interface IConversationEventLog
 }
 
 /// <summary>Runs the commit step of a turn atomically. Failure rolls back every write made inside.</summary>
-public interface IConversationTransaction
-{
-    Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken);
-}
+public interface IConversationTransaction : Abstractions.IUnitOfWork;
 
 /// <summary>Per-user pacing: at most one turn in flight per user, and a rolling message ceiling.</summary>
 public interface IConversationLimiter

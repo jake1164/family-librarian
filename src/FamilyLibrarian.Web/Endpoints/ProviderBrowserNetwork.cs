@@ -46,11 +46,25 @@ internal static class ProviderBrowserNetwork
         return app;
     }
 
-    internal static bool IsTrusted(HttpContext context, IReadOnlyList<IPNetwork> networks) =>
+    /// <summary>The browser's address, only when the direct connection or one known proxy vouches for it.</summary>
+    internal static IPAddress? ClientOf(HttpContext context) =>
         context.Features.Get<ClientAddress>() is { } captured &&
         captured.Address.Equals(Normalize(context.Connection.RemoteIpAddress)) &&
-        !context.Request.Headers.ContainsKey("X-Forwarded-For") &&
-        networks.Any(network => network.Contains(captured.Address));
+        !context.Request.Headers.ContainsKey("X-Forwarded-For")
+            ? captured.Address
+            : null;
+
+    internal static bool IsTrusted(HttpContext context, IReadOnlyList<IPNetwork> networks) =>
+        ClientOf(context) is { } client && networks.Any(network => network.Contains(client));
+
+    private static readonly IPNetwork[] LocalNetworks =
+    [
+        IPNetwork.Parse("10.0.0.0/8"), IPNetwork.Parse("172.16.0.0/12"), IPNetwork.Parse("192.168.0.0/16"),
+        IPNetwork.Parse("fc00::/7")
+    ];
+
+    /// <summary>A private LAN address. Loopback is left out: it is the host itself or a proxy on it, not a browser.</summary>
+    internal static bool IsLocal(IPAddress address) => LocalNetworks.Any(network => network.Contains(address));
 
     internal static bool TryParseNetworks(string? input, out IPNetwork[] networks)
     {

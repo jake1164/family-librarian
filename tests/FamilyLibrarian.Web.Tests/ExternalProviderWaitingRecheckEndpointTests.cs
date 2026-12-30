@@ -31,21 +31,21 @@ public sealed class ExternalProviderWaitingVariantCycleEndpointTests
         var request = await harness.RequestHobbitAsync();
 
         await harness.RecheckAsync();
-        Assert.AreEqual(4, harness.Client.SearchCount);
+        Assert.AreEqual(3, harness.Client.SearchCount);
         var first = await harness.ReadAsync(database => database.SearchVariantAttempts.AsNoTracking()
             .Where(row => row.RequestFormatId == request.Formats.Single().FormatId).ToArrayAsync());
-        Assert.HasCount(4, first);
+        Assert.HasCount(3, first);
         Assert.IsTrue(first.All(row => row.TimesTried == 1));
 
         await harness.RecheckAsync();
-        Assert.AreEqual(4, harness.Client.SearchCount, "No variant is searched again inside the same scheduled cycle.");
+        Assert.AreEqual(3, harness.Client.SearchCount, "No variant is searched again inside the same scheduled cycle.");
 
         await harness.MakeEverythingDueAsync();
         await harness.RecheckAsync();
-        Assert.AreEqual(8, harness.Client.SearchCount);
+        Assert.AreEqual(6, harness.Client.SearchCount);
         var second = await harness.ReadAsync(database => database.SearchVariantAttempts.AsNoTracking()
             .Where(row => row.RequestFormatId == request.Formats.Single().FormatId).ToArrayAsync());
-        Assert.HasCount(4, second);
+        Assert.HasCount(3, second);
         Assert.IsTrue(second.All(row => row.TimesTried == 2), "Every variant runs again in the next cycle.");
     }
 }

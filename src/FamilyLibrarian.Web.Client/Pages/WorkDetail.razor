@@ -9,6 +9,7 @@
 @inject DeliveryTargetApiClient DeliveryTargets
 @inject FamilyLibrarian.Web.Client.Accounts.DefaultRequestFormatApiClient DefaultFormats
 @inject FollowApiClient Follows
+@inject AdminRequestsApiClient AdminRequests
 
 <PageTitle>@(work?.Title ?? "Book") · Family Librarian</PageTitle>
 
@@ -119,6 +120,8 @@
                                   ShowRequestActions="@(!requestFormOpened && createdRequest is null && (EbookOffered || AudiobookOffered))"
                                   MissingFormat="@MissingFormat"
                                   OnWrongCopy="OpenReplacementForm"
+                                  OnDifferentVersion="OpenVersionForm"
+                                  DeliveredForOthers="@deliveredForOthers"
                                   OnRequestMissingFormat="OpenMissingFormatForm" />
             }
             @if (AlreadyAsked && !requestFormOpened)
@@ -143,6 +146,10 @@
 @code {
     [Parameter]
     public Guid WorkId { get; set; }
+
+    [CascadingParameter] private Task<AuthenticationState>? Authentication { get; set; }
+
+    private IReadOnlyList<DeliveredForOthersResponse> deliveredForOthers = [];
 
     // Optional typed return context from an author/series page; read as raw strings and validated, never a URL.
     [SupplyParameterFromQuery(Name = CatalogBrowseLinks.BackParameter)] public string? Back { get; set; }
@@ -225,10 +232,14 @@
     {
             <MudPaper Class="pa-4" Outlined="true">
                 <MudStack Spacing="3">
-                    <MudText Typo="Typo.h6">@(replacingCopy ? "Ask for a different copy" : "Ask for this book")</MudText>
+                    <MudText Typo="Typo.h6">@(!replacingCopy ? "Ask for this book" : versionKind == VersionKinds.WrongCopy ? "Report a wrong copy" : "Ask for a different version")</MudText>
                     @if (replacingCopy)
                     {
-                        <MudText Typo="Typo.body2">Tell us what is wrong or what you need. A librarian reviews it before anything is fetched.</MudText>
+                        <MudText Typo="Typo.body2">
+                            @(versionKind == VersionKinds.WrongCopy
+                                ? "A librarian reviews it. If they agree, this copy is removed and the book is looked for again."
+                                : "A librarian reviews it before anything is fetched.")
+                        </MudText>
                     }
 
                     @if (createdRequest is not null)
@@ -358,7 +369,7 @@
                                        Color="Color.Primary"
                                        OnClick="SubmitAsync"
                                        Disabled="@(isSubmitting || !HasFormatSelected)">
-                                @(isSubmitting ? "Sending…" : !string.IsNullOrWhiteSpace(versionKind) ? "Send version request for review" : "Request this book")
+                                @(isSubmitting ? "Sending…" : versionKind == VersionKinds.WrongCopy ? "Send report" : IsVersionRequest ? "Send version request for review" : "Request this book")
                             </MudButton>
                             @if (InLibrary || AlreadyAsked)
                             {
@@ -374,10 +385,16 @@
     {
         requestFormOpened = true;
         replacingCopy = true;
-        versionKind = "Replacement";
+        versionKind = VersionKinds.WrongCopy;
         versionDetails = null;
         wantsEbook = EbookOwned && EbookOffered;
         wantsAudiobook = !wantsEbook && AudiobookOwned && AudiobookOffered;
+    }
+
+    private void OpenVersionForm()
+    {
+        OpenReplacementForm();
+        versionKind = VersionKinds.SpecificVersion;
     }
 
     private void OpenMissingFormatForm()
@@ -556,6 +573,7 @@
         sendExistingRequiresConfirmation = false;
         sentAttemptIds = [];
         openRequests = [];
+        deliveredForOthers = [];
 
         try
         {
@@ -574,6 +592,10 @@
         if (work is not null)
         {
             StartLibraryCopyLoad();
+            if (Authentication is not null && (await Authentication).User.IsInRole("Admin"))
+            {
+                deliveredForOthers = await AdminRequests.GetDeliveredForOthersAsync(WorkId);
+            }
         }
     }
 

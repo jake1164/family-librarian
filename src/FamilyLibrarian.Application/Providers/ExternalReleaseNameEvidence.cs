@@ -220,6 +220,18 @@ public static partial class ExternalReleaseNameEvidence
             else if (Packaging.Contains(token) || Regex.IsMatch(token, @"^(?:\d{1,3}(?:ST|ND|RD|TH)|(?:1[4-9]|20)\d{2})$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))) consumed[index] = true;
             else if (token == "S" && index > 0 && consumed[index - 1]) consumed[index] = true;
         }
+        // In a trailing "[ENG / M4B]" tag the code is the release's language. Bare codes elsewhere stay unread.
+        if (ReleaseLanguageFormatSuffix.TagLanguage(part.Name) is { } tag)
+        {
+            var run = ReleaseTitleMatcher.Tokens(tag);
+            for (var start = tokens.Length - run.Length; run.Length > 0 && start >= 0; start--)
+            {
+                if (!run.SequenceEqual(tokens.Skip(start).Take(run.Length))) continue;
+                if (!consumed[start]) language ??= LanguageAcceptance.PreferenceCode(tag);
+                Mark(start, run.Length);
+                break;
+            }
+        }
         // A cue word ("ungekürzt") states a language only when no language was named outright.
         if (language is null && LanguageCueWords.TryFind(tokens, consumed, out var cueLanguage, out var cueStart, out var cueLength))
         {

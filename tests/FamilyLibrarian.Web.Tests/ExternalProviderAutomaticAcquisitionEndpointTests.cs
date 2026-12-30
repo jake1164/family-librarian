@@ -656,9 +656,9 @@ public sealed class ExternalProviderReviewCandidatePresentationEndpointTests
             Assert.IsTrue(await rechecks.ProcessDueAsync(CancellationToken.None) >= 1);
         }
         Assert.AreEqual(
-            searchCallsBeforeRecheck + 4,
+            searchCallsBeforeRecheck + 3,
             providerClient.SearchCalls,
-            "Without corroborated identity, discovery must exhaust the four planned search variants.");
+            "Without corroborated identity, discovery must exhaust the three planned search variants.");
         var searchCallsAfterRecheck = providerClient.SearchCalls;
 
         using var response = await requester.GetAsync("/api/v1/me/requests");

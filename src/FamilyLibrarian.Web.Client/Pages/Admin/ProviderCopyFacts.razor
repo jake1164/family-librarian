@@ -3,9 +3,12 @@
 
 @* A fact the source did not give is kept unknown or left out. *@
 <div style="overflow-wrap: anywhere;">
-    <MudText Typo="Typo.body1">
-        <strong>@Text(Release.Title)</strong>@(string.IsNullOrWhiteSpace(Release.Author) ? "" : $" — {Release.Author}")
-    </MudText>
+    @if (!string.IsNullOrWhiteSpace(Release.Title))
+    {
+        <MudText Typo="Typo.body1">
+            <strong>@Release.Title</strong>@(string.IsNullOrWhiteSpace(Release.Author) ? "" : $" — {Release.Author}")
+        </MudText>
+    }
     <dl class="ma-0" style="display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 12px;">
         @if (!string.IsNullOrWhiteSpace(Release.ReleaseName))
         {

@@ -10,6 +10,7 @@
 @inject AdminRequestsApiClient Requests
 @inject MediaAssetsApiClient MediaAssets
 @inject CatalogApiClient Catalog
+@inject CatalogAvailabilityApiClient AvailabilityCatalog
 @inject ExternalProviderApiClient ExternalProviders
 @inject ISnackbar Snackbar
 
@@ -49,6 +50,30 @@
             <MudLink Href="@($"works/{request.Request.WorkId}")" Class="request-work-record" Typo="Typo.body2">
                 View the book record and its catalog sources
             </MudLink>
+            @if (titleDraft is null)
+            {
+                <div>
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Class="request-edit-title"
+                               StartIcon="@Icons.Material.Filled.Edit"
+                               OnClick="@(() => titleDraft = request.Request.WorkTitle)">
+                        Edit title
+                    </MudButton>
+                </div>
+            }
+            else
+            {
+                <MudStack Spacing="2" Class="mt-2">
+                    <MudTextField T="string" @bind-Value="titleDraft" Class="request-title-field" Label="Book title" MaxLength="1000" Immediate="true"
+                                  HelperText="Sources are searched by this title. Waiting requests for this book are searched again." />
+                    <MudStack Row="true" Spacing="1">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="request-save-title"
+                                   Disabled="@(isBusy || string.IsNullOrWhiteSpace(titleDraft))" OnClick="SaveTitleAsync">
+                            Save title
+                        </MudButton>
+                        <MudButton Variant="Variant.Text" Disabled="isBusy" OnClick="@(() => titleDraft = null)">Cancel</MudButton>
+                    </MudStack>
+                </MudStack>
+            }
         </div>
 
         @if (request.Participants is not null)
@@ -142,17 +167,67 @@
                         </MudAlert>
                     }
                 }
+                @if (!request.Request.RequiresManualFulfillment && DeliveredFormats.Count > 0)
+                {
+                    @if (!replacingCopy)
+                    {
+                        <div>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" Class="request-wrong-copy"
+                                       OnClick="OpenWrongCopy">
+                                Wrong copy delivered?
+                            </MudButton>
+                        </div>
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Warning" Class="request-wrong-copy-confirm">
+                            The wrong copy is removed from the library and will not be picked again, and the book goes back in
+                            the queue on this request. The requester is told.
+                            @if (DeliveredFormats.Count > 1)
+                            {
+                                @foreach (var format in DeliveredFormats)
+                                {
+                                    <MudCheckBox T="bool" Value="@wrongFormats.Contains(format.FormatId)" Label="@format.MediaType"
+                                                 ValueChanged="@(ticked => ChooseWrongFormat(format.FormatId, ticked))" />
+                                }
+                            }
+                            <MudStack Row="true" Spacing="2" Class="mt-2">
+                                <MudButton Variant="Variant.Filled" Color="Color.Warning" Class="request-wrong-copy-remove"
+                                           Disabled="@(isBusy || wrongFormats.Count == 0)" OnClick="ReplaceWrongCopyAsync">
+                                    Remove and search again
+                                </MudButton>
+                                <MudButton Variant="Variant.Text" Disabled="@isBusy" OnClick="CancelWrongCopy">Cancel</MudButton>
+                            </MudStack>
+                        </MudAlert>
+                    }
+                }
+                @if (continueRemoved is { } carryOn)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="request-removed-by-hand">
+                        The library would not remove the copy; the reason is at the top of this page.
+                        <div class="mt-2">
+                            Delete the wrong copy in your library yourself, then continue. Family Librarian does not check
+                            this: if the copy is still there, you can end up with both.
+                        </div>
+                        <div class="mt-2">
+                            <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="@isBusy"
+                                       Class="request-removed-continue" OnClick="carryOn">
+                                I've removed it — continue
+                            </MudButton>
+                        </div>
+                    </MudAlert>
+                }
                 @if (request.Request.RequiresManualFulfillment)
                 {
                     <MudAlert Severity="Severity.Warning">
-                        @request.Request.VersionKind: @request.Request.VersionDetails
+                        @VersionKinds.Label(request.Request.VersionKind): @request.Request.VersionDetails
                         This request is excluded from automatic acquisition and bulk rechecks. Review the requested difference before selecting a copy.
                     </MudAlert>
-                    @if (request.Request.VersionKind == "Replacement" && request.Request.Status == "NeedsReview")
+                    @if (request.Request.VersionKind == VersionKinds.WrongCopy && request.Request.Status == "NeedsReview")
                     {
                         <MudAlert Severity="Severity.Info" Class="request-replacement">
-                            Approving removes the delivered copy from the library, rules that release out, and puts the book back in
-                            the queue to be found again. If the library will not confirm it can remove the copy, nothing is changed.
+                            Approving removes the delivered copy from the library, never picks that same download again, and puts the
+                            book back in the queue. The requester is told. If the library will not confirm it can remove the copy, nothing is changed.
                             <div class="mt-2">
                                 <MudButton Variant="Variant.Filled" Color="Color.Warning" Disabled="@isBusy"
                                            OnClick="ApproveReplacementAsync" Class="request-replacement-approve">
@@ -267,6 +342,25 @@
                     <MudLink Href="@($"admin/security?requestId={RequestId}")">Security scans</MudLink>
                     to approve it before it can be delivered.
                 </MudText>
+                @if (isSearchingSources)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" role="status">
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                        <MudText Typo="Typo.body2">Searching sources for copies. This can take a few minutes.</MudText>
+                    </MudStack>
+                }
+                else if (sourceSearchFailed)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        The source search did not finish. Reload the page to search again.
+                    </MudAlert>
+                }
+                else if (fulfillment?.SourceSearchIncomplete == true)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        A source did not answer in time, so copies may be missing here. Reload the page to search again.
+                    </MudAlert>
+                }
                 @foreach (var format in request.Request.Formats)
                 {
                     @if (format.Status == "Available")
@@ -510,7 +604,10 @@
 
     private AdminBookRequestResponse? request;
     private WorkFulfillmentOptionsResponse? fulfillment;
+    private bool isSearchingSources;
+    private bool sourceSearchFailed;
     private ProviderInteractionResponse? waitingInteraction;
+    private string? titleDraft;
     private string? adminNote;
     private string? transitionReason;
     private bool isLoading = true;
@@ -558,7 +655,9 @@
 
     private async Task LoadAsync(bool preserveDraft = false)
     {
-        StopFulfillmentOptionsLoad();
+        // A reload of the same request keeps a search that is still running: restarting it on every live update would
+        // mean a slow source never gets to answer.
+        if (!preserveDraft) StopFulfillmentOptionsLoad();
         isLoading = !preserveDraft;
         errorMessage = null;
         if (!preserveDraft)
@@ -674,6 +773,10 @@
 
     private void StartFulfillmentOptionsLoad(Guid workId)
     {
+        if (isSearchingSources) return;
+        isSearchingSources = true;
+        sourceSearchFailed = false;
+        fulfillmentLoadCancellation?.Dispose();
         fulfillmentLoadCancellation = new CancellationTokenSource();
         _ = LoadFulfillmentOptionsAsync(workId, fulfillmentLoadCancellation.Token);
     }
@@ -682,24 +785,30 @@
     {
         try
         {
-            var loaded = await Catalog.GetFulfillmentOptionsAsync(workId, cancellationToken);
+            var loaded = await AvailabilityCatalog.GetFulfillmentOptionsAsync(workId, cancellationToken);
             await InvokeAsync(() =>
             {
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     fulfillment = loaded;
+                    isSearchingSources = false;
                     StateHasChanged();
                 }
             });
         }
-        catch (HttpRequestException)
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
         {
-            // Fulfillment suggestions are optional. Provider activity below is
-            // still the authoritative audit trail for this request.
-        }
-        catch (OperationCanceledException)
-        {
-            // Navigation, reload, or a provider timeout ends this optional load.
+            // The options are optional to the rest of the page, but an empty section must not read as "nothing found".
+            // A cancelled token means the page moved on and this result no longer matters.
+            await InvokeAsync(() =>
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    sourceSearchFailed = true;
+                    isSearchingSources = false;
+                    StateHasChanged();
+                }
+            });
         }
     }
 
@@ -793,6 +902,38 @@
         }
     }
 
+    private async Task SaveTitleAsync()
+    {
+        if (request is null || string.IsNullOrWhiteSpace(titleDraft))
+        {
+            return;
+        }
+
+        isBusy = true;
+        errorMessage = null;
+        try
+        {
+            if (await Catalog.RenameWorkAsync(request.Request.WorkId, titleDraft.Trim()))
+            {
+                titleDraft = null;
+                Snackbar.Add("Title saved.", Severity.Success);
+                await LoadAsync(preserveDraft: true);
+            }
+            else
+            {
+                errorMessage = "The title could not be saved.";
+            }
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "The title could not be saved. Please try again.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
     private async Task SaveNoteAsync()
     {
         if (request is null)
@@ -818,13 +959,20 @@
         }
     }
 
-    private async Task ApproveReplacementAsync()
+    // Set when the library would not remove a copy: what to run again once it has been deleted by hand.
+    private Func<Task>? continueRemoved;
+
+    private Task ApproveReplacementAsync() => ApproveReplacementAsync(removedByHand: false);
+
+    private async Task ApproveReplacementAsync(bool removedByHand)
     {
         isBusy = true;
         errorMessage = null;
+        continueRemoved = null;
         try
         {
-            var outcome = await Requests.ApproveReplacementAsync(RequestId);
+            var outcome = await Requests.ApproveReplacementAsync(RequestId, removedByHand);
+            if (outcome.CanConfirmRemoved) continueRemoved = () => ApproveReplacementAsync(removedByHand: true);
             if (outcome.Succeeded)
             {
                 Snackbar.Add("The wrong copy was removed and the book is back in the queue.", Severity.Success);
@@ -838,6 +986,68 @@
         catch (HttpRequestException)
         {
             errorMessage = "The replacement could not be approved. Please try again.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private bool replacingCopy;
+    private readonly HashSet<Guid> wrongFormats = [];
+
+    private IReadOnlyList<BookRequestFormatResponse> DeliveredFormats =>
+        [.. request?.Request.Formats.Where(format => format.Status == "Available") ?? []];
+
+    // With one delivered format there is nothing to choose.
+    private void OpenWrongCopy()
+    {
+        replacingCopy = true;
+        wrongFormats.Clear();
+        if (DeliveredFormats is [var only]) wrongFormats.Add(only.FormatId);
+    }
+
+    private void CancelWrongCopy()
+    {
+        replacingCopy = false;
+        continueRemoved = null;
+    }
+
+    private void ChooseWrongFormat(Guid formatId, bool chosen)
+    {
+        continueRemoved = null;
+        if (chosen) wrongFormats.Add(formatId);
+        else wrongFormats.Remove(formatId);
+    }
+
+    private Task ReplaceWrongCopyAsync() => ReplaceWrongCopyAsync(removedByHand: false);
+
+    private async Task ReplaceWrongCopyAsync(bool removedByHand)
+    {
+        isBusy = true;
+        errorMessage = null;
+        continueRemoved = null;
+        try
+        {
+            var outcome = await Requests.ReplaceCopyAsync(RequestId, [.. wrongFormats], removedByHand);
+            if (outcome.CanConfirmRemoved) continueRemoved = () => ReplaceWrongCopyAsync(removedByHand: true);
+            if (outcome.Succeeded)
+            {
+                replacingCopy = false;
+                Snackbar.Add("The wrong copy was removed and the book is back in the queue.", Severity.Success);
+                await LoadAsync(preserveDraft: true);
+            }
+            else
+            {
+                // One of several may already be removed and back in the queue; only what is still delivered is left to do.
+                await LoadAsync(preserveDraft: true);
+                wrongFormats.IntersectWith(DeliveredFormats.Select(format => format.FormatId));
+                errorMessage = outcome.Error;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            errorMessage = "The copy could not be replaced. Please try again.";
         }
         finally
         {
@@ -992,6 +1202,8 @@
         fulfillmentLoadCancellation?.Cancel();
         fulfillmentLoadCancellation?.Dispose();
         fulfillmentLoadCancellation = null;
+        isSearchingSources = false;
+        sourceSearchFailed = false;
     }
 
     public override void Dispose()

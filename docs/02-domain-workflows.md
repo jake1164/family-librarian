@@ -368,6 +368,13 @@ URL is a user-facing deep-link hint, never a credential-bearing download URL.
 
 ---
 
+### Search result language
+
+Catalog search shows English results and results whose source states no
+language. A result stated to be in another language is hidden, with a count,
+until the user turns on **Include other languages** on the search page. The
+choice lasts until the page is reloaded or the user signs out.
+
 ### Language consent
 
 Automatic matching defaults to English; missing language metadata stays eligible.
@@ -786,7 +793,9 @@ format. A late result does not start another automatic download.
 
 One global setting, on the Acquisition policy page and on by default, decides
 what an ordinary (unrestricted) external download does while a restricted
-source may have a usable copy. A usable copy is a sure title-and-author match
+source may have a usable copy. The switch saves as soon as it is clicked. A
+restricted copy never downloads until an administrator chooses it, in either
+position, and one that cannot be downloaded yet holds the ordinary copy too. A usable copy is a sure title-and-author match
 that the source does not block and nobody has ruled out for this request.
 Uncertain, unrelated, blocked or ruled-out results never hold anything back.
 "Sure" is decided when the search is recorded: the copy must be a strong match
@@ -828,7 +837,8 @@ the ordinary copy download makes it due at once. On the request page the adminis
 copy (which holds the format as any approval does) or chooses **Let the ordinary
 copy download**, which stops the hold for the format for the rest of the
 request cycle, whichever source answers later; the restricted copies stay listed
-and can still be chosen. Releasing is written to the audit log. The setting
+and can still be chosen. The page stops asking once a copy is chosen, and asks
+again if that copy ends without a usable file. Releasing is written to the audit log. The setting
 governs every automatic download: the built-in public-domain sources, a copy a
 requester's saved preference would accept, a multipart set, and external
 rechecks. It does not govern a copy an administrator chooses. Turning the

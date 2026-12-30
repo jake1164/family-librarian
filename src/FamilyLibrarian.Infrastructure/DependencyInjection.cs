@@ -222,6 +222,7 @@ public static class DependencyInjection
         services.AddSingleton<ICatalogResolutionDiagnostics, CatalogResolutionLog>();
         services.AddScoped<OrphanedWorkRetirement>();
         services.AddScoped<CatalogWorkResolver>();
+        services.AddScoped<WorkTitleService>();
         services.AddScoped<CatalogObservationService>();
         services.AddScoped<ICatalogEvidenceReader, CatalogEvidenceReader>();
         services.AddScoped<CatalogEvidenceInspector>();
@@ -251,6 +252,7 @@ public static class DependencyInjection
         services.AddScoped<NotificationRepository>();
         services.AddScoped<INotificationRepository>(provider => provider.GetRequiredService<NotificationRepository>());
         services.AddScoped<NotificationService>();
+        services.AddScoped<AdministratorAlerts>();
 
         // SMTP remains dormant until it is configured and an administrator
         // explicitly tests it; registration itself never opens a connection.
@@ -365,7 +367,8 @@ public static class DependencyInjection
         services.AddSingleton<IConversationDiagnostics, ConversationDiagnostics>();
         services.AddScoped<IConversationSessionStore, EfConversationSessionStore>();
         services.AddScoped<IConversationEventLog, EfConversationEventLog>();
-        services.AddScoped<IConversationTransaction, EfConversationTransaction>();
+        services.AddScoped<IConversationTransaction, EfUnitOfWork>();
+        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped<SeriesPositionService>();
         services.AddScoped<IConversationTools, ConversationBookTools>();
         services.AddScoped<IConversationService, ConversationService>();

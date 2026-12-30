@@ -58,7 +58,10 @@ public sealed record ProviderAccountFactsResponse(
     IReadOnlyList<ProviderAccountWarningResponse>? Warnings = null,
     int WarningsNotShown = 0,
     bool WarningsVerified = true,
-    DateTimeOffset? ObligationsObservedAtUtc = null);
+    DateTimeOffset? ObligationsObservedAtUtc = null,
+    ProviderAccountVipResponse? Vip = null);
+
+public sealed record ProviderAccountVipResponse(bool Active, DateTimeOffset? UntilUtc = null);
 
 public sealed record ProviderAccountWarningResponse(string? Code, string? Message);
 

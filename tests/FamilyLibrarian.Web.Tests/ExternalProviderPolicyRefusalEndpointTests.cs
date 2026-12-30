@@ -173,7 +173,9 @@ public sealed class ExternalProviderPolicyRefusalEndpointTests
         Assert.AreEqual("CandidatesFound", source.LastOutcome, "A refusal is not a source problem.");
         var tasks = await scenario.Harness.Admin.GetFromJsonAsync<AdminTasksResponse>("/api/v1/admin/tasks/");
         Assert.IsNotNull(tasks);
-        Assert.AreEqual(0, tasks.Summary.SourceAttention, "Nothing about the source needs attention.");
+        // The built-in catalogue, never downloaded in a test database, is the only other source that could be listed.
+        Assert.IsEmpty(tasks.SourceIssues!.Where(issue => issue.Name != "Project Gutenberg catalogue"),
+            "Nothing about the source needs attention.");
     }
 }
 

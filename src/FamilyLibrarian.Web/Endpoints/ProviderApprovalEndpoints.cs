@@ -33,7 +33,7 @@ internal static class ProviderApprovalEndpoints
         Guid requestId, ProviderApprovalService service, ProviderBrowserLinks links, CancellationToken cancellationToken)
     {
         await links.LoadAsync(cancellationToken);
-        return Results.Ok(ToResponse(await service.GetAsync(requestId, cancellationToken), links));
+        return Results.Ok(ToResponse(requestId, await service.GetAsync(requestId, cancellationToken), links));
     }
 
     private static async Task<IResult> ApproveAsync(
@@ -78,16 +78,17 @@ internal static class ProviderApprovalEndpoints
             ? Results.Accepted()
             : Results.Conflict(new { message = "This copy no longer needs recovery. Check its current status." });
 
-    private static ProviderApprovalsResponse ToResponse(ProviderApprovalSummary summary, ProviderBrowserLinks links) => new(
+    private static ProviderApprovalsResponse ToResponse(
+        Guid requestId, ProviderApprovalSummary summary, ProviderBrowserLinks links) => new(
         [.. summary.Approvals.Select(view => ToResponse(view, links))],
         [.. summary.History.Select(record => new ProviderApprovalEventResponse(
             record.ProviderAcquisitionJobId, record.OccurredAtUtc, record.Type, record.Origin, record.ActionId,
             record.AllowsCost, record.Acknowledged, links.Text(record.ProviderId, record.ShownCostSummary),
             [.. record.Warnings.Select(warning => links.Text(record.ProviderId, warning, ProviderBrowserLinks.WithheldText)!)],
             links.Text(record.ProviderId, record.ObservedCostSummary), links.Text(record.ProviderId, record.Message)))],
-        [.. summary.Copies.Select(copy => ToResponse(copy, links))]);
+        [.. summary.Copies.Select(copy => ToResponse(requestId, copy, links))]);
 
-    private static ProviderCopyResponse ToResponse(ProviderCopyView copy, ProviderBrowserLinks links)
+    private static ProviderCopyResponse ToResponse(Guid requestId, ProviderCopyView copy, ProviderBrowserLinks links)
     {
         string? Text(string? value) => links.Text(copy.ProviderId, value, ProviderBrowserLinks.WithheldText);
         return new(
@@ -104,7 +105,11 @@ internal static class ProviderApprovalEndpoints
             copy.Stage.Alternatives.ToString(), copy.Stage.CanCancel, copy.Stage.CanRetryWithdrawal,
             copy.ProgressPercent, copy.BytesCompleted, copy.BytesTotal, copy.ApprovedAtUtc, copy.LastCheckedAtUtc,
             copy.NextCheckAtUtc, Text(copy.ObservedCost), copy.ObservedCostAtUtc, copy.Stage.DeliveryUri?.ToString(),
-            Text(copy.HoldMessage), copy.HoldSinceUtc, copy.WithdrawalTriedAtUtc, copy.Stage.CanReconcile);
+            Text(copy.HoldMessage), copy.HoldSinceUtc, copy.WithdrawalTriedAtUtc, copy.Stage.CanReconcile,
+            links.Project(copy.ProviderId, copy.ExternalProviderId, copy.CandidateReference, copy.InspectionUri,
+                ProviderBrowserLinkEndpoints.SupervisedPath(requestId, copy.RequestFormatId, copy.ExternalProviderId,
+                    copy.CandidateReference)),
+            copy.InspectionUri is not null && links.IsRestricted(copy.ProviderId));
     }
 
     private static ProviderApprovalResponse ToResponse(ProviderApprovalView view, ProviderBrowserLinks links)

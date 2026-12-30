@@ -1143,6 +1143,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.HasKey(settings => settings.Id);
             entity.Property(settings => settings.Id).HasColumnName("id").ValueGeneratedNever();
             entity.Property(settings => settings.Networks).HasColumnName("networks").HasMaxLength(2_048);
+            entity.Property(settings => settings.TrustHomeConnection).HasColumnName("trust_home_connection");
             entity.HasData(new ProviderBrowserNetworkSettings());
         });
 
@@ -1365,6 +1366,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 .HasDefaultValue(Domain.Acquisition.ProviderJobApprovalHold.None);
             entity.Property(job => job.ProviderJobId).HasColumnName("provider_job_id").HasMaxLength(512);
             entity.Property(job => job.ProviderAccountId).HasColumnName("provider_account_id").HasMaxLength(128);
+            entity.Property(job => job.ChoicesWithheld).HasColumnName("choices_withheld").HasDefaultValue(false);
             entity.Property(job => job.LocalAcquisitionJobId).HasColumnName("local_acquisition_job_id");
             entity.Property(job => job.CandidateReference).HasColumnName("candidate_reference").HasMaxLength(512).IsRequired();
             entity.Property(job => job.CandidateRevision).HasColumnName("candidate_revision").HasMaxLength(512);
@@ -1494,6 +1496,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(attempt => attempt.ProviderAcquisitionJobId).HasColumnName("provider_acquisition_job_id");
             entity.Property(attempt => attempt.FoundNoEligibleSource).HasColumnName("found_no_eligible_source");
             entity.Property(attempt => attempt.HeldForRestrictedCopy).HasColumnName("held_for_restricted_copy");
+            entity.Property(attempt => attempt.SourceFailed).HasColumnName("source_failed");
             entity.HasIndex(attempt => attempt.ProviderAcquisitionJobId);
 
             entity.HasIndex(attempt => new { attempt.RequestId, attempt.AttemptedAtUtc });

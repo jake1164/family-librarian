@@ -51,6 +51,8 @@ internal static class AdminRequestEndpoints
             DebugSearchProviderAsync);
         adminRequests.MapPost("/{requestId:guid}/transitions", ChangeAdminRequestStatusAsync);
         adminRequests.MapPost("/{requestId:guid}/approve-replacement", ApproveReplacementAsync);
+        adminRequests.MapPost("/{requestId:guid}/replace-copy", ReplaceCopyAsync);
+        adminRequests.MapGet("/delivered-for-others/{workId:guid}", DeliveredForOthersAsync);
         adminRequests.MapPost("/{requestId:guid}/needs-review/resolve", AdminResolveNeedsReviewAsync);
         adminRequests.MapPut("/{requestId:guid}/note", SetAdminRequestNoteAsync);
         adminRequests.MapPost("/{requestId:guid}/formats/{formatId:guid}/manual-import", ManualImportAsync);
@@ -413,11 +415,67 @@ internal static class AdminRequestEndpoints
     // Enough recent lookups to see a run of failures for every provider.
     private const int RecentAttemptWindow = 300;
 
+    /// <summary>
+    /// The sources that have a problem of their own right now, shared by the header badge and the Tasks count. A book
+    /// that did not work out is not one, and neither is a source an administrator has switched off.
+    /// </summary>
+    internal static async Task<AdminProviderIssueResponse[]> CurrentSourceIssuesAsync(
+        IProviderAttemptRepository attempts,
+        IProviderRegistry registry,
+        IExternalProviderStore externalProviders,
+        ProviderAdminService builtIns,
+        ProviderBrowserLinks links,
+        IClock clock,
+        CancellationToken cancellationToken)
+    {
+        var recentAttempts = await attempts.ListRecentForHealthAsync(RecentAttemptWindow, cancellationToken);
+        var registeredExternalProviders = await externalProviders.ListAsync(cancellationToken);
+
+        var displayNames = registry.GetInstalledProviders()
+            .ToDictionary(provider => provider.Id, provider => provider.DisplayName, StringComparer.OrdinalIgnoreCase);
+        foreach (var provider in registeredExternalProviders)
+        {
+            displayNames[provider.ProviderId] = provider.DisplayName;
+        }
+
+        foreach (var disabled in (await builtIns.GetStatusesAsync(cancellationToken)).Where(source => !source.IsEnabled))
+        {
+            displayNames.Remove(disabled.ProviderId);
+        }
+
+        foreach (var disabled in registeredExternalProviders.Where(provider => !provider.IsEnabled))
+        {
+            displayNames.Remove(disabled.ProviderId);
+        }
+
+        var providerHealth = registeredExternalProviders.ToDictionary(
+            provider => provider.ProviderId,
+            provider => new ProviderHealthSnapshot(
+                provider.LastTestedAtUtc, provider.LastTestSucceeded,
+                provider.CachedSearchOperationStatus, provider.CachedAcquireOperationStatus),
+            StringComparer.OrdinalIgnoreCase);
+        await links.LoadAsync(cancellationToken);
+        return ProviderSourceHealth.CurrentIssues(recentAttempts, clock.UtcNow, providerHealth)
+            // Historic provider activity stays available on the request's
+            // timeline, but only a source that is installed or registered, and
+            // switched on, can be an active source-health issue.
+            .Where(attempt => displayNames.ContainsKey(attempt.ProviderId))
+            .OrderByDescending(attempt => attempt.AttemptedAtUtc)
+            .Select(attempt => new AdminProviderIssueResponse(
+                attempt.ProviderId,
+                displayNames.GetValueOrDefault(attempt.ProviderId, attempt.ProviderId),
+                (links.Text(attempt.ProviderId, attempt.Summary, ProviderBrowserLinks.WithheldText) ?? ProviderBrowserLinks.WithheldText),
+                attempt.AttemptedAtUtc,
+                attempt.IssueKind!.Value.ToString()))
+            .ToArray();
+    }
+
     private static async Task<IResult> GetAttentionAsync(
         BookRequestService requests,
         IProviderAttemptRepository attempts,
         IProviderRegistry registry,
         IExternalProviderStore externalProviders,
+        ProviderAdminService builtIns,
         ProviderInteractionService providerInteractions,
         ICurrentUser currentUser,
         IClock clock,
@@ -429,37 +487,9 @@ internal static class AdminRequestEndpoints
         // administrative projections sequential rather than fanning them out.
         // The same projection the queue filter and Tasks read: a format counts once, and routine waiting never does.
         var needsAttention = FormatAttentionCounts.From((await requests.ListOpenForAdminAsync(cancellationToken)).Select(item => item.Request));
-        var recentAttempts = await attempts.ListRecentForHealthAsync(RecentAttemptWindow, cancellationToken);
-        var registeredExternalProviders = await externalProviders.ListAsync(cancellationToken);
+        var providerIssues = await CurrentSourceIssuesAsync(
+            attempts, registry, externalProviders, builtIns, links, clock, cancellationToken);
         var waitingInteractions = await providerInteractions.ListAsync(currentUser.UserId, cancellationToken);
-
-        var displayNames = registry.GetInstalledProviders()
-            .ToDictionary(provider => provider.Id, provider => provider.DisplayName, StringComparer.OrdinalIgnoreCase);
-        foreach (var provider in registeredExternalProviders)
-        {
-            displayNames[provider.ProviderId] = provider.DisplayName;
-        }
-
-        var providerHealth = registeredExternalProviders.ToDictionary(
-            provider => provider.ProviderId,
-            provider => new ProviderHealthSnapshot(
-                provider.LastTestedAtUtc, provider.LastTestSucceeded,
-                provider.CachedSearchOperationStatus, provider.CachedAcquireOperationStatus),
-            StringComparer.OrdinalIgnoreCase);
-        await links.LoadAsync(cancellationToken);
-        var providerIssues = ProviderSourceHealth.CurrentIssues(recentAttempts, clock.UtcNow, providerHealth)
-            // Historic provider activity stays available on the request's
-            // timeline, but only currently installed/registered providers can
-            // be an active source-health issue.
-            .Where(attempt => displayNames.ContainsKey(attempt.ProviderId))
-            .OrderByDescending(attempt => attempt.AttemptedAtUtc)
-            .Select(attempt => new AdminProviderIssueResponse(
-                attempt.ProviderId,
-                displayNames.GetValueOrDefault(attempt.ProviderId, attempt.ProviderId),
-                (links.Text(attempt.ProviderId, attempt.Summary, ProviderBrowserLinks.WithheldText) ?? ProviderBrowserLinks.WithheldText),
-                attempt.AttemptedAtUtc,
-                attempt.IssueKind!.Value.ToString()))
-            .ToArray();
 
         var providerInteractionsWaiting = waitingInteractions
             .Select(interaction => new AdminProviderInteractionAttentionResponse(
@@ -722,7 +752,7 @@ internal static class AdminRequestEndpoints
         var identity = new BookIdentity(
             work.Title, work.PrimaryAuthor, work.Isbn13s,
             work.Authors, work.Series, work.Language, work.PublicationYear, work.Publisher,
-            work.AlternateTitles);
+            work.AlternateTitles, work.SameLanguageTitles);
 
         IReadOnlyList<FulfillmentOption> options;
         try
@@ -794,15 +824,38 @@ internal static class AdminRequestEndpoints
 
     /// <summary>Approves a wrong-copy report: removes the delivered copy from the library and puts the book back in the queue.</summary>
     private static async Task<IResult> ApproveReplacementAsync(
-        Guid requestId, FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService replacement, CancellationToken cancellationToken)
+        Guid requestId, FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService replacement, bool? removedByHand, CancellationToken cancellationToken)
     {
-        var result = await replacement.ApproveAsync(requestId, cancellationToken);
+        return ToResult(await replacement.ApproveAsync(requestId, removedByHand ?? false, cancellationToken));
+    }
+
+    /// <summary>Replaces delivered formats of one request the administrator found to be the wrong book.</summary>
+    private static async Task<IResult> ReplaceCopyAsync(
+        Guid requestId, ReplaceWrongCopyRequest request,
+        FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService replacement, bool? removedByHand, CancellationToken cancellationToken) =>
+        ToResult(await replacement.ReplaceForRequestAsync(
+            requestId, request.FormatIds ?? [], removedByHand ?? false, cancellationToken));
+
+    private static async Task<IResult> DeliveredForOthersAsync(
+        Guid workId, FamilyLibrarian.Application.Upgrades.WrongCopyReplacementService replacement,
+        CancellationToken cancellationToken) =>
+        Results.Ok((await replacement.DeliveredForOthersAsync(workId, cancellationToken))
+            .Select(copy => new DeliveredForOthersResponse(copy.RequestId, copy.MediaType.ToString())).ToArray());
+
+    private static IResult ToResult(FamilyLibrarian.Application.Upgrades.LibraryUpgradeAdminResult result)
+    {
         return result switch
         {
             { Succeeded: true } => Results.NoContent(),
             { Forbidden: true } => Results.StatusCode(StatusCodes.Status403Forbidden),
             { NotFound: true } => Results.NotFound(),
-            _ => Results.Problem(detail: result.Error, statusCode: StatusCodes.Status400BadRequest)
+            // The same shape every other admin action uses: the client reads the reason from "errors", not from "detail".
+            _ => Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["request"] = [result.Error ?? "That request could not be updated."]
+            }, extensions: result.CanConfirmRemoved
+                ? new Dictionary<string, object?> { ["canConfirmRemoved"] = true }
+                : null)
         };
     }
 
@@ -990,7 +1043,7 @@ internal static class AdminRequestEndpoints
             nextEligibleCheckAtUtc: result.Outcome == ManualImportOutcome.TransferInterrupted
                 ? clock.UtcNow.AddMinutes(2)
                 : null,
-            providerAcquisitionJobId: result.ProviderAcquisitionJobId));
+            providerAcquisitionJobId: result.ProviderAcquisitionJobId).AsSourceFailure(result.SourceFailed));
         await providerAttempts.SaveChangesAsync(cancellationToken);
 
         return ToManualImportResult(result);

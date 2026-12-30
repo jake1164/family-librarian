@@ -122,8 +122,10 @@ public static class ProviderCopyCards
     /// <param name="format">The administrator's own view of the format.</param>
     /// <param name="isCurrentFile">Whether the format's newest received file came from this job.</param>
     /// <param name="live">What the source says about a waiting job now, when it was asked.</param>
+    /// <param name="isFileDiscarded">Whether that file was destroyed, rejected or ruled out.</param>
     public static ProviderCopyStage Describe(
-        ProviderAcquisitionJob job, RequestFormatView format, bool isCurrentFile, ProviderApprovalView? live)
+        ProviderAcquisitionJob job, RequestFormatView format, bool isCurrentFile, ProviderApprovalView? live,
+        bool isFileDiscarded = false)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(format);
@@ -141,7 +143,7 @@ public static class ProviderCopyCards
 
         if (job.LocalAcquisitionJobId is not null && job.LifecycleState != ProviderAcquisitionJobLifecycleState.Failed)
         {
-            var received = DescribeReceived(format, isCurrentFile);
+            var received = DescribeReceived(format, isCurrentFile, isFileDiscarded);
             return job.NextPollAtUtc is null ? received : received with
             {
                 Explanation = received.Explanation + " Family Librarian still needs to finish processing the saved result.",
@@ -154,13 +156,22 @@ public static class ProviderCopyCards
         {
             ProviderAcquisitionJobLifecycleState.Cancelled => DescribeCancelled(job),
             ProviderAcquisitionJobLifecycleState.Failed => DescribeFailed(job),
-            ProviderAcquisitionJobLifecycleState.Completed => DescribeReceived(format, isCurrentFile),
+            ProviderAcquisitionJobLifecycleState.Completed => DescribeReceived(format, isCurrentFile, isFileDiscarded),
             _ => DescribeOpen(job, live)
         };
     }
 
     private static ProviderCopyStage DescribeOpen(ProviderAcquisitionJob job, ProviderApprovalView? live)
     {
+        if (ProviderJobPickup.HasFailed(job.Phase))
+        {
+            return new(
+                "NotCollected", "Finished, not collected",
+                "The source finished this download, but Family Librarian could not collect the file. " +
+                $"{job.ProgressMessage} It keeps trying.",
+                ProviderCopyAlternatives.Closed, ProgressCode: RequestFormatLifecycle.NotCollected);
+        }
+
         var waiting = job.LifecycleState == ProviderAcquisitionJobLifecycleState.Waiting;
         // The source's current word outranks the last poll's, which can be up to a minute old.
         var authorization = live?.Authorization?.State;
@@ -214,6 +225,20 @@ public static class ProviderCopyCards
                     "Approval recorded. The download starts when the source allows it; no further approval is needed.",
                     ProviderCopyAlternatives.AcknowledgeToStart, ProgressCode: RequestFormatLifecycle.ApprovedWaiting,
                     CanCancel: true);
+            }
+
+            if (ProviderJobPause.IsPaused(live is null ? job.Phase : live.Phase ?? job.Phase))
+            {
+                // Answered, and offering no choices: the source's own message, shown with the card, says why.
+                var cannotResume = live is { Unreachable: false } && !offered;
+                return new(
+                    "ApprovalPaused", "Paused",
+                    "The source did not allow the download in time, so it has stopped checking. Nothing downloaded and " +
+                    "nothing was ruled out. " +
+                    (cannotResume
+                        ? "The source does not offer to resume it right now. You can still cancel this copy."
+                        : "Resume waiting, or cancel this copy."),
+                    ProviderCopyAlternatives.Open, ProgressCode: RequestFormatLifecycle.ApprovalPaused, CanCancel: true);
             }
 
             if (offered || job.InteractionType == "approval")
@@ -284,7 +309,7 @@ public static class ProviderCopyCards
                 "Failed", "Failed", reason, ProviderCopyAlternatives.Open, ProgressCode: "AcquisitionFailed");
     }
 
-    private static ProviderCopyStage DescribeReceived(RequestFormatView format, bool isCurrentFile)
+    private static ProviderCopyStage DescribeReceived(RequestFormatView format, bool isCurrentFile, bool isFileDiscarded)
     {
         var delivered = format.Status == RequestFormatStatus.Available;
         if (!isCurrentFile)
@@ -309,6 +334,15 @@ public static class ProviderCopyCards
         ProviderCopyStage NotUsed(string label, string explanation) =>
             new("NotUsed", label, explanation, ProviderCopyAlternatives.Open, ProgressCode: code);
 
+        // The format's progress can already be about something else, such as other copies waiting for approval, so a
+        // discarded file is never described by it.
+        if (isFileDiscarded)
+        {
+            return new(
+                "NotUsed", "Not used", "The received file is no longer in use. Another copy can be chosen.",
+                ProviderCopyAlternatives.Open, ProgressCode: RequestFormatProgress.FileRemovedCode);
+        }
+
         return code switch
         {
             "SecurityReviewRequired" or "AwaitingApproval" => Closed(
@@ -318,8 +352,12 @@ public static class ProviderCopyCards
                 "The received file could not be matched to this book. Review the evidence under Security scans or choose a different copy.",
                 ProviderCopyAlternatives.Open, ProgressCode: code),
             "SecurityCheckFailed" => NotUsed("Rejected", "The received file did not pass its checks."),
-            "FileRemoved" => NotUsed("Removed", "The received file was removed before delivery."),
+            RequestFormatProgress.FileRemovedCode => NotUsed("Removed", "The received file was removed."),
             "NoAcceptableCopy" or "AcquisitionRetrying" => NotUsed("Not used", "The received file was not acceptable."),
+            // These say the format itself is being looked for again, which the lifecycle only says once no file of it is
+            // in play (for example after a wrong copy was replaced). The old copy must not keep the others closed.
+            RequestFormatLifecycle.AwaitingNextCheck or "AwaitingSource" or RequestFormatLifecycle.PolicyBlocked =>
+                NotUsed("Not used", "The received file is no longer in use. This format is being looked for again."),
             "AwaitingPublishing" => Closed("Publishing", "Waiting to publish", "The file passed its checks and waits to be published."),
             "Publishing" => Closed("Publishing", "Publishing", "The file is being published to the family library."),
             "AwaitingLibraryVerification" => Closed(
@@ -360,4 +398,6 @@ public sealed record ProviderCopyView(
     DateTimeOffset? ObservedCostAtUtc,
     string? HoldMessage = null,
     DateTimeOffset? HoldSinceUtc = null,
-    DateTimeOffset? WithdrawalTriedAtUtc = null);
+    DateTimeOffset? WithdrawalTriedAtUtc = null,
+    string? InspectionUri = null,
+    Guid ExternalProviderId = default);

@@ -1,4 +1,5 @@
 using FamilyLibrarian.Application.Acquisition;
+using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Application.Requests;
 using FamilyLibrarian.Domain.Acquisition;
 using FamilyLibrarian.Domain.Requests;
@@ -55,6 +56,30 @@ public sealed class ProviderCopyCardsTests
     }
 
     [TestMethod]
+    [DataRow(true, false, "Resume waiting, or cancel this copy.")]
+    [DataRow(false, false, "does not offer to resume it right now")]
+    // Not answering is not the same as offering nothing.
+    [DataRow(false, true, "Resume waiting, or cancel this copy.")]
+    public void APausedCopyOffersResumingOnlyWhileTheSourceDoes(bool offered, bool unreachable, string expected)
+    {
+        var job = Waiting("approval");
+        var offer = offered
+            ? new ProviderApprovalOffer("offer-1", [new("when-free", "Resume waiting", false, null, [], null)])
+            : null;
+        var live = new ProviderApprovalView(
+            job.Id, job.RequestId, job.RequestFormatId, "Example Source", "paused", null, offer, null, null, null, null,
+            CanApprove: offered, CannotApproveReason: null, Unreachable: unreachable);
+
+        var stage = ProviderCopyCards.Describe(
+            job, new RequestFormatView(job.RequestFormatId, RequestMediaType.Ebook, RequestFormatStatus.Requested, null),
+            isCurrentFile: false, live);
+
+        Assert.AreEqual("ApprovalPaused", stage.Stage);
+        StringAssert.Contains(stage.Explanation, expected);
+        Assert.IsTrue(stage.CanCancel);
+    }
+
+    [TestMethod]
     public void ACopyThatEndedBeforeRunningReopensTheFormat()
     {
         var job = Waiting("approval");
@@ -74,6 +99,10 @@ public sealed class ProviderCopyCardsTests
     [DataRow("PublishingNeedsAttention", "PublishingFailed", ProviderCopyAlternatives.Closed)]
     [DataRow("SecurityCheckFailed", "NotUsed", ProviderCopyAlternatives.Open)]
     [DataRow("FileRemoved", "NotUsed", ProviderCopyAlternatives.Open)]
+    // The format is being looked for again (for example after a wrong copy was replaced): the old file no longer holds it.
+    [DataRow("AwaitingNextCheck", "NotUsed", ProviderCopyAlternatives.Open)]
+    [DataRow("AwaitingSource", "NotUsed", ProviderCopyAlternatives.Open)]
+    [DataRow("PolicyBlocked", "NotUsed", ProviderCopyAlternatives.Open)]
     public void AReceivedFileFollowsTheFormatsOwnProgress(string code, string stage, ProviderCopyAlternatives alternatives)
     {
         var job = Completed();
@@ -83,6 +112,36 @@ public sealed class ProviderCopyCardsTests
         Assert.AreEqual(stage, described.Stage);
         Assert.AreEqual(alternatives, described.Alternatives);
         Assert.IsNull(described.DeliveryUri);
+    }
+
+    [TestMethod]
+    // A wrong copy was replaced and other copies now wait for approval: that wait is not about the discarded file.
+    [DataRow("AwaitingApproval")]
+    [DataRow("SecurityReviewRequired")]
+    [DataRow("SecurityScanInProgress")]
+    public void ADiscardedFileNeverHoldsTheFormat(string code)
+    {
+        var job = Completed();
+        var format = new RequestFormatView(
+            job.RequestFormatId, RequestMediaType.Audiobook, RequestFormatStatus.Requested,
+            new RequestFormatProgressView(code, code));
+
+        var described = ProviderCopyCards.Describe(job, format, isCurrentFile: true, live: null, isFileDiscarded: true);
+
+        Assert.AreEqual("NotUsed", described.Stage);
+        Assert.AreEqual(ProviderCopyAlternatives.Open, described.Alternatives);
+    }
+
+    [TestMethod]
+    public void ADeliveredCopyStaysDeliveredAfterItsStagedFileIsCleanedUp()
+    {
+        var job = Completed();
+        var format = new RequestFormatView(
+            job.RequestFormatId, RequestMediaType.Audiobook, RequestFormatStatus.Available, null);
+
+        var described = ProviderCopyCards.Describe(job, format, isCurrentFile: true, live: null, isFileDiscarded: true);
+
+        Assert.AreEqual("Delivered", described.Stage);
     }
 
     [TestMethod]

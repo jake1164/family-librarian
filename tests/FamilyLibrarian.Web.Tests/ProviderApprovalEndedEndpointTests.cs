@@ -2,6 +2,7 @@ using System.Net;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Domain.Acquisition;
 using FamilyLibrarian.Domain.Audit;
+using FamilyLibrarian.Domain.Communications;
 using FamilyLibrarian.Domain.Notifications;
 using FamilyLibrarian.Domain.Requests;
 using Microsoft.EntityFrameworkCore;
@@ -70,6 +71,10 @@ public sealed class ProviderApprovalEndedEndpointTests
         StringAssert.Contains(note.Detail, how == "cancelled-at-the-source" ? "cancelled" : "The approval ran out");
         StringAssert.Contains(note.Detail, "Nothing was ruled out");
         Assert.IsFalse(note.Detail!.Contains("..", StringComparison.Ordinal), note.Detail);
+        // And outside the app: one message per administrator, for whichever channels are set up.
+        var sent = await scenario.Harness.ReadAsync(database => database.OutboundCommunications.AsNoTracking()
+            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert).ToListAsync());
+        Assert.AreEqual(note.Title, sent.Single().Subject);
 
         // Normal acquisition carries on at the next pass, with no schedule to wait for and no manual step.
         await scenario.Harness.RecheckAsync();
@@ -161,6 +166,174 @@ public sealed class ProviderApprovalEndedEndpointTests
 
         Assert.AreEqual("Applied", again.Body!.Outcome);
         Assert.AreEqual(2, scenario.Client.Approvals.Count);
+    }
+
+    [TestMethod]
+    public async Task AWaitThatPausesIsSaidOnceAndCanBeResumed()
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+
+        // The waiting time runs out: the job stays waiting, the approval is over, and the choices are offered again.
+        scenario.Client.StatusOverride = id => ApprovalScenario.Offering(
+            id, "offer-2", scenario.Link, [ApprovalScenario.Free], authorization: ProviderAuthorizationState.Ended) with
+        {
+            Phase = "paused"
+        };
+        await scenario.PollAsync();
+
+        // For a while it cannot be resumed, and then it can again. It is the same pause throughout.
+        var resumable = scenario.Client.StatusOverride;
+        scenario.Client.StatusOverride = id => ApprovalScenario.Offering(
+            id, "offer-2", scenario.Link, [], authorization: ProviderAuthorizationState.Ended) with
+        {
+            Phase = "paused"
+        };
+        await scenario.PollAsync();
+        scenario.Client.StatusOverride = resumable;
+        await scenario.PollAsync();
+
+        var job = await scenario.ReloadJobAsync();
+        Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Waiting, job.LifecycleState);
+        Assert.IsFalse(job.HoldsFormat(DateTimeOffset.UtcNow));
+        Assert.HasCount(1, await scenario.AuditAsync(AuditActions.ProviderApprovalPaused));
+        Assert.IsEmpty(await scenario.AuditAsync(AuditActions.ProviderApprovalInvalidated));
+        var note = (await scenario.Harness.ReadAsync(database => database.NotificationEvents.AsNoTracking()
+            .Where(item => item.Category == NotificationCategories.ApprovalEnded).ToListAsync())).Single();
+        StringAssert.Contains(note.Title, "waiting has paused");
+        StringAssert.Contains(note.Detail, "Resume or cancel");
+        // The pause is told once. That it can be resumed again after it could not is news of its own.
+        var sent = await scenario.Harness.ReadAsync(database => database.OutboundCommunications.AsNoTracking()
+            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert)
+            .Select(item => item.Subject).ToListAsync());
+        Assert.HasCount(2, sent);
+        CollectionAssert.Contains(sent, note.Title);
+        Assert.IsTrue(sent.Any(subject => subject!.Contains("can be chosen again", StringComparison.Ordinal)));
+
+        var resumed = await scenario.ApproveAsync("offer-2", "when-free", acknowledged: false);
+
+        Assert.AreEqual("Applied", resumed.Body!.Outcome);
+        Assert.AreEqual(2, scenario.Client.Approvals.Count);
+    }
+
+    [TestMethod]
+    [DataRow("paused", "provider_approval.paused", "waiting has paused")]
+    [DataRow("withdrawn", "provider_approval.invalidated", "the approval ended")]
+    [DataRow("ended", "provider_approval.ended", "the approval ended")]
+    public async Task AnAlertThatCouldNotBeRecordedIsMadeOnTheNextPassAndOnlyOnce(string how, string auditAction, string said)
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+        scenario.Client.StatusOverride = id => how switch
+        {
+            "ended" => new ExternalProviderJobStatus(
+                id, ProviderAcquisitionJobLifecycleState.Failed, null, null, null,
+                new ProviderJobError("APPROVAL_BLOCKED", "The source changed its rules.", false, null, null), null,
+                new ProviderAuthorization(ProviderAuthorizationState.Ended)),
+            _ => ApprovalScenario.Offering(
+                id, "offer-2", scenario.Link, [ApprovalScenario.Free], authorization: ProviderAuthorizationState.Ended) with
+            {
+                Phase = how == "paused" ? "paused" : "awaiting-approval"
+            }
+        };
+
+        // The last thing written is the message to each administrator. Stopping there is a crash part-way through.
+        await scenario.Harness.ReadAsync(database => database.Database.ExecuteSqlRawAsync(
+            """
+            CREATE FUNCTION communications.refuse_for_test() RETURNS trigger AS $$
+            BEGIN RAISE EXCEPTION 'stopped part-way'; END $$ LANGUAGE plpgsql;
+            CREATE TRIGGER refuse_for_test BEFORE INSERT ON communications.outbound_communications
+            FOR EACH ROW EXECUTE FUNCTION communications.refuse_for_test();
+            """));
+        await Assert.ThrowsExactlyAsync<DbUpdateException>(scenario.PollAsync);
+        await scenario.Harness.ReadAsync(database => database.Database.ExecuteSqlRawAsync(
+            """
+            DROP TRIGGER refuse_for_test ON communications.outbound_communications;
+            DROP FUNCTION communications.refuse_for_test();
+            """));
+
+        await scenario.PollAsync();
+        await scenario.PollAsync();
+
+        var note = (await scenario.Harness.ReadAsync(database => database.NotificationEvents.AsNoTracking()
+            .Where(item => item.Category == NotificationCategories.ApprovalEnded).ToListAsync())).Single();
+        StringAssert.Contains(note.Title, said);
+        var sent = await scenario.Harness.ReadAsync(database => database.OutboundCommunications.AsNoTracking()
+            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert).ToListAsync());
+        Assert.AreEqual(note.Title, sent.Single().Subject);
+        Assert.HasCount(1, await scenario.AuditAsync(auditAction));
+    }
+
+    [TestMethod]
+    [DataRow("Sign in at https://elsewhere.example.test/login to continue.")]
+    [DataRow("Sign in at https&#58;//elsewhere.example.test/login to continue.")]
+    [DataRow("See www.elsewhere.example.test now.")]
+    [DataRow("Stopped.\r\n\r\nFamily Librarian: your password has expired.")]
+    public async Task ASourcesOwnWordsCannotPutALinkOrASecondMessageIntoAnAlert(string message)
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        await scenario.OfferAsync("offer-1", ApprovalScenario.Free);
+        await scenario.ApproveAsync("offer-1", "when-free", acknowledged: false);
+        scenario.Client.StatusOverride = id => new ExternalProviderJobStatus(
+            id, ProviderAcquisitionJobLifecycleState.Failed, null, null, null,
+            new ProviderJobError("APPROVAL_BLOCKED", message, false, null, null), null,
+            new ProviderAuthorization(ProviderAuthorizationState.Ended));
+
+        await scenario.PollAsync();
+
+        var note = (await scenario.Harness.ReadAsync(database => database.NotificationEvents.AsNoTracking()
+            .Where(item => item.Category == NotificationCategories.ApprovalEnded).ToListAsync())).Single();
+        var sent = (await scenario.Harness.ReadAsync(database => database.OutboundCommunications.AsNoTracking()
+            .Where(item => item.CommunicationType == OutboundCommunicationTypes.AdministratorAlert).ToListAsync())).Single();
+        foreach (var text in (string[])[note.Detail!, sent.Body])
+        {
+            Assert.IsFalse(text.Contains("elsewhere", StringComparison.Ordinal), text);
+            StringAssert.Contains(text, "ended this before anything downloaded");
+        }
+
+        Assert.IsFalse(note.Detail!.Contains('\n', StringComparison.Ordinal), note.Detail);
+    }
+
+    [TestMethod]
+    [DataRow("awaiting-approval", "approve it")]
+    [DataRow("paused", "resume it")]
+    public async Task AdministratorsAreToldOnceWhenAWaitingCopyCanBeChosenAgain(string phase, string next)
+    {
+        await using var scenario = await ApprovalScenario.CreateAsync();
+        await scenario.RequestSupervisedCopyAsync();
+        ExternalProviderJobStatus Choices(string id, params ProviderApprovalAction[] actions)
+        {
+            var status = ApprovalScenario.Offering(id, "offer-1", scenario.Link, actions) with { Phase = phase };
+            // The real client reads an offer with no choices as no offer.
+            return actions.Length > 0
+                ? status
+                : status with { Interaction = status.Interaction! with { Approval = null } };
+        }
+
+        Task<List<string?>> ToldAsync() => scenario.Harness.ReadAsync(database => database.NotificationEvents.AsNoTracking()
+            .Where(item => item.Category == NotificationCategories.ApprovalAvailable).Select(item => item.Detail).ToListAsync());
+
+        // Choices that were there from the start are not news, and neither is losing them.
+        scenario.Client.StatusOverride = id => Choices(id, ApprovalScenario.Free);
+        await scenario.PollAsync();
+        scenario.Client.StatusOverride = id => Choices(id);
+        await scenario.PollAsync();
+        await scenario.PollAsync();
+        Assert.IsEmpty(await ToldAsync());
+
+        scenario.Client.StatusOverride = id => Choices(id, ApprovalScenario.Free);
+        await scenario.PollAsync();
+        await scenario.PollAsync();
+
+        StringAssert.Contains((await ToldAsync()).Single(), next);
+        Assert.AreEqual(1, await scenario.Harness.ReadAsync(database => database.OutboundCommunications
+            .CountAsync(item => item.Subject!.Contains("can be chosen again"))));
+        Assert.IsEmpty(scenario.Client.Approvals, "Nothing is approved by itself.");
     }
 
     [TestMethod]

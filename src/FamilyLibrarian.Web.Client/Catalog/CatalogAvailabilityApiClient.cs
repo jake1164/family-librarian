@@ -22,6 +22,21 @@ public sealed class CatalogAvailabilityApiClient(HttpClient httpClient, Antiforg
         CancellationToken cancellationToken = default) =>
         PostAsync(CreateRequest(candidate, "api/v1/catalog/availability/library"), cancellationToken);
 
+    /// <summary>
+    /// What every source offers for a Work. It waits for slow sources, which can take longer than the browser's
+    /// default request timeout.
+    /// </summary>
+    public async Task<WorkFulfillmentOptionsResponse> GetFulfillmentOptionsAsync(
+        Guid workId,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await httpClient.GetFromJsonAsync<WorkFulfillmentOptionsResponse>(
+            $"api/v1/catalog/works/{workId}/fulfillment-options",
+            cancellationToken);
+
+        return response ?? new WorkFulfillmentOptionsResponse([], []);
+    }
+
     private async Task<CandidateAvailabilityResponse> PostAsync(
         HttpRequestMessage message,
         CancellationToken cancellationToken)

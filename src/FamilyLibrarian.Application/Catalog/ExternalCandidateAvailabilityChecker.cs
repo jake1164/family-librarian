@@ -35,12 +35,14 @@ public sealed class ExternalCandidateAvailabilityChecker(
         BookIdentity identity, RequestMediaType mediaType, CancellationToken cancellationToken)
     {
         var found = new List<FulfillmentOption>();
-        await foreach (var update in FindUpdatesAsync(identity, mediaType, cancellationToken))
+        var unanswered = false;
+        await foreach (var update in FindEachProviderAsync(identity, mediaType, cancellationToken))
         {
+            unanswered |= update is UnansweredSourceOptions;
             found.AddRange(update);
         }
 
-        return found;
+        return unanswered ? new UnansweredSourceOptions(found) : found;
     }
 
     /// <summary>
@@ -49,6 +51,20 @@ public sealed class ExternalCandidateAvailabilityChecker(
     /// waiting for another registered source.
     /// </summary>
     public async IAsyncEnumerable<IReadOnlyList<FulfillmentOption>> FindUpdatesAsync(
+        BookIdentity identity,
+        RequestMediaType mediaType,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var options in FindEachProviderAsync(identity, mediaType, cancellationToken))
+        {
+            if (options.Count > 0)
+            {
+                yield return options;
+            }
+        }
+    }
+
+    private async IAsyncEnumerable<IReadOnlyList<FulfillmentOption>> FindEachProviderAsync(
         BookIdentity identity,
         RequestMediaType mediaType,
         [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -68,11 +84,7 @@ public sealed class ExternalCandidateAvailabilityChecker(
         {
             var completed = await Task.WhenAny(pending);
             pending.Remove(completed);
-            var options = await completed;
-            if (options.Count > 0)
-            {
-                yield return options;
-            }
+            yield return await completed;
         }
     }
 
@@ -97,11 +109,11 @@ public sealed class ExternalCandidateAvailabilityChecker(
         }
         catch (HttpRequestException)
         {
-            return [];
+            return new UnansweredSourceOptions([]);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return [];
+            return new UnansweredSourceOptions([]);
         }
     }
 
@@ -138,7 +150,8 @@ public sealed class ExternalCandidateAvailabilityChecker(
     {
         // No variant is the base search, exactly as before variants existed. A variant is the one search that found a
         // candidate, re-run to re-derive it; one the current catalog data no longer plans yields nothing.
-        var search = variant is null || variant.IsBase
+        // A copy remembered as found by a per-ISBN search: the base search now carries that ISBN.
+        var search = variant is null || variant.IsBase || variant.Kind == Acquisition.SearchVariantKind.Isbn
             ? Acquisition.SearchVariantPlanner.BaseVariant(identity)
             : variant.Kind == Acquisition.SearchVariantKind.AiSuggestion
                 ? Acquisition.SearchGuidanceVariants.Restore(identity, variant)

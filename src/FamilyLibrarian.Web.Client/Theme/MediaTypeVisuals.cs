@@ -281,7 +281,7 @@ public static class MediaTypeVisuals
         // Moving on to the next copy is the system working, not a failure.
         // A book no source has yet is waiting, not failed.
         "AcquisitionRetrying" or "AwaitingSource" => Color.Info,
-        "AwaitingApproval" or "SecurityReviewRequired" or "IdentityReviewRequired" or "AwaitingProviderAction" or "AcquisitionPaused" or "NoAcceptableCopy" or "AcquisitionQuestionOpen" or "ApprovedHeldAction" => Color.Warning,
+        "AwaitingApproval" or "ApprovalPaused" or "SecurityReviewRequired" or "IdentityReviewRequired" or "AwaitingProviderAction" or "AcquisitionPaused" or "NoAcceptableCopy" or "AcquisitionQuestionOpen" or "ApprovedHeldAction" => Color.Warning,
         "Available" => Color.Success,
         _ => Color.Info
     };
@@ -331,6 +331,14 @@ public static class MediaTypeVisuals
         "StoreOffer" or "ExternalAction" => Color.Default,
         _ => Color.Default
     };
+
+    /// <summary>Whether a source marked a copy that needs approval as downloadable when it was searched.</summary>
+    public static string DownloadLabel(bool downloadable) => downloadable ? "Downloadable" : "Not downloadable yet";
+
+    public static Color DownloadColor(bool downloadable) => downloadable ? Color.Success : Color.Info;
+
+    public static string DownloadIcon(bool downloadable) =>
+        downloadable ? Icons.Material.Filled.ArrowDownward : Icons.Material.Filled.HourglassEmpty;
 
     /// <summary>"Free" is claimed only for a public-domain copy; any other obtainable copy is described neutrally.</summary>
     public static string OptionKindLabel(string optionKind, bool isPublicDomain) => optionKind switch

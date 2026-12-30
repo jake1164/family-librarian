@@ -87,9 +87,24 @@
         @if (ShowRequestActions)
         {
             <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
-                <MudButton Variant="Variant.Text" Size="Size.Small" Class="library-copy-wrong"
-                           OnClick="@(() => OnWrongCopy.InvokeAsync())">
-                    Wrong book, or need a different version?
+                @if (DeliveredForOthers.Count == 0)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Class="library-copy-wrong"
+                               OnClick="@(() => OnWrongCopy.InvokeAsync())">
+                        Wrong book?
+                    </MudButton>
+                }
+                @* Somebody else's copy is fixed on their request; a report made here would be in the administrator's name. *@
+                @foreach (var copy in DeliveredForOthers)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Class="library-copy-others"
+                               Href="@($"admin/requests/{copy.RequestId}")">
+                        Wrong @copy.MediaType.ToLowerInvariant()? Open the request that received it
+                    </MudButton>
+                }
+                <MudButton Variant="Variant.Text" Size="Size.Small" Class="library-copy-version"
+                           OnClick="@(() => OnDifferentVersion.InvokeAsync())">
+                    Need a different version?
                 </MudButton>
                 @if (MissingFormat is { } missing)
                 {
@@ -134,5 +149,9 @@
     [Parameter] public string? MissingFormat { get; set; }
 
     [Parameter] public EventCallback OnWrongCopy { get; set; }
+    [Parameter] public EventCallback OnDifferentVersion { get; set; }
+
+    /// <summary>For an administrator: copies here that were delivered to somebody else's request.</summary>
+    [Parameter] public IReadOnlyList<FamilyLibrarian.Contracts.Requests.DeliveredForOthersResponse> DeliveredForOthers { get; set; } = [];
     [Parameter] public EventCallback OnRequestMissingFormat { get; set; }
 }

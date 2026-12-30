@@ -39,6 +39,12 @@ public sealed class WorkLookup(AppDbContext database) : IWorkLookup
             .Where(title => AlternateWorkTitles.IsUsable(title, authorNames))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+        var language = firstEdition?.Language ?? "en";
+        var sameLanguageTitles = alternateTitles
+            .Where(title => work.Editions.Any(edition =>
+                string.Equals(edition.Title?.Trim(), title, StringComparison.Ordinal) &&
+                string.Equals(edition.Language, language, StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
 
         return new WorkSummary(
             work.Id,
@@ -53,6 +59,7 @@ public sealed class WorkLookup(AppDbContext database) : IWorkLookup
             alternateTitles,
             work.FirstPublicationDate,
             work.CatalogPageCount,
-            work.CatalogAudioDurationSeconds);
+            work.CatalogAudioDurationSeconds,
+            sameLanguageTitles);
     }
 }

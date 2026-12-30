@@ -30,7 +30,7 @@ public sealed class ProviderAttemptTests
             ProviderAttemptOutcome.Failed,
             "The automatic provider could not be reached; it will be tried again automatically.",
             DateTimeOffset.UtcNow,
-            nextEligibleCheckAtUtc: null);
+            nextEligibleCheckAtUtc: null).AsSourceFailure();
 
         Assert.AreEqual(ProviderAttemptIssueKind.Operational, attempt.IssueKind);
     }

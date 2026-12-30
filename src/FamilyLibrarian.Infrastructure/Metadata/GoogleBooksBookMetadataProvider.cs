@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Serialization;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Catalog.Discovery;
+using FamilyLibrarian.Application.Matching;
 using FamilyLibrarian.Domain.Catalog;
 using Microsoft.Extensions.Options;
 
@@ -105,7 +106,7 @@ public sealed partial class GoogleBooksBookMetadataProvider(
             Id,
             DisplayName,
             externalId!,
-            title!,
+            PackagedTitle.Clean(title!),
             authors,
             GetDescription(volume.VolumeInfo?.Description),
             GetCoverUrl(volume.VolumeInfo?.ImageLinks),

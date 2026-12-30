@@ -83,6 +83,12 @@ public sealed class LibraryUpgradeStore(AppDbContext database) : ILibraryUpgrade
         return new DeliveredCopy(copy.RequestId, copy.FormatId, copy.Id, job?.ProviderId, job?.CandidateReference, job?.CandidateFingerprint);
     }
 
+    public Task<bool> WasWrongCopyRemovedSinceAsync(
+        Guid workId, RequestMediaType mediaType, DateTimeOffset sinceUtc, CancellationToken cancellationToken) =>
+        database.MediaAssets.AsNoTracking().AnyAsync(asset =>
+            asset.WorkId == workId && asset.MediaType == mediaType && asset.StorageState == MediaAssetStorageState.Destroyed &&
+            asset.RuledOutAtUtc >= sinceUtc, cancellationToken);
+
     public Task MarkScannedAsync(Guid requestFormatId, DateTimeOffset atUtc, CancellationToken cancellationToken) =>
         database.RequestFormats.Where(format => format.Id == requestFormatId)
             .ExecuteUpdateAsync(set => set.SetProperty(format => format.UpgradeScannedAtUtc, atUtc), cancellationToken);

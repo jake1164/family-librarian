@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -155,6 +156,45 @@ public sealed class ExternalProviderAccountContractTests
         Assert.IsNull(account.Facts!.ObligationsObservedAtUtc);
         Assert.AreEqual(20, account.Facts.ObligationLimit);
         Assert.IsNotNull(account.Facts.OpenObligations);
+    }
+
+    [TestMethod]
+    [DataRow("203.0.113.9", "203.0.113.9")]
+    [DataRow("2001:db8::9", "2001:db8::9")]
+    [DataRow("192.168.1.9", null)]
+    [DataRow("10.0.0.9", null)]
+    [DataRow("172.20.0.9", null)]
+    [DataRow("100.64.0.9", null)]
+    [DataRow("169.254.0.9", null)]
+    [DataRow("127.0.0.1", null)]
+    [DataRow("224.0.0.1", null)]
+    [DataRow("0.0.0.0", null)]
+    [DataRow("fd00::9", null)]
+    [DataRow("fe80::9", null)]
+    [DataRow("::ffff:203.0.113.9", null)]
+    [DataRow("1", null)]
+    [DataRow("203.0.113.0/24", null)]
+    [DataRow("home.example.test", null)]
+    public async Task OnlyOnePublicAddressInItsUsualFormIsReadAsHome(string sent, string? expected)
+    {
+        var account = (await ReadAsync(Edit(account => account["facts"]!["homeAddress"] = sent))).Accounts.Single();
+
+        Assert.AreEqual(expected, account.Facts!.HomeAddress);
+    }
+
+    [TestMethod]
+    [DataRow("""{"active":true,"until":"2027-01-31T00:00:00Z"}""", true, "2027-01-31T00:00:00.0000000+00:00")]
+    [DataRow("""{"active":false,"until":"not a time"}""", false, null)]
+    [DataRow("""{"active":"yes","until":"2027-01-31T00:00:00Z"}""", null, null)]
+    [DataRow("""{"until":"2027-01-31T00:00:00Z"}""", null, null)]
+    [DataRow("true", null, null)]
+    public async Task VipStandingIsReadOnlyWithAYesOrNo(string sent, bool? active, string? until)
+    {
+        var account = (await ReadAsync(Edit(account => account["facts"]!["vip"] = JsonNode.Parse(sent))))
+            .Accounts.Single();
+
+        Assert.AreEqual(active, account.Facts!.Vip?.Active);
+        Assert.AreEqual(until, account.Facts.Vip?.UntilUtc?.ToString("O", CultureInfo.InvariantCulture));
     }
 
     [TestMethod]

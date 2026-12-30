@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- Release version. The Dockerfile overrides it from the git tag (APP_VERSION). -->
-    <Version>1.0.0-alpha.7.11</Version>
+    <Version>1.0.0-alpha.7.15</Version>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>15.0</LangVersion>
     <Nullable>enable</Nullable>

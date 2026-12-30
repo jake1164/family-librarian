@@ -29,7 +29,8 @@ internal static class VariantScenario
         WebTestFixture fixture, VariantSearchProviderClient client, string providerId, int passes = 1, string? directResultId = null,
         Func<FamilyLibrarianAppFactory, BookRequestResponse, int, Task>? beforePass = null,
         Func<FamilyLibrarianAppFactory, HttpClient, BookRequestResponse, Task>? afterwards = null,
-        string? providerConfidence = null, Action<IServiceCollection>? configureServices = null)
+        string? providerConfidence = null, Action<IServiceCollection>? configureServices = null,
+        TimeSpan? searchTimeLimit = null)
     {
         await using var factory = new FamilyLibrarianAppFactory(
             fixture.ConnectionString,
@@ -100,8 +101,9 @@ internal static class VariantScenario
         {
             if (beforePass is not null) await beforePass(factory, request, pass);
             await using var scope = factory.Services.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<ExternalProviderRecheckService>()
-                .ProcessDueAsync(CancellationToken.None);
+            var recheck = scope.ServiceProvider.GetRequiredService<ExternalProviderRecheckService>();
+            if (searchTimeLimit is { } limit) recheck.SearchTimeLimit = limit;
+            await recheck.ProcessDueAsync(CancellationToken.None);
         }
 
         var attempts = await admin.GetFromJsonAsync<ProviderAttemptResponse[]>(
@@ -142,9 +144,41 @@ public sealed class ExternalProviderSeriesVariantFindsTheBookEndpointTests
 
         Assert.AreEqual("Submitted", outcome.Attempts.Single().Outcome);
         Assert.AreEqual("series-hit", client.SubmittedCandidates.Single());
-        // Three searches find it (base, other ISBN, series + position; the strong result ends the list before the author
-        // spellings), then acquiring re-derives it by re-running exactly the series search: four searches in all.
-        CollectionAssert.AreEqual(new List<string> { "The Hobbit", "The Hobbit", "Middle-earth 0", "Middle-earth 0" }, client.SearchedTitles);
+        // Two searches find it (base, series + position; the strong result ends the list before the author spellings),
+        // then acquiring re-derives it by re-running exactly the series search: three searches in all.
+        CollectionAssert.AreEqual(new List<string> { "The Hobbit", "Middle-earth 0", "Middle-earth 0" }, client.SearchedTitles);
+    }
+}
+
+[TestClass]
+public sealed class ExternalProviderSlowSearchVariantsEndpointTests
+{
+    private static WebTestFixture? _fixture;
+
+    [ClassInitialize]
+    public static async Task InitializeAsync(TestContext testContext)
+    {
+        ArgumentNullException.ThrowIfNull(testContext);
+        _fixture = await WebTestFixture.CreateAsync();
+    }
+
+    [ClassCleanup]
+    public static async Task CleanupAsync()
+    {
+        if (_fixture is not null) await _fixture.DisposeAsync();
+    }
+
+    [TestMethod]
+    public async Task EverySearchGetsTheWholeTimeLimitSoSlowEarlierOnesDoNotCutOffLaterOnes()
+    {
+        // Three searches of 1.2 seconds each take longer together than the 3 second limit for one.
+        var client = new VariantSearchProviderClient(_ => []) { SearchDelay = TimeSpan.FromSeconds(1.2) };
+
+        var outcome = await VariantScenario.RunAsync(
+            WebTestFixture.Require(_fixture), client, "variant-slow-source", searchTimeLimit: TimeSpan.FromSeconds(3));
+
+        Assert.HasCount(3, client.SearchedTitles);
+        Assert.AreEqual("NoMatch", outcome.Attempts.Single().Outcome);
     }
 }
 
@@ -329,8 +363,8 @@ public sealed class ExternalProviderVariantFallbackWalkEndpointTests
 
         Assert.AreEqual(ManualImportOutcome.AcquisitionInProgress, outcome.Direct!.Outcome, outcome.Direct.Error);
         Assert.AreEqual("series-hit", client.SubmittedCandidates.Single());
-        // Base, other ISBN, then the series search that finds it: the walk stops at the first hit.
-        CollectionAssert.AreEqual(new List<string> { "The Hobbit", "The Hobbit", "Middle-earth 0" }, client.SearchedTitles);
+        // Base, then the series search that finds it: the walk stops at the first hit.
+        CollectionAssert.AreEqual(new List<string> { "The Hobbit", "Middle-earth 0" }, client.SearchedTitles);
     }
 }
 
@@ -364,9 +398,9 @@ public sealed class ExternalProviderVariantNotFoundAnywhereEndpointTests
         Assert.AreEqual(ManualImportOutcome.Invalid, outcome.Direct!.Outcome);
         Assert.AreEqual("The provider did not return this copy in its latest results. Search again and choose a current result.", outcome.Direct.Error);
         Assert.IsEmpty(client.SubmittedCandidates);
-        // Base, other ISBN, series + position, then the one author spelling this work plans ("Tolkien, J. R. R.").
+        // Base, series + position, then the one author spelling this work plans ("Tolkien, J. R. R.").
         CollectionAssert.AreEqual(
-            new List<string> { "The Hobbit", "The Hobbit", "Middle-earth 0", "The Hobbit" }, client.SearchedTitles);
+            new List<string> { "The Hobbit", "Middle-earth 0", "The Hobbit" }, client.SearchedTitles);
     }
 }
 
@@ -380,7 +414,16 @@ internal sealed class VariantSearchProviderClient(
     /// <summary>What the manifest declares. A scenario with any lets this source be searched for supervised copies.</summary>
     public IReadOnlyList<string> Features { get; set; } = [];
 
+    /// <summary>Served when the manifest declares account information.</summary>
+    public ProviderAccountList Accounts { get; set; } = new([], 0, true);
+
+    public Task<ProviderAccountList> GetAccountsAsync(string baseUrl, string? apiKey, CancellationToken cancellationToken) =>
+        Task.FromResult(Accounts);
+
     public List<string> SubmittedCandidates { get; } = [];
+
+    /// <summary>How long this source takes to answer a search.</summary>
+    public TimeSpan SearchDelay { get; set; }
 
     public static ExternalProviderCandidate Hobbit(
         string reference, bool withAuthor, string language = "en", IReadOnlyList<BookIdentifier>? echoIdentifiers = null) =>
@@ -412,20 +455,22 @@ internal sealed class VariantSearchProviderClient(
         Task.FromResult(new ExternalProviderHealth(
             ProviderHealthStatus.Healthy, ProviderOperationalStatus.Available, ProviderOperationalStatus.Available));
 
-    public Task<IReadOnlyList<ExternalProviderCandidate>> SearchAsync(
+    public async Task<IReadOnlyList<ExternalProviderCandidate>> SearchAsync(
         string baseUrl, string? apiKey, ExternalProviderSearchRequest request, CancellationToken cancellationToken)
     {
         if (request.MediaType != RequestMediaType.Ebook)
         {
-            return Task.FromResult<IReadOnlyList<ExternalProviderCandidate>>([]);
+            return [];
         }
+
+        await Task.Delay(SearchDelay, cancellationToken);
 
         lock (_gate)
         {
             SearchedTitles.Add(request.Work.Title);
         }
 
-        return Task.FromResult(search(request));
+        return search(request);
     }
 
     public Task<ExternalProviderArtifact> AcquireAsync(

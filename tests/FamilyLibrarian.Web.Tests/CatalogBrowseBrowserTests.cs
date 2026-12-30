@@ -173,9 +173,9 @@ public sealed class CatalogBrowseBrowserTests
         await Assertions.Expect(page.GetByText("Ask for this book")).ToHaveCountAsync(0);
         await ScreenshotAsync(page, "library-book");
 
-        await page.GetByRole(AriaRole.Button, new() { Name = "Wrong book, or need a different version?" }).ClickAsync();
-        await Assertions.Expect(page.GetByText("Ask for a different copy")).ToBeVisibleAsync();
-        await Assertions.Expect(page.GetByLabel("Describe the version needed")).ToBeVisibleAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "Wrong book?" }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Report a wrong copy")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByLabel("What's wrong?")).ToBeVisibleAsync();
         await ScreenshotAsync(page, "library-wrong-copy");
 
         await page.GetByRole(AriaRole.Button, new() { Name = "Never mind", Exact = true }).ClickAsync();
@@ -996,7 +996,7 @@ public sealed class CatalogBrowseBrowserTests
         // Editions are reference detail, opened on request; the comment and version choice likewise.
         await Assertions.Expect(page.GetByText("Known editions")).ToHaveCountAsync(0);
         await Assertions.Expect(page.GetByLabel("Anything we should know?")).ToHaveCountAsync(0);
-        await Assertions.Expect(page.GetByText("Which version do you need?")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.GetByLabel("What version do you need?")).ToHaveCountAsync(0);
         await page.GetByRole(AriaRole.Button, new() { Name = "2 known editions" }).ClickAsync();
         await Assertions.Expect(page.GetByRole(AriaRole.Dialog)).ToContainTextAsync("ISBN 9782222222222");
         await page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }).ClickAsync();
@@ -1005,7 +1005,7 @@ public sealed class CatalogBrowseBrowserTests
         await page.GetByRole(AriaRole.Button, new() { Name = "Add a comment" }).ClickAsync();
         await Assertions.Expect(page.GetByLabel("Anything we should know?")).ToBeVisibleAsync();
         await page.GetByRole(AriaRole.Button, new() { Name = "Advanced options" }).ClickAsync();
-        await Assertions.Expect(page.GetByText("Which version do you need?").First).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByLabel("What version do you need?").First).ToBeVisibleAsync();
         await ScreenshotAsync(page, "book-page-extras");
         await Assertions.Expect(page.GetByText("Second Source", new() { Exact = true })).ToBeVisibleAsync();
         // The explicit actions live beside, not inside, the navigation links.

@@ -213,7 +213,8 @@ public sealed class DirectAcquisitionService(
             }
             catch (HttpRequestException exception)
             {
-                return ManualImportResult.Invalid($"The file could not be fetched: {exception.Message}");
+                return ManualImportResult.Invalid($"The file could not be fetched: {exception.Message}")
+                    with { SourceFailed = true };
             }
             catch (InvalidOperationException exception)
             {
@@ -310,7 +311,7 @@ public sealed class DirectAcquisitionService(
         var identity = new BookIdentity(
             work?.Title ?? string.Empty, work?.PrimaryAuthor, work?.Isbn13s ?? [],
             work?.Authors, work?.Series, work?.Language, work?.PublicationYear, work?.Publisher,
-            work?.AlternateTitles);
+            work?.AlternateTitles, work?.SameLanguageTitles);
         // Re-derivation must see the same ruled-out set the caller saw, or it
         // reaches a different conclusion than the decision it is carrying out.
         // Exactly one candidate keeps the confirmed strict basis that permits
@@ -369,7 +370,8 @@ public sealed class DirectAcquisitionService(
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
-            return ManualImportResult.Invalid($"The provider could not be reached: {exception.Message}");
+            return ManualImportResult.Invalid($"The provider could not be reached: {exception.Message}")
+                with { SourceFailed = true };
         }
 
         if (externalOption is null)

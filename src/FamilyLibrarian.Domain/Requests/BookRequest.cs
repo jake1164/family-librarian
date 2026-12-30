@@ -630,7 +630,8 @@ public sealed class BookRequest
     public void ReopenForReplacement(IReadOnlyCollection<Guid> requestFormatIds, Guid actorUserId, string reason, DateTimeOffset atUtc)
     {
         ArgumentNullException.ThrowIfNull(requestFormatIds);
-        if (Status != RequestStatus.Available || RequiresManualFulfillment)
+        // A request still waiting on its other format can have a delivered one that turns out wrong.
+        if (RequiresManualFulfillment || !(Status == RequestStatus.Available || IsActive))
             throw new InvalidOperationException("Only a delivered request can be reopened for a replacement.");
         var formats = requestFormatIds.Distinct().Select(id => _formats.SingleOrDefault(format => format.Id == id)
             ?? throw new ArgumentException("The format does not belong to this request.", nameof(requestFormatIds))).ToArray();
@@ -639,10 +640,15 @@ public sealed class BookRequest
         var note = CleanNote(reason, MaxReasonLength, nameof(reason));
         foreach (var format in formats) format.SetStatus(RequestFormatStatus.Requested, atUtc);
         var from = Status;
-        Status = RequestStatus.PendingAcquisition;
-        StatusChangedAtUtc = atUtc;
+        if (from == RequestStatus.Available)
+        {
+            Status = RequestStatus.PendingAcquisition;
+            StatusChangedAtUtc = atUtc;
+        }
+
         UpdatedAtUtc = atUtc;
-        _statusHistory.Add(new RequestStatusHistory(Id, from, RequestStatus.PendingAcquisition, actorUserId, note, atUtc));
+        // Where the status does not change, this is a remark in the history rather than a change of state.
+        _statusHistory.Add(new RequestStatusHistory(Id, from, Status, actorUserId, note, atUtc, isNote: from == Status));
     }
 
     /// <summary>
@@ -673,6 +679,19 @@ public sealed class BookRequest
 
         TransitionTo(RequestStatus.Available, actorUserId: null, "Available in the family library.", atUtc);
         return true;
+    }
+
+    /// <summary>
+    /// Makes every source due again for a waiting request, because what is searched for has changed. A request that is
+    /// not waiting, or that has a question open, is left alone.
+    /// </summary>
+    public void SearchAgain(DateTimeOffset atUtc)
+    {
+        if (Status == RequestStatus.PendingAcquisition && QuestionKind is null)
+        {
+            StatusChangedAtUtc = atUtc;
+            UpdatedAtUtc = atUtc;
+        }
     }
 
     public void SetAdminNote(string? adminNote, DateTimeOffset atUtc)

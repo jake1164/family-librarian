@@ -12,6 +12,7 @@
 @inject FamilyLibrarian.Web.Client.Accounts.DefaultRequestFormatApiClient DefaultFormats
 @inject FollowApiClient Follows
 @inject CatalogBrowseApiClient Browse
+@inject AdminRequestsApiClient AdminRequests
 
 <PageTitle>@(book?.Title ?? "Book") · Family Librarian</PageTitle>
 
@@ -232,6 +233,8 @@
                                       ShowRequestActions="@(!requestFormOpened && createdRequest is null && (EbookOffered || AudiobookOffered))"
                                       MissingFormat="@MissingFormat"
                                       OnWrongCopy="OpenReplacementForm"
+                                      DeliveredForOthers="@deliveredForOthers"
+                                      OnDifferentVersion="OpenVersionForm"
                                       OnRequestMissingFormat="OpenMissingFormatForm" />
                 }
                 @if (ShowRequestForm)
@@ -304,6 +307,11 @@
     private CandidateAvailabilityResponse? libraryCopies;
     private bool requestFormOpened;
     private bool replacingCopy;
+
+    [CascadingParameter] private Task<AuthenticationState>? Authentication { get; set; }
+
+    // For administrators: copies of this book that were delivered to somebody else's request.
+    private IReadOnlyList<DeliveredForOthersResponse> deliveredForOthers = [];
 
     private bool EbookOwned => LibraryCopy.Find(libraryCopies?.Ebook) is not null;
     private bool AudiobookOwned => LibraryCopy.Find(libraryCopies?.Audiobook) is not null;
@@ -396,10 +404,14 @@
     {
             <MudPaper Class="pa-4" Elevation="1">
                 <MudStack Spacing="3">
-                    <MudText Typo="Typo.h6">@(replacingCopy ? "Ask for a different copy" : "Ask for this book")</MudText>
+                    <MudText Typo="Typo.h6">@(!replacingCopy ? "Ask for this book" : versionKind == VersionKinds.WrongCopy ? "Report a wrong copy" : "Ask for a different version")</MudText>
                     @if (replacingCopy)
                     {
-                        <MudText Typo="Typo.body2">Tell us what is wrong or what you need. A librarian reviews it before anything is fetched.</MudText>
+                        <MudText Typo="Typo.body2">
+                            @(versionKind == VersionKinds.WrongCopy
+                                ? "A librarian reviews it. If they agree, this copy is removed and the book is looked for again."
+                                : "A librarian reviews it before anything is fetched.")
+                        </MudText>
                     }
 
                     @if (createdRequest is not null)
@@ -557,7 +569,7 @@
                                        Color="Color.Primary"
                                        OnClick="SubmitAsync"
                                        Disabled="@(isSubmitting || !HasFormatSelected)">
-                                @(isSubmitting ? "Sending…" : !string.IsNullOrWhiteSpace(versionKind) ? "Send version request for review" : "Request this book")
+                                @(isSubmitting ? "Sending…" : versionKind == VersionKinds.WrongCopy ? "Send report" : IsVersionRequest ? "Send version request for review" : "Request this book")
                             </MudButton>
                             @if (InLibrary)
                             {
@@ -573,10 +585,16 @@
     {
         requestFormOpened = true;
         replacingCopy = true;
-        versionKind = "Replacement";
+        versionKind = VersionKinds.WrongCopy;
         versionDetails = null;
         wantsEbook = EbookOwned && EbookOffered;
         wantsAudiobook = !wantsEbook && AudiobookOwned && AudiobookOffered;
+    }
+
+    private void OpenVersionForm()
+    {
+        OpenReplacementForm();
+        versionKind = VersionKinds.SpecificVersion;
     }
 
     private void OpenMissingFormatForm()
@@ -662,6 +680,7 @@
         sentAttemptIds = [];
         availability = null;
         libraryCopies = null;
+        deliveredForOthers = [];
         requestFormOpened = false;
         replacingCopy = false;
 
@@ -739,6 +758,22 @@
         _ = LoadAvailabilityAsync(candidate, availabilityLoadCancellation.Token);
     }
 
+    private async Task<IReadOnlyList<DeliveredForOthersResponse>> FindDeliveredForOthersAsync(
+        CatalogBookCandidateResponse candidate, CancellationToken cancellationToken)
+    {
+        if (Authentication is null || !(await Authentication).User.IsInRole("Admin")) return [];
+        try
+        {
+            // The same lookup a report from this page would use, so both mean the same book.
+            var work = await Catalog.ResolveCandidateAsync(candidate.ProviderId, candidate.ExternalId, cancellationToken);
+            return await AdminRequests.GetDeliveredForOthersAsync(work.Id, cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            return [];
+        }
+    }
+
     private async Task LoadAvailabilityAsync(CatalogBookCandidateResponse candidate, CancellationToken cancellationToken)
     {
         try
@@ -754,11 +789,14 @@
             }
 
             var inLibrary = LibraryCopy.Any(copies);
+            // Read before the library panel is shown, so it never first offers the administrator's own report.
+            var others = inLibrary ? await FindDeliveredForOthersAsync(candidate, cancellationToken) : [];
             await InvokeAsync(() =>
             {
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     libraryCopies = copies;
+                    deliveredForOthers = others;
                     availability = inLibrary ? copies : null;
                     StateHasChanged();
                 }

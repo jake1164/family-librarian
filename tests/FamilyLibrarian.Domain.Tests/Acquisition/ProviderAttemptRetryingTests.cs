@@ -28,9 +28,17 @@ public sealed class ProviderAttemptRetryingTests
     }
 
     [TestMethod]
-    public void ARealFailureIsStillAnOperationalIssue()
+    public void ASourceFailureIsAnOperationalIssue()
     {
-        Assert.AreEqual(ProviderAttemptIssueKind.Operational, Attempt(ProviderAttemptOutcome.Failed).IssueKind);
+        Assert.AreEqual(ProviderAttemptIssueKind.Operational,
+            Attempt(ProviderAttemptOutcome.Failed).AsSourceFailure().IssueKind);
+    }
+
+    [TestMethod]
+    public void AFailureOfOneRequestIsNotASourceIssue()
+    {
+        Assert.IsNull(Attempt(ProviderAttemptOutcome.Failed,
+            "3 automatically acquired copies failed their post-download checks.").IssueKind);
     }
 
     [TestMethod]
