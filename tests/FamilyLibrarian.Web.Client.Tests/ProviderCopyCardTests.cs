@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using AngleSharp.Dom;
 using Bunit;
 using FamilyLibrarian.Contracts.Acquisition;

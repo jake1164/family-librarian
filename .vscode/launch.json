@@ -8,7 +8,7 @@
       "type": "coreclr",
       "request": "launch",
       "preLaunchTask": "dev: prepare",
-      "program": "${workspaceFolder}/src/FamilyLibrarian.Web/bin/Debug/net10.0/FamilyLibrarian.Web.dll",
+      "program": "${workspaceFolder}/src/FamilyLibrarian.Web/bin/Debug/net11.0/FamilyLibrarian.Web.dll",
       "cwd": "${workspaceFolder}/src/FamilyLibrarian.Web",
       "envFile": "${workspaceFolder}/.env",
       "env": {
@@ -41,7 +41,7 @@
       "type": "coreclr",
       "request": "launch",
       "preLaunchTask": "dev-db: up",
-      "program": "${workspaceFolder}/src/FamilyLibrarian.Web/bin/Debug/net10.0/FamilyLibrarian.Web.dll",
+      "program": "${workspaceFolder}/src/FamilyLibrarian.Web/bin/Debug/net11.0/FamilyLibrarian.Web.dll",
       "args": ["--migrate"],
       "cwd": "${workspaceFolder}/src/FamilyLibrarian.Web",
       "envFile": "${workspaceFolder}/.env",

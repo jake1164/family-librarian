@@ -329,7 +329,6 @@ else
     private void MessagingChanged(FamilyLibrarian.Contracts.Communications.MatrixLinkStatusResponse status)
     {
         messagingConnected = status.IsVerified;
-        StateHasChanged();
     }
 
     private async Task SaveKindleAsync()

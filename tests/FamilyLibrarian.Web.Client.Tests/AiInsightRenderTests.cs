@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.ModelGateway;
 using FamilyLibrarian.Web.Client.Authentication;
 using FamilyLibrarian.Web.Client.ModelGateway;

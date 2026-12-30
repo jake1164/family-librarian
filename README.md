@@ -19,7 +19,7 @@ These documents are intended to be living specifications and should be updated a
 
 ## Development startup
 
-Family Librarian targets .NET 10/C# 14 and runs locally through Docker Compose.
+Family Librarian targets .NET 11/C# 15 and runs locally through Docker Compose.
 
 ```bash
 cp .env.example .env
@@ -227,7 +227,9 @@ Administrators also get:
   files, including completed scans and deleted-file records. The shared
   SignalR connection delivers admin-only scan updates as they happen; the page shows start,
   completion, and individual check timestamps and reloads after reconnecting.
-  Retry, identity review, and deletion actions remain available where appropriate.
+  Administrators can download a clean ebook held for identity review and inspect
+  it on their device before deciding. Retry, review, and deletion actions appear
+  where appropriate.
   Confirmed malware bytes are deleted automatically; clean, matching EPUB imports
   proceed automatically;
 - **Publishing settings**, for configuring CWA and Audiobookshelf; and
@@ -345,7 +347,7 @@ Server-side and Docker-container debugging continue to work from WSL.
 
 ## Tests
 
-Tests use MSTest (pinned in `global.json`) with .NET 10's Microsoft Testing Platform.
+Tests use MSTest (pinned in `global.json`) with .NET 11's Microsoft Testing Platform.
 For routine development, run the fast lane, which needs no PostgreSQL or Docker:
 
 ```bash
@@ -390,7 +392,7 @@ Compose deployment. After building the test project, install Chromium once using
 the Playwright script copied to its output directory:
 
 ```bash
-pwsh tests/FamilyLibrarian.Web.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
+pwsh tests/FamilyLibrarian.Web.Tests/bin/Debug/net11.0/playwright.ps1 install chromium
 ```
 
 Start `docker compose up --build` with a bootstrap administrator, then provide

@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Contracts.Authentication;
 using FamilyLibrarian.Contracts.Catalog;

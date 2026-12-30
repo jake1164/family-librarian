@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using FamilyLibrarian.Application.ModelGateway;
 using FamilyLibrarian.Contracts.ModelGateway;
 using FamilyLibrarian.Domain.ModelGateway;

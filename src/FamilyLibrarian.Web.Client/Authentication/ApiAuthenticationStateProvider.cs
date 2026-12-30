@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Security.Claims;
 using FamilyLibrarian.Contracts.Authentication;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -31,7 +30,9 @@ public sealed class ApiAuthenticationStateProvider(HttpClient httpClient) : Auth
             return false;
         }
 
+#pragma warning disable BL0013 // This provider raises the change notification itself, so there is no subscriber to be stale.
         NotifyAuthenticationStateChanged(GetAuthenticationStateAsync());
+#pragma warning restore BL0013
         return true;
     }
 

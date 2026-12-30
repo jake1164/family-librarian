@@ -49,7 +49,7 @@ public static class ProviderText
             }
             else if (Rune.GetUnicodeCategory(rune) != System.Globalization.UnicodeCategory.Format)
             {
-                line.Append(rune.ToString());
+                line.Append(rune);
             }
         }
 

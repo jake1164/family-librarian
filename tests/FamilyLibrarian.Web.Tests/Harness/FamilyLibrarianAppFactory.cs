@@ -84,8 +84,8 @@ internal sealed class FamilyLibrarianAppFactory(
     {
         ArgumentNullException.ThrowIfNull(builder);
 
-        // Not "Development": that branch calls UseWebAssemblyDebugging, which wants
-        // a debugging proxy no test needs.
+        // Not "Development": that switches on development-only behaviour in Program.cs
+        // that no test wants.
         builder.UseEnvironment("Testing");
         builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(HostSettings()));
         return base.CreateHost(builder);

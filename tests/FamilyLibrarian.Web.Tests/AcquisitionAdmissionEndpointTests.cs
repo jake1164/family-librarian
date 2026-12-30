@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Contracts.Requests;
 using FamilyLibrarian.Domain.Requests;
@@ -234,7 +233,9 @@ public sealed class AcquisitionAdmissionEndpointTests
         }
 
         var submission = PostRequestAsync(admin, works[0]);
-        var finished = await Task.WhenAny(submission, Task.Delay(TimeSpan.FromSeconds(20))) == submission;
+        using var timeout = new CancellationTokenSource();
+        var finished = await Task.WhenAny(submission, Task.Delay(TimeSpan.FromSeconds(20), timeout.Token)) == submission;
+        await timeout.CancelAsync();
         await write.RollbackAsync();
 
         Assert.IsTrue(finished, "A request must not queue behind an unrelated catalog write.");

@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Application.Providers;
 using FamilyLibrarian.Application.ModelGateway;
@@ -742,7 +741,7 @@ public sealed class ExternalProviderJobTimeLimitEndpointTests
             Assert.AreEqual(ProviderAcquisitionJobLifecycleState.Queued, job.LifecycleState);
 
             // Age it past the queued limit and make it due.
-            await database.Database.ExecuteSqlInterpolatedAsync(
+            await database.Database.ExecuteSqlAsync(
                 $"update acquisition.provider_acquisition_jobs set created_at_utc = {DateTimeOffset.UtcNow.AddHours(-13)}, next_poll_at_utc = {DateTimeOffset.UtcNow.AddSeconds(-1)} where id = {job.Id}");
         }
 
@@ -828,7 +827,7 @@ public sealed class ExternalProviderWaitingTimeLimitEndpointTests
             var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var job = await database.ProviderAcquisitionJobs.SingleAsync(entity => entity.RequestId == request.Id);
             var longAgo = DateTimeOffset.UtcNow.AddHours(-13);
-            await database.Database.ExecuteSqlInterpolatedAsync(
+            await database.Database.ExecuteSqlAsync(
                 $"update acquisition.provider_acquisition_jobs set created_at_utc = {longAgo}, waiting_since_utc = {longAgo}, lifecycle_state = 'Waiting', next_poll_at_utc = {DateTimeOffset.UtcNow.AddSeconds(-1)} where id = {job.Id}");
         }
 
@@ -837,7 +836,7 @@ public sealed class ExternalProviderWaitingTimeLimitEndpointTests
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            await database.Database.ExecuteSqlInterpolatedAsync(
+            await database.Database.ExecuteSqlAsync(
                 $"update acquisition.provider_acquisition_jobs set next_poll_at_utc = {DateTimeOffset.UtcNow.AddSeconds(-1)} where request_id = {request.Id}");
         }
 

@@ -147,7 +147,9 @@ public sealed class LiveUpdatesClientTests
         public void SetAuthenticated(bool value)
         {
             authenticated = value;
+            #pragma warning disable BL0013 // The fake raises the notification itself, so there is no subscriber to be stale.
             NotifyAuthenticationStateChanged(GetAuthenticationStateAsync());
+            #pragma warning restore BL0013
         }
     }
 

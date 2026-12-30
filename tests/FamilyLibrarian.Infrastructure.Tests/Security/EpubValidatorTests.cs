@@ -234,6 +234,42 @@ public sealed class EpubValidatorTests
     }
 
     [TestMethod]
+    [DataRow("META-INF/container.xml")]
+    [DataRow("OEBPS/content.opf")]
+    public async Task AnEntryThatDoesNotMatchItsStoredChecksumIsRejectedRatherThanThrown(string entryName)
+    {
+        var outcome = await Validate(WithWrongChecksum(BuildValidEpubBytes(), entryName));
+
+        Assert.IsFalse(outcome.IsValid);
+        StringAssert.Contains(outcome.Message, "corrupt");
+    }
+
+    /// <summary>Changes the entry's CRC-32 in its local header and in the central directory, leaving its content readable.</summary>
+    private static byte[] WithWrongChecksum(byte[] epub, string entryName)
+    {
+        var name = Encoding.UTF8.GetBytes(entryName);
+        var changed = 0;
+        foreach (var (signature, crcOffset, nameOffset) in new[] { ("PK\u0003\u0004", 14, 30), ("PK\u0001\u0002", 16, 46) })
+        {
+            var marker = Encoding.ASCII.GetBytes(signature);
+            for (var start = 0; start + nameOffset + name.Length <= epub.Length; start++)
+            {
+                if (!epub.AsSpan(start, marker.Length).SequenceEqual(marker) ||
+                    !epub.AsSpan(start + nameOffset, name.Length).SequenceEqual(name))
+                {
+                    continue;
+                }
+
+                epub[start + crcOffset] ^= 0xFF;
+                changed++;
+            }
+        }
+
+        Assert.AreEqual(2, changed, "Both checksum copies must change for the test to mean anything.");
+        return epub;
+    }
+
+    [TestMethod]
     public async Task NoMinimumContentAmountIsRequired()
     {
         var outcome = await Validate(BuildEpubWithPackage(

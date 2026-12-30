@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using FamilyLibrarian.Application.Acquisition;
 using FamilyLibrarian.Application.Security;
 using FamilyLibrarian.Contracts.Authentication;
@@ -138,7 +137,7 @@ public sealed class AttestedOnlyBundleEndpointTests
         {
             var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var middle = set.AssetIds[1];
-            await database.Database.ExecuteSqlInterpolatedAsync(
+            await database.Database.ExecuteSqlAsync(
                 $"UPDATE acquisition.media_assets SET identity_hold_code = {"identity.hold.content_contradicted"} WHERE id = {middle}");
         }
 
@@ -171,7 +170,7 @@ public sealed class AttestedOnlyBundleEndpointTests
         {
             var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var middle = set.AssetIds[1];
-            await database.Database.ExecuteSqlInterpolatedAsync(
+            await database.Database.ExecuteSqlAsync(
                 $"UPDATE acquisition.media_assets SET storage_state = {siblingState} WHERE id = {middle}");
         }
 

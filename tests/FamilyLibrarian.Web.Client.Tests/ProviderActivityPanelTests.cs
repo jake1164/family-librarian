@@ -2,7 +2,6 @@
 #pragma warning disable CA1861
 using System.Collections.Specialized;
 using System.Net;
-using System.Net.Http.Json;
 using System.Web;
 using Bunit;
 using FamilyLibrarian.Contracts.Acquisition;

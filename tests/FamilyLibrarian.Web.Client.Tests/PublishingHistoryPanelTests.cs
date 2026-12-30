@@ -1,7 +1,6 @@
 // One-shot expected-value arrays in assertions are clearer inline than as static fields; CA1861 targets repeated calls.
 #pragma warning disable CA1861
 using System.Net;
-using System.Net.Http.Json;
 using System.Web;
 using Bunit;
 using FamilyLibrarian.Contracts.Publishing;

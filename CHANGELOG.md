@@ -16,6 +16,12 @@ Any external source can now be removed. The database is upgraded, so back it up 
   - Registering the same provider id again brings an archived source back with its history. It starts with default
     settings, switched off and without a key.
 
+### Changes
+
+- Administrators can use **Download for review** in **Security scans** to inspect an
+  ebook on their own device after it passes security checks. The ebook stays on
+  identity hold while they review it.
+
 ## [v1.0.0-alpha.7.15] — 2026-12-29
 
 Searches give slow sources more time to respond. No database upgrade.

@@ -13,7 +13,7 @@ public sealed class AcquisitionPreferenceRepository(AppDbContext database) : IAc
     public async Task EnsureAsync(RequesterAcquisitionPreference preference, CancellationToken cancellationToken)
     {
         // Two different work locks can save the same person's preference concurrently. The unique key makes retries harmless.
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO requests.requester_acquisition_preferences (id, user_id, kind, value, created_at_utc)
             VALUES ({preference.Id}, {preference.UserId}, {preference.Kind.ToString()}, {preference.Value}, {preference.CreatedAtUtc})
             ON CONFLICT (user_id, kind, value) DO NOTHING

@@ -285,7 +285,7 @@ public sealed class KindleDeliveryPersistenceTests
     private static async Task<Guid> SeedLegacyRequestAsync(AppDbContext database, DeliveryTarget target)
     {
         var workId = Guid.NewGuid();
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO catalog.works
                 (id, canonical_title, normalized_title, description, cover_url, first_publication_date,
                  publication_status, is_retired, replaced_by_id, created_at_utc, updated_at_utc)
@@ -294,23 +294,23 @@ public sealed class KindleDeliveryPersistenceTests
             """);
 
         var requestId = Guid.NewGuid();
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO requests.book_requests
                 (id, user_id, work_id, status, requester_note, admin_note, requires_manual_fulfillment,
                  version_kind, version_details, requested_at_utc, status_changed_at_utc, created_at_utc, updated_at_utc)
             VALUES ({requestId}, {target.UserId}, {workId}, 'PendingAcquisition', NULL, NULL, false,
                 NULL, NULL, {Now}, {Now}, {Now}, {Now})
             """);
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO requests.request_formats (id, request_id, media_type, status, created_at_utc, updated_at_utc)
             VALUES ({Guid.NewGuid()}, {requestId}, 'Ebook', 'Requested', {Now}, {Now})
             """);
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO requests.request_participants
                 (request_id, user_id, wants_ebook, wants_audiobook, note, delivery_target_id, joined_at_utc, withdrawn_at_utc)
             VALUES ({requestId}, {target.UserId}, true, false, NULL, {target.Id}, {Now}, NULL)
             """);
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO requests.request_status_history (id, request_id, from_status, to_status, actor_user_id, reason, occurred_at_utc)
             VALUES ({Guid.NewGuid()}, {requestId}, NULL, 'PendingAcquisition', {target.UserId}, NULL, {Now})
             """);
@@ -320,7 +320,7 @@ public sealed class KindleDeliveryPersistenceTests
 
     private static Task<int> InsertLegacyAttemptAsync(AppDbContext database, Guid id, Guid? requestId,
         DeliveryTarget target, int ordinal, DateTimeOffset atUtc, string status, bool retryable) =>
-        database.Database.ExecuteSqlInterpolatedAsync($"""
+        database.Database.ExecuteSqlAsync($"""
             INSERT INTO delivery.delivery_attempts
                 (id, request_id, user_id, delivery_target_id, provider, external_book_id, book_format,
                  convert, attempt_number, status, started_at_utc, completed_at_utc, is_retryable, created_at_utc,
@@ -354,7 +354,7 @@ public sealed class KindleDeliveryPersistenceTests
     private static async Task<DeliveryTarget> SeedLegacyTargetAsync(AppDbContext database)
     {
         var userId = Guid.NewGuid();
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO identity.users
                 ("Id", "DisplayName", "CreatedAtUtc", "LastLoginAtUtc", "UserName", "NormalizedUserName",
                  "Email", "NormalizedEmail", "EmailConfirmed", "PasswordHash", "SecurityStamp", "ConcurrencyStamp",
@@ -368,7 +368,7 @@ public sealed class KindleDeliveryPersistenceTests
 
         // Raw SQL again: the delivery target table still had is_default and no deleted_at_utc at this pin.
         var target = new DeliveryTarget(userId, DeliveryTargetProvider.CwaKindleEmail, "Kindle", "reader@kindle.com", Now);
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO delivery.delivery_targets
                 (id, user_id, provider, name, address, is_enabled, is_default, send_by_default, created_at_utc, updated_at_utc)
             VALUES ({target.Id}, {userId}, 'CwaKindleEmail', {target.Name}, {target.Address}, true, false, true, {Now}, {Now})

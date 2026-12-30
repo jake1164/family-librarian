@@ -3,8 +3,8 @@
 @if (!string.IsNullOrWhiteSpace(TargetElementId))
 {
     <MudPaper Outlined="true" Class="pa-2 task-summary-metric summary-card-link"
-              @onclick="@(() => JS.InvokeVoidAsync("familyLibrarian.scrollToElement", TargetElementId))"
-              @onkeydown="@(async e => { if (e.Key is "Enter" or " ") { await JS.InvokeVoidAsync("familyLibrarian.scrollToElement", TargetElementId); } })"
+              @onclick="@(() => ScrollToTargetAsync())"
+              @onkeydown="@(e => OnKeyDownAsync(e))"
               tabindex="0" role="button" aria-label="@($"Jump to {Label}")"
               Style="cursor:pointer;width:100%;min-height:4.5rem;">
         @MetricContent
@@ -53,4 +53,24 @@ else
     /// </summary>
     [Parameter]
     public string? TargetElementId { get; set; }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key is "Enter" or " ")
+        {
+            await ScrollToTargetAsync();
+        }
+    }
+
+    private async Task ScrollToTargetAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("familyLibrarian.scrollToElement", TargetElementId);
+        }
+        catch (JSException)
+        {
+            // Scrolling is a convenience; there is nothing to recover if the browser refuses.
+        }
+    }
 }
