@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.Catalog.Discovery;

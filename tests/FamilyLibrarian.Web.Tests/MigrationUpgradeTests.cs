@@ -41,7 +41,7 @@ public sealed class MigrationUpgradeTests
         var password = hasAccount ? "existing-protected-value" : null;
         var url = hasUrl ? "https://books.example.test" : null;
         var now = DateTimeOffset.UtcNow;
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO publishing.cwa_settings
             (id, is_enabled, transport_mode, sftp_authentication_mode, opds_base_url,
              ereader_service_account_username, protected_ereader_service_account_password,
@@ -361,7 +361,7 @@ public sealed class MigrationUpgradeTests
         var legacy = await database.RequestReviewCandidates.SingleAsync(candidate => candidate.Id == candidateId);
         Assert.IsNull(legacy.AdminSourceSummary);
         Assert.AreEqual("legacy", legacy.ProviderResultId);
-        await database.Database.ExecuteSqlInterpolatedAsync($"UPDATE requests.request_review_candidates SET admin_source_summary = {"Example indexer · usenet"} WHERE id = {candidateId}");
+        await database.Database.ExecuteSqlAsync($"UPDATE requests.request_review_candidates SET admin_source_summary = {"Example indexer · usenet"} WHERE id = {candidateId}");
         database.ChangeTracker.Clear();
         var updated = await database.RequestReviewCandidates.SingleAsync(candidate => candidate.Id == candidateId);
         Assert.AreEqual("Example indexer · usenet", updated.AdminSourceSummary);
@@ -706,7 +706,7 @@ public sealed class MigrationUpgradeTests
         Assert.IsTrue(preserved.IdentityPreConfirmed, "The historical attestation value is untouched.");
         Assert.IsFalse(database.Database.HasPendingModelChanges());
 
-        var rejected = await Assert.ThrowsAsync<Exception>(() => database.Database.ExecuteSqlInterpolatedAsync(
+        var rejected = await Assert.ThrowsAsync<Exception>(() => database.Database.ExecuteSqlAsync(
             $"UPDATE acquisition.media_assets SET origin = {"ManualUpload"} WHERE id = {asset.Id}"));
         StringAssert.Contains(rejected.ToString(), "immutable");
     }
@@ -782,7 +782,7 @@ public sealed class MigrationUpgradeTests
         await database.GetService<IMigrator>().MigrateAsync(PreShareHouseholdRequestsMigration);
         var repeatId = Guid.NewGuid();
         var repeatFormatId = Guid.NewGuid();
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
+        await database.Database.ExecuteSqlAsync($"""
             INSERT INTO requests.book_requests
                 (id, user_id, work_id, status, requester_note, requested_at_utc, status_changed_at_utc, created_at_utc, updated_at_utc)
             SELECT {repeatId}, user_id, work_id, status, requester_note, requested_at_utc + interval '1 second',

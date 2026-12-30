@@ -61,7 +61,7 @@ public sealed class SupervisedSearchStore(AppDbContext database) : ISupervisedSe
     public void Add(SupervisedSearch search) => database.SupervisedSearches.Add(search);
 
     public Task EnqueueIfMissingAsync(SupervisedSearch search, CancellationToken cancellationToken) =>
-        database.Database.ExecuteSqlInterpolatedAsync($"""
+        database.Database.ExecuteSqlAsync($"""
             INSERT INTO acquisition.supervised_searches (
                 id, request_id, request_format_id, external_provider_id, provider_id,
                 cycle_started_at_utc, updated_at_utc, failed_attempts, candidate_count, candidates_json)

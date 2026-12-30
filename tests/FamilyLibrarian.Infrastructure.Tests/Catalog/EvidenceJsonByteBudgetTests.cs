@@ -20,10 +20,10 @@ public sealed class EvidenceJsonByteBudgetTests
 
     private static int Bytes(string text) => Encoding.UTF8.GetByteCount(text);
 
-    private static string TextOf(string json, string property) => JsonDocument.Parse(json).RootElement.GetProperty(property).GetString()!;
+    private static string TextOf(string json, string property) => JsonElement.Parse(json).GetProperty(property).GetString()!;
 
     private static bool Truncated(string json) =>
-        JsonDocument.Parse(json).RootElement.TryGetProperty("truncated", out var flag) && flag.GetBoolean();
+        JsonElement.Parse(json).TryGetProperty("truncated", out var flag) && flag.GetBoolean();
 
     [TestMethod]
     [DataRow("a", 20_000, "ASCII")]
@@ -117,7 +117,7 @@ public sealed class EvidenceJsonByteBudgetTests
 
         var (json, _) = EvidenceJson.Snapshot(candidate, projection, "Observed", null, CatalogVersionClass.Text, []);
 
-        Assert.IsFalse(JsonDocument.Parse(json).RootElement.TryGetProperty("truncated", out _));
+        Assert.IsFalse(JsonElement.Parse(json).TryGetProperty("truncated", out _));
     }
 
     [TestMethod]

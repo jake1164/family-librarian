@@ -230,7 +230,7 @@
         </MudContainer>
     </MudMainContent>
 
-    <MudFab OnClick="@(() => JS.InvokeVoidAsync("familyLibrarian.scrollToElement", "family-librarian-page-top"))"
+    <MudFab OnClick="ScrollToTopAsync"
             StartIcon="@Icons.Material.Filled.KeyboardArrowUp"
             Color="Color.Primary"
             Size="Size.Medium"
@@ -362,7 +362,16 @@
         // as long as the OS preference changes while the app is open. An
         // explicit Light/Dark choice sets isDarkMode directly instead and
         // turns that observation off.
-        var savedMode = await JS.InvokeAsync<string?>("localStorage.getItem", ThemeModeStorageKey);
+        string? savedMode = null;
+        try
+        {
+            savedMode = await JS.InvokeAsync<string?>("localStorage.getItem", ThemeModeStorageKey);
+        }
+        catch (JSException)
+        {
+            // Storage can be blocked by browser privacy settings. Follow the system theme instead.
+        }
+
         themeMode = savedMode switch
         {
             "light" => ThemeMode.Light,
@@ -379,7 +388,9 @@
             token => InvokeAsync(async () =>
             {
                 if (token.IsCancellationRequested) return;
+#pragma warning disable BL0013 // Fetched fresh on every live update, so the state used here is never a stale copy.
                 var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+#pragma warning restore BL0013
                 isAdmin = state.User.IsInRole("Admin");
                 if (state.User.Identity?.IsAuthenticated == true)
                 {
@@ -512,7 +523,26 @@
             ThemeMode.Dark => "dark",
             _ => "system",
         };
-        await JS.InvokeVoidAsync("localStorage.setItem", ThemeModeStorageKey, storedValue);
+        try
+        {
+            await JS.InvokeVoidAsync("localStorage.setItem", ThemeModeStorageKey, storedValue);
+        }
+        catch (JSException)
+        {
+            // Storage blocked or full: the choice still applies for this visit, it just is not remembered.
+        }
+    }
+
+    private async Task ScrollToTopAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("familyLibrarian.scrollToElement", "family-librarian-page-top");
+        }
+        catch (JSException)
+        {
+            // Scrolling is a convenience; there is nothing to recover if the browser refuses.
+        }
     }
 
     private async Task RefreshAdminAttentionAsync(CancellationToken cancellationToken)

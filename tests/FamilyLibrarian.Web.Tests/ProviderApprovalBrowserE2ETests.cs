@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using FamilyLibrarian.Contracts.Authentication;
 using FamilyLibrarian.Contracts.Providers;

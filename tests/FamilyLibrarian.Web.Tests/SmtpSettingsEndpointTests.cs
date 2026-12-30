@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using FamilyLibrarian.Contracts.Communications;
 using FamilyLibrarian.Contracts.Health;
 using FamilyLibrarian.Web.Tests.Harness;
