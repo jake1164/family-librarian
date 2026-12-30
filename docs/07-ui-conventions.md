@@ -21,7 +21,7 @@ The rule:
   - blue (`Color.Info`) — waiting / in progress, no attention needed
   - amber (`Color.Warning`) — needs attention (NeedsReview, AwaitingApproval,
     SecurityReviewRequired, IdentityReviewRequired, SubmissionUnknown, ...)
-  - green (`Color.Success`) — available / done
+  - green (`Color.Success`) — available / done / resolved
   - red (`Color.Error`) — failed / not available (SecurityCheckFailed,
     PublishingNeedsAttention, NotAvailable, ...)
 - **Media type is conveyed by icon**, never by color: a book icon for Ebook,

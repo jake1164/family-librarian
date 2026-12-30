@@ -326,6 +326,22 @@ all EF Core migrations, do not downgrade a production database casually: a
 rollback executes migration `Down` operations and may lose data. See
 [Microsoft's migration deployment guidance](https://learn.microsoft.com/ef/core/managing-schemas/migrations/applying).
 
+### Upgrading to Alpha 7.16
+
+1. Record the current image tags and take a PostgreSQL backup. The release adds two
+   migrations. One lets an external source that has download history be archived.
+   The other marks wrong-copy reports that were already acted on, so they show as
+   Resolved.
+2. The application and migration images move to .NET 11. No configuration changes
+   are needed. A companion provider does not have to be updated at the same time.
+3. If you build the image or run the tests from source, install the .NET 11 SDK.
+4. Browsers only offer some security functions over HTTPS, and the .NET 11 browser
+   loader expects one of them. The application works around that, so a home
+   network address over plain HTTP still loads. HTTPS remains the recommendation;
+   see [Reverse proxy and secrets](#reverse-proxy-and-secrets).
+5. If a rollback is needed, restore the pre-upgrade backup with the previous
+   immutable image. Do not reverse these migrations in place.
+
 ### Upgrading to Alpha 7.8
 
 1. Record the current image tags and take a PostgreSQL backup. The release adds two

@@ -234,6 +234,16 @@ active review request; the application does not infer equivalent versions from
 free text. A librarian must assess the difference before selecting a copy.
 These fields do not establish automatic variant-aware library matching.
 
+A wrong-copy report is a `Replacement` exception raised about a delivered copy. When
+an administrator approves it, the copy is removed from the library, its release is
+ruled out, and the original request's format returns to the queue. If the library
+will not confirm that it can remove the copy, nothing changes until an administrator
+removes it by hand and says so. An administrator can also replace a copy from the
+original request, which closes any open report about it. An acted-on report is stored
+as `Cancelled`, so no queue or transition treats it as open, with the time in
+`report_resolved_at_utc`; lists and chat show it as Resolved. A declined or withdrawn
+report shows as Cancelled.
+
 During upgrade, existing creator membership and private notes are backfilled.
 Historical overlaps are held for review with their original request, format,
 and file references intact. The oldest is the ordinary shared entry; additional
@@ -1795,6 +1805,10 @@ entries and at least 10% of entries are missing. Moderate shortfalls and
 inferred heading language are evidence only. These identity holds occur before
 approval and publishing and remain reviewable; the security and structure gates
 are unchanged.
+
+While an ebook is held for identity review and its security evaluation has completed
+with a clean scan, an administrator can download the original file to inspect it.
+The download changes nothing: the file stays held until the administrator decides.
 
 An optional `ArtifactValidationDecision` role (off by default) can add
 `identity.hold.model_concern` synchronously after those deterministic checks and

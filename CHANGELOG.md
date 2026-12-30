@@ -4,12 +4,14 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ## [Unreleased]
 
-Any external source can now be removed. The database is upgraded, so back it up first.
+## [v1.0.0-alpha.7.16] — 2026-12-30
+
+Sources you have used can now be removed, held ebooks can be downloaded for review, and the application moves to
+.NET 11. The database is upgraded, so back it up first: see
+[Upgrading to Alpha 7.16](docs/06-deployment-and-recovery.md#upgrading-to-alpha-716).
 
 ### Fixes
 
-- A wrong-copy report that has been acted on shows as **Resolved** instead of **Cancelled**, including reports
-  handled before this update. Request lists label each one **Wrong-copy report**.
 - **Remove provider** works for a source you have downloaded from. The source is switched off, its stored key is
   deleted, and it moves to **Archived sources** on the Sources page, so your download history stays readable.
   Before, such a source could only be switched off and stayed in the list for good.
@@ -17,12 +19,17 @@ Any external source can now be removed. The database is upgraded, so back it up 
   - A source with a download still in progress cannot be removed until that download finishes or is cancelled.
   - Registering the same provider id again brings an archived source back with its history. It starts with default
     settings, switched off and without a key.
+- A wrong-copy report that has been acted on shows as **Resolved** instead of **Cancelled**, including reports
+  handled before this update. Request lists label each one **Wrong-copy report**.
+- A damaged EPUB whose contents fail their checksums is rejected.
 
 ### Changes
 
 - Administrators can use **Download for review** in **Security scans** to inspect an
   ebook on their own device after it passes security checks. The ebook stays on
   identity hold while they review it.
+- Family Librarian runs on .NET 11. The release image includes it, so there is nothing to install. Building from
+  source needs the .NET 11 SDK. Opening the application over plain HTTP on your network still works.
 
 ## [v1.0.0-alpha.7.15] — 2026-12-29
 
