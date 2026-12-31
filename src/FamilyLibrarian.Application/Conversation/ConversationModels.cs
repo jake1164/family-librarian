@@ -15,8 +15,17 @@ public static class ConversationTransports
 /// client-generated id on the web) and is what makes a replayed message harmless. It is never an identity.
 /// <paramref name="ListId"/> is set only by a button on an earlier reply: it names the list that button was drawn for, so a press that
 /// arrives after a newer list replaced it is recognised as stale and does nothing. Typed text never carries one.
+/// <paramref name="Photo"/> makes this a photo of a book cover; <paramref name="Text"/> is then what was written with it.
 /// </summary>
-public sealed record ConversationTurn(string Transport, string ScopeKey, string? EventId, string Text, string? ListId = null);
+public sealed record ConversationTurn(
+    string Transport, string ScopeKey, string? EventId, string Text, string? ListId = null, ConversationPhotoSource? Photo = null);
+
+/// <summary>Opens the photo of a turn. Called at most once, and only when the turn is new and allowed.</summary>
+public delegate Task<ConversationPhoto> ConversationPhotoSource(CancellationToken cancellationToken);
+
+/// <param name="Bytes">The unchecked picture, or null when it could not be fetched.</param>
+/// <param name="Supported">False when no model may read photos here, so none was fetched.</param>
+public sealed record ConversationPhoto(byte[]? Bytes, bool Supported = true);
 
 public enum ConversationReplyKind
 {

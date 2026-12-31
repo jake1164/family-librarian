@@ -1,5 +1,6 @@
 using FamilyLibrarian.Application.Communications;
 using FamilyLibrarian.Application.Conversation;
+using FamilyLibrarian.Application.ModelGateway;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -8,7 +9,19 @@ namespace FamilyLibrarian.Infrastructure.Conversation;
 public sealed partial class ConversationTurnExecutor(
     IServiceScopeFactory scopes, ILogger<ConversationTurnExecutor> logger) : IConversationTurnExecutor
 {
-    public async Task<ConversationTurnResult?> RunMatrixTurnAsync(MatrixInboundMessage message, string text, CancellationToken cancellationToken)
+    public Task<ConversationTurnResult?> RunMatrixTurnAsync(MatrixInboundMessage message, string text, CancellationToken cancellationToken) =>
+        RunAsync(message, text, fetch: null, cancellationToken);
+
+    public Task<ConversationTurnResult?> RunMatrixPhotoAsync(
+        MatrixInboundMessage message, Func<CancellationToken, Task<byte[]?>> fetch, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(fetch);
+        return RunAsync(message, message.Body, fetch, cancellationToken);
+    }
+
+    private async Task<ConversationTurnResult?> RunAsync(
+        MatrixInboundMessage message, string text, Func<CancellationToken, Task<byte[]?>>? fetch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(message);
 
@@ -36,8 +49,17 @@ public sealed partial class ConversationTurnExecutor(
                 return null;
             }
 
+            ConversationPhotoSource? photo = null;
+            if (fetch is not null)
+            {
+                var photos = scope.ServiceProvider.GetRequiredService<CoverPhotoAvailability>();
+                photo = async token => await photos.IsAvailableAsync(token)
+                    ? new ConversationPhoto(await fetch(token))
+                    : new ConversationPhoto(null, Supported: false);
+            }
+
             return await scope.ServiceProvider.GetRequiredService<IConversationService>().HandleAsync(
-                new ConversationTurn(ConversationTransports.Matrix, message.RoomId, message.EventId, text), cancellationToken);
+                new ConversationTurn(ConversationTransports.Matrix, message.RoomId, message.EventId, text, Photo: photo), cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

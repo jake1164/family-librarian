@@ -65,6 +65,17 @@ public sealed class MatrixInboundRouter(
             return;
         }
 
+        // A photo is handled before every command, so what is written with it can never be taken as a code, a yes or a no.
+        if (message.Image is { } image)
+        {
+            if (destination.IsVerified && IsLinkedSender(destination, message))
+            {
+                await HandlePhotoAsync(destination, message, image, conversationOn, settings, accessToken, cancellationToken);
+            }
+
+            return;
+        }
+
         if (!destination.IsVerified)
         {
             // Only the Matrix account the link was requested for may answer its verification code.
@@ -114,16 +125,40 @@ public sealed class MatrixInboundRouter(
     private static bool IsYesNo(string body) =>
         AffirmativeReplies.Contains(body, StringComparer.OrdinalIgnoreCase) || NegativeReplies.Contains(body, StringComparer.OrdinalIgnoreCase);
 
-    private async Task HandleConversationAsync(
+    private async Task HandlePhotoAsync(
+        UserMatrixDestination destination, MatrixInboundMessage message, MatrixInboundImage image, bool conversationOn,
+        MatrixSettings settings, string accessToken, CancellationToken cancellationToken)
+    {
+        if (!conversationOn)
+        {
+            await ReplyAsync(settings, accessToken, destination.RoomId!,
+                "I can't look up photos here. Open Family Librarian to search for the book.", cancellationToken);
+            return;
+        }
+
+        await AnswerAsync(
+            destination, message,
+            token => conversation!.RunMatrixPhotoAsync(
+                message, fetch => MatrixPhotoFetcher.FetchAsync(matrixClient, settings, accessToken, image, fetch), token),
+            settings, accessToken, cancellationToken);
+    }
+
+    private Task HandleConversationAsync(
         UserMatrixDestination destination, MatrixInboundMessage message, string body, MatrixSettings settings, string accessToken,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        AnswerAsync(
+            destination, message, token => conversation!.RunMatrixTurnAsync(message, body, token), settings, accessToken, cancellationToken);
+
+    private async Task AnswerAsync(
+        UserMatrixDestination destination, MatrixInboundMessage message, Func<CancellationToken, Task<ConversationTurnResult?>> run,
+        MatrixSettings settings, string accessToken, CancellationToken cancellationToken)
     {
         // A slow answer (a hung catalog source) would otherwise leave the person looking at nothing. The indicator stays on
         // until the reply has been sent (or the turn has failed), then is cleared.
         await SetTypingAsync(settings, accessToken, destination.RoomId!, typing: true, cancellationToken);
         try
         {
-            var result = await conversation!.RunMatrixTurnAsync(message, body, cancellationToken);
+            var result = await run(cancellationToken);
             if (result is null || (result.Replayed && !result.DeliveryPending))
             {
                 return;
@@ -132,7 +167,7 @@ public sealed class MatrixInboundRouter(
             // The turn may have taken as long as a catalog source did. The room link, the sender and the account are checked again
             // now: a reply for a link that was removed or an account that was withdrawn in the meantime is neither sent nor marked
             // delivered, so nothing reaches the room and a replay of the event is judged on the then-current state.
-            if (!await conversation.StillAuthorizedAsync(message, cancellationToken))
+            if (!await conversation!.StillAuthorizedAsync(message, cancellationToken))
             {
                 return;
             }

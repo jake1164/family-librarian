@@ -121,7 +121,7 @@ public sealed class CoverPhotoBrowserTests
         var check = CoverImageInspector.Inspect(sent.Bytes, sent.MimeType);
         Assert.IsTrue(check.IsValid, check.Reason);
         Assert.AreEqual((2048, 1536), (check.Width, check.Height));
-        Assert.IsFalse(Encoding.Latin1.GetString(sent.Bytes).Contains(PrivateDetail, StringComparison.Ordinal), "Embedded details stay in the browser.");
+        Assert.IsFalse(Encoding.Latin1.GetString(sent.Bytes).Contains(PrivateDetail, StringComparison.Ordinal), "Embedded details never reach the model.");
         Assert.IsFalse(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth > window.innerWidth"), "The page scrolls sideways.");
     }
 }

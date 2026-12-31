@@ -11,8 +11,15 @@ All notable changes to Family Librarian are documented here. Newest release at t
   - It appears after an administrator turns on **Identify books from cover images** under **AI models**, using a model
     that can read pictures. See [Search by cover photo](docs/06-deployment-and-recovery.md#search-by-cover-photo).
   - Photos are never stored, and location details are removed before the photo leaves the browser.
+- Members can also send a photo of a book cover to the Librarian in Matrix chat. The reply is the usual numbered list, so
+  picking and requesting work as before. It needs **Matrix chat** and the same **AI models** setting. A message sent with
+  the photo is not answered yet, and the reply says so.
   - A cloud model also needs the existing permission to send file details to cloud models. That permission now says it
     covers cover photos; if you already turned it on, it applies to them too.
+
+### Fixes
+
+- A malformed message in a Matrix room can no longer stop the bot from reading the messages after it.
 
 ## [v1.0.0-alpha.7.16] — 2026-12-30
 

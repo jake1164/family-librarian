@@ -52,6 +52,15 @@ public interface IMatrixClient
         string htmlBody, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Fetches a picture someone sent, as the homeserver's scaled copy or the original. Null when it could not be fetched. Reading
+    /// stops one byte past <see cref="ModelGateway.ModelExecutionPolicy.MaxImageBytes"/>, so an oversized picture is recognisable
+    /// without being held whole. The default fetches nothing, so a client without media support needs no code.
+    /// </summary>
+    Task<byte[]?> DownloadImageAsync(
+        MatrixSettings settings, string accessToken, MatrixMediaUri uri, bool scaled, CancellationToken cancellationToken) =>
+        Task.FromResult<byte[]?>(null);
+
+    /// <summary>
     /// One <c>/sync</c> long-poll pass across every room the bot belongs to.
     /// <paramref name="since"/> is <see langword="null"/> only on the very
     /// first call; every call after that resumes from the previous result's
@@ -79,13 +88,15 @@ public sealed record MatrixSendResult(bool Succeeded, string? EventId, string? E
 /// <param name="IsEncrypted">
 /// The room sent an encrypted event the bot cannot read (alpha.6 D-1: unencrypted rooms only). <see cref="Body"/> is empty.
 /// </param>
+/// <param name="Image">Set when the message is a picture. <see cref="Body"/> is then what the person wrote with it, or empty.</param>
 public sealed record MatrixInboundMessage(
     string RoomId,
     string SenderUserId,
     string Body,
     string? ReplyToEventId = null,
     string? EventId = null,
-    bool IsEncrypted = false);
+    bool IsEncrypted = false,
+    MatrixInboundImage? Image = null);
 
 public sealed record MatrixSyncResult(bool Succeeded, string? NextBatch, IReadOnlyList<MatrixInboundMessage> Messages, string? Error)
 {

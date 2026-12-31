@@ -42,7 +42,8 @@ public sealed partial class ConversationService(
     IBookIntentInterpreter? interpreter = null,
     IConversationDiagnostics? diagnostics = null,
     IModelWorkflowObserver? workflow = null,
-    IUserAccountStore? accounts = null) : IConversationService
+    IUserAccountStore? accounts = null,
+    CoverIdentificationService? covers = null) : IConversationService
 {
     private const int MaxScopeKeyLength = 200;
     private const int MaxEventIdLength = 255;
@@ -79,7 +80,8 @@ public sealed partial class ConversationService(
         }
 
         // Read the message first (pure, bounded by the length check above) so control messages can skip the rate allowance.
-        var parsed = ConversationParser.Parse(text);
+        // What was written with a photo is not a command, so it is not read as one.
+        var parsed = turn.Photo is null ? ConversationParser.Parse(text) : new ParsedConversationMessage(ConversationCommandKind.Photo);
         using var lease = await limiter.TryEnterAsync(userId, cancellationToken, countsTowardLimit: CountsAsTurn(parsed));
         if (lease is null)
         {
@@ -94,7 +96,7 @@ public sealed partial class ConversationService(
             }
 
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            var processed = await ProcessAsync(userId, turn.Transport, scopeKey, eventId, parsed, turn.ListId, cancellationToken);
+            var processed = await ProcessAsync(userId, turn.Transport, scopeKey, eventId, parsed, turn, cancellationToken);
             diagnostics?.StepCompleted(ConversationSteps.Turn, System.Diagnostics.Stopwatch.GetElapsedTime(started), processed.Reply.Kind.ToString());
             return processed;
         }
@@ -125,7 +127,7 @@ public sealed partial class ConversationService(
             or ConversationCommandKind.More or ConversationCommandKind.Cancel;
 
     private async Task<ConversationTurnResult> ProcessAsync(
-        Guid userId, string transport, string scopeKey, string? eventId, ParsedConversationMessage parsed, string? listId,
+        Guid userId, string transport, string scopeKey, string? eventId, ParsedConversationMessage parsed, ConversationTurn turn,
         CancellationToken cancellationToken)
     {
         // The account is read again for every message that does work, so a person removed since their last message gets nothing:
@@ -156,7 +158,7 @@ public sealed partial class ConversationService(
                     "We've covered a lot, so I've cleared this conversation. Send your search again to start fresh."),
                 ConversationState.Empty(), null, ResetTurns: true);
         }
-        else if (listId is not null && ActsOnList(parsed) && !string.Equals(listId, session.State.ListId, StringComparison.Ordinal))
+        else if (turn.ListId is { } listId && ActsOnList(parsed) && !string.Equals(listId, session.State.ListId, StringComparison.Ordinal))
         {
             // A button drawn for an earlier list: the reader has since been shown another, so this press addresses nothing.
             plan = Keep(ConversationReply.Of(ConversationReplyKind.NotUnderstood,
@@ -172,7 +174,9 @@ public sealed partial class ConversationService(
         }
         else
         {
-            plan = await PlanAsync(parsed, session.State, transport, scopeKey, cancellationToken);
+            plan = turn.Photo is { } photo
+                ? await PhotoPlanAsync(userId, photo, hasMessage: !string.IsNullOrWhiteSpace(turn.Text), session.State, cancellationToken)
+                : await PlanAsync(parsed, session.State, transport, scopeKey, cancellationToken);
         }
 
         plan = Stamp(plan);
@@ -1158,15 +1162,54 @@ public sealed partial class ConversationService(
             return new TurnPlan(ConversationReply.Of(ConversationReplyKind.Text, none), ConversationState.Empty(), null);
         }
 
+        return ChoicesPlan(found.Choices, label, formats, requestIntent, found.SomeSourcesUnavailable, lead);
+    }
+
+    /// <summary>
+    /// A cover photo becomes the same numbered list a typed search gives, so picking, formats and requesting work as usual. A photo
+    /// that finds nothing leaves the current conversation as it was.
+    /// </summary>
+    private async Task<TurnPlan> PhotoPlanAsync(
+        Guid userId, ConversationPhotoSource open, bool hasMessage, ConversationState state, CancellationToken cancellationToken)
+    {
+        const string askForTitle = "Tell me the title, or the title and author, and I'll look it up.";
+        var photo = covers is null ? new ConversationPhoto(null, Supported: false) : await open(cancellationToken);
+        if (!photo.Supported)
+        {
+            return Keep(ConversationReply.Of(ConversationReplyKind.Text, $"I can't read photos. {askForTitle}"), state);
+        }
+
+        if (photo.Bytes is null)
+        {
+            return Keep(ConversationReply.Of(ConversationReplyKind.Unavailable, $"I couldn't open that photo. Try sending it again. {askForTitle}"), state);
+        }
+
+        var result = await covers!.IdentifyAsync(userId, photo.Bytes, declaredMimeType: null, cancellationToken);
+        if (result.Status != CoverIdentificationStatus.Identified)
+        {
+            var kind = result.Status == CoverIdentificationStatus.Unavailable ? ConversationReplyKind.Unavailable : ConversationReplyKind.Text;
+            return Keep(ConversationReply.Of(kind, $"{result.Reason} {askForTitle}"), state);
+        }
+
+        var note = hasMessage ? "I only looked at the photo, not the message you sent with it.\n" : "";
+        return ChoicesPlan(
+            result.Choices.Take(options.MaxChoices).ToArray(), result.Query!, formats: null, requestIntent: false, result.SomeSourcesUnavailable,
+            $"{note}I read “{result.Query}” on that cover and found these:");
+    }
+
+    private static TurnPlan ChoicesPlan(
+        IReadOnlyList<ConversationChoiceRef> found, string label, IReadOnlyList<RequestMediaType>? formats, bool requestIntent,
+        bool someSourcesUnavailable, string? lead)
+    {
         var next = new ConversationState
         {
             Phase = ConversationPhase.ChoosingBook,
             Query = ConversationState.Clip(label),
-            Choices = found.Choices.ToList(),
+            Choices = found.ToList(),
             FormatHint = formats?.ToList() ?? [],
             RequestIntent = requestIntent
         };
-        var choices = found.Choices.Select((choice, index) => new ConversationChoice(index + 1, choice.Title, choice.Authors, choice.Detail)).ToArray();
+        var choices = found.Select((choice, index) => new ConversationChoice(index + 1, choice.Title, choice.Authors, choice.Detail)).ToArray();
         var lines = new StringBuilder(lead ?? $"I found these for “{label}”:");
         foreach (var choice in choices)
         {
@@ -1179,7 +1222,7 @@ public sealed partial class ConversationService(
         lines.Append(requestIntent
             ? $"\nReply with a number to request it{hint}, or “details 2” for more."
             : "\nReply with a number to pick one, “details 2” for more, or “request 2 audiobook”.");
-        if (found.SomeSourcesUnavailable)
+        if (someSourcesUnavailable)
         {
             lines.Append("\n(Some catalog sources didn't respond, so this list may be incomplete.)");
         }

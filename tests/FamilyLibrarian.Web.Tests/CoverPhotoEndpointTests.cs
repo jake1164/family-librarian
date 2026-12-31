@@ -59,15 +59,16 @@ public sealed class CoverPhotoEndpointTests
         Assert.AreEqual(HttpStatusCode.OK, enable.StatusCode);
     }
 
-    /// <summary>A JPEG header only: the host never decodes pixels.</summary>
-    private static byte[] Jpeg(int total = 300)
+    /// <summary>A JPEG with empty pixel data: the host never decodes pixels.</summary>
+    internal static byte[] Jpeg(int total = 300)
     {
         byte[] head =
         [
             0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
-            0xFF, 0xC0, 0x00, 0x11, 0x08, 0x04, 0xB0, 0x03, 0x20, 3
+            0xFF, 0xC0, 0x00, 0x11, 0x08, 0x04, 0xB0, 0x03, 0x20, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
+            0xFF, 0xDA, 0x00, 0x0C, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 0x3F, 0
         ];
-        return [.. head, .. new byte[total - head.Length]];
+        return [.. head, .. new byte[total - head.Length - 2], 0xFF, 0xD9];
     }
 
     private static async Task<(HttpStatusCode Status, CoverPhotoResponse? Body)> SendAsync(HttpClient client, byte[] bytes, string type = "image/jpeg")

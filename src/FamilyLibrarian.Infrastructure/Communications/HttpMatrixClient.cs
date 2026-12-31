@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using FamilyLibrarian.Application.Communications;
+using FamilyLibrarian.Application.ModelGateway;
 using FamilyLibrarian.Application.Publishing;
 using FamilyLibrarian.Domain.Communications;
 
@@ -21,6 +22,8 @@ namespace FamilyLibrarian.Infrastructure.Communications;
 /// </summary>
 public sealed class HttpMatrixClient(IHttpClientFactory httpClientFactory) : IMatrixClient
 {
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(20);
+
     public async Task<ConnectionTestOutcome> TestConnectionAsync(
         MatrixSettings settings, string accessToken, CancellationToken cancellationToken)
     {
@@ -228,42 +231,16 @@ public sealed class HttpMatrixClient(IHttpClientFactory httpClientFactory) : IMa
             }
 
             var body = await ReadJsonAsync(response, cancellationToken);
-            var nextBatch = body?["next_batch"]?.GetValue<string>();
+            var nextBatch = Text(body, "next_batch");
             var botUserId = settings.BotUserId;
             var messages = new List<MatrixInboundMessage>();
 
-            if (body?["rooms"]?["join"] is JsonObject joinedRooms)
+            if (Member(Member(body, "rooms"), "join") is JsonObject joinedRooms)
             {
                 foreach (var (roomId, room) in joinedRooms)
                 {
-                    if (room?["timeline"]?["events"] is not JsonArray events) continue;
-                    foreach (var candidateEvent in events)
-                    {
-                        var eventType = candidateEvent?["type"]?.GetValue<string>();
-                        if (eventType == "m.room.encrypted")
-                        {
-                            // Cannot be read (D-1: unencrypted rooms only); surfaced so the router can explain, never decrypted.
-                            var encryptedSender = candidateEvent!["sender"]?.GetValue<string>();
-                            if (encryptedSender is not null && !string.Equals(encryptedSender, botUserId, StringComparison.Ordinal))
-                            {
-                                messages.Add(new MatrixInboundMessage(
-                                    roomId, encryptedSender, string.Empty, EventId: candidateEvent["event_id"]?.GetValue<string>(), IsEncrypted: true));
-                            }
-
-                            continue;
-                        }
-
-                        if (eventType != "m.room.message") continue;
-                        var sender = candidateEvent!["sender"]?.GetValue<string>();
-                        var messageBody = candidateEvent["content"]?["body"]?.GetValue<string>();
-                        var msgType = candidateEvent["content"]?["msgtype"]?.GetValue<string>();
-                        if (sender is null || messageBody is null || msgType != "m.text") continue;
-                        // Never react to the bot's own messages (verification codes, replies) echoed back through /sync.
-                        if (botUserId is not null && string.Equals(sender, botUserId, StringComparison.Ordinal)) continue;
-
-                        var replyToEventId = candidateEvent["content"]?["m.relates_to"]?["m.in_reply_to"]?["event_id"]?.GetValue<string>();
-                        messages.Add(new MatrixInboundMessage(roomId, sender, messageBody, replyToEventId, candidateEvent["event_id"]?.GetValue<string>()));
-                    }
+                    if (Member(Member(room, "timeline"), "events") is not JsonArray events) continue;
+                    messages.AddRange(events.Select(item => ReadMessage(roomId, item, botUserId)).OfType<MatrixInboundMessage>());
                 }
             }
 
@@ -272,6 +249,90 @@ public sealed class HttpMatrixClient(IHttpClientFactory httpClientFactory) : IMa
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
             return MatrixSyncResult.Failure($"Could not reach the Matrix homeserver: {exception.Message}");
+        }
+    }
+
+    /// <summary>
+    /// One timeline event as a message, or null when it is not one the bot acts on. Homeservers pass on whatever a sender wrote, so
+    /// every field is read without assuming its type: an event that threw here would stop the bot at the same place on every poll.
+    /// </summary>
+    private static MatrixInboundMessage? ReadMessage(string roomId, JsonNode? item, string? botUserId)
+    {
+        var sender = Text(item, "sender");
+        // Never react to the bot's own messages (verification codes, replies) echoed back through /sync.
+        if (sender is null || string.Equals(sender, botUserId, StringComparison.Ordinal)) return null;
+
+        var eventId = Text(item, "event_id");
+        // Cannot be read (D-1: unencrypted rooms only); surfaced so the router can explain, never decrypted.
+        var encrypted = new MatrixInboundMessage(roomId, sender, string.Empty, EventId: eventId, IsEncrypted: true);
+        var type = Text(item, "type");
+        if (type == "m.room.encrypted") return encrypted;
+        if (type != "m.room.message") return null;
+
+        var content = Member(item, "content");
+        if (Text(content, "body") is not { } body) return null;
+        var relation = Member(content, "m.relates_to");
+        switch (Text(content, "msgtype"))
+        {
+            case "m.text":
+                return new MatrixInboundMessage(roomId, sender, body, Text(Member(relation, "m.in_reply_to"), "event_id"), eventId);
+
+            // An edited caption arrives as a new event with the same picture, which has already been answered.
+            case "m.image" when Text(relation, "rel_type") != "m.replace":
+                var address = Text(content, "url");
+                if (address is null && Member(content, "file") is not null) return encrypted;
+                // The body is a caption only when a different file name is given; otherwise it is the file name.
+                var caption = Text(content, "filename") is { } fileName && fileName != body ? body : string.Empty;
+                return new MatrixInboundMessage(
+                    roomId, sender, caption, EventId: eventId, Image: new MatrixInboundImage(MatrixMediaUri.TryParse(address)));
+
+            default:
+                return null;
+        }
+    }
+
+    private static JsonNode? Member(JsonNode? node, string name) => (node as JsonObject)?[name];
+
+    private static string? Text(JsonNode? node, string name) =>
+        Member(node, name) is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    public async Task<byte[]?> DownloadImageAsync(
+        MatrixSettings settings, string accessToken, MatrixMediaUri uri, bool scaled, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        try
+        {
+            using var client = CreateClient(settings, accessToken);
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            // One limit for the headers and the body: the client's own timeout stops applying once the headers have arrived.
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(DownloadTimeout);
+
+            var address = $"{Uri.EscapeDataString(uri.ServerName)}/{uri.MediaId}";
+            var requestUri = scaled
+                ? $"_matrix/client/v1/media/thumbnail/{address}?width=1600&height=1600&method=scale&animated=false"
+                : $"_matrix/client/v1/media/download/{address}";
+            using var response = await client.GetAsync(requestUri, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            if (!response.IsSuccessStatusCode) return null;
+
+            await using var body = await response.Content.ReadAsStreamAsync(limit.Token);
+            const int most = ModelExecutionPolicy.MaxImageBytes + 1;
+            using var buffer = new MemoryStream();
+            var chunk = new byte[81_920];
+            int read;
+            while (buffer.Length < most &&
+                   (read = await body.ReadAsync(chunk.AsMemory(0, (int)Math.Min(chunk.Length, most - buffer.Length)), limit.Token)) > 0)
+            {
+                buffer.Write(chunk, 0, read);
+            }
+
+            return buffer.ToArray();
+        }
+        catch (Exception exception) when (
+            exception is HttpRequestException or IOException ||
+            (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return null;
         }
     }
 

@@ -386,8 +386,17 @@ search only when the catalog returns results for it, and the member picks the
 book and requests it as usual. When a source does not answer, the member is told
 the cover could not be checked, not that the book was not found.
 
-Photos are limited per member, count against the member's daily AI limit, and
-are never stored. The control is hidden from members while no model can be used.
+A photo sent to the bot in Matrix chat is handled the same way and answered with
+the usual numbered list. It is accepted only from the linked member in their own
+conversation. Text sent with it is never read as a command, so it cannot confirm
+a delivery, answer an acquisition question or complete a connection. A photo that
+finds nothing leaves the current conversation as it was, and one delivered twice
+is read and answered once.
+
+Embedded details such as location are removed before a model sees the photo. Only
+its rotation is kept. Photos count against the member's daily AI limit and are
+never stored. The Search page control also has a per-minute limit and is hidden
+from members while no model can be used.
 
 ### Search result language
 

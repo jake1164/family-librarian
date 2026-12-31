@@ -34,7 +34,10 @@ public enum ConversationCommandKind
     Author,
 
     /// <summary>"more": the next page of the answer the conversation is about. Never a new question.</summary>
-    More
+    More,
+
+    /// <summary>A photo of a book cover. Never read from text: the turn itself carries the photo.</summary>
+    Photo
 }
 
 /// <summary>The <see cref="ParsedConversationMessage.Action"/> values for <see cref="ConversationCommandKind.Reference"/> and <see cref="ConversationCommandKind.Release"/>.</summary>

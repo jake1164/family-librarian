@@ -184,6 +184,15 @@ public sealed class MatrixInboundRouterTests
     {
         public Task<ConversationTurnResult?> RunMatrixTurnAsync(MatrixInboundMessage message, string text, CancellationToken cancellationToken) => run();
 
+        public int Photos { get; private set; }
+
+        public Task<ConversationTurnResult?> RunMatrixPhotoAsync(
+            MatrixInboundMessage message, Func<CancellationToken, Task<byte[]?>> fetch, CancellationToken cancellationToken)
+        {
+            Photos++;
+            return run();
+        }
+
         /// <summary>What the room link and account look like when the router asks again after the turn.</summary>
         public bool StillAuthorized { get; set; } = true;
 
@@ -227,6 +236,54 @@ public sealed class MatrixInboundRouterTests
 
         CollectionAssert.AreEqual(OnSendOff, context.MatrixClient.Log.ToArray());
         Assert.AreEqual("Here you go.", context.MatrixClient.LastReply);
+    }
+
+    private static MatrixInboundMessage Photo(UserMatrixDestination destination, string written = "", string? sender = null) =>
+        new(destination.RoomId!, sender ?? destination.MatrixUserId!, written, EventId: "$p1",
+            Image: new MatrixInboundImage(MatrixMediaUri.TryParse("mxc://example.test/abc")));
+
+    [TestMethod]
+    [DataRow("yes")]
+    [DataRow("no")]
+    [DataRow("fallback")]
+    [DataRow("take")]
+    public async Task WhatIsWrittenWithAPhotoNeverAnswersAQuestionTheBotAsked(string written)
+    {
+        var (context, executor, destination) = Rechecked(Answer("I found these."));
+
+        await context.Router.HandleMessageAsync(Photo(destination, written), CancellationToken.None);
+
+        Assert.AreEqual(1, executor.Photos);
+        Assert.AreEqual("I found these.", context.MatrixClient.LastReply);
+        CollectionAssert.AreEqual(OnSendOff, context.MatrixClient.Log.ToArray());
+    }
+
+    [TestMethod]
+    public async Task APhotoFromSomeoneElseOrBeforeConnectingIsIgnored()
+    {
+        var (context, executor, destination) = Rechecked(Answer("I found these."));
+        await context.Router.HandleMessageAsync(Photo(destination, sender: "@stranger:example.test"), CancellationToken.None);
+        Assert.AreEqual(0, executor.Photos);
+        Assert.IsNull(context.MatrixClient.LastReply);
+
+        var connecting = new TestContext();
+        connecting.ConfigureMatrix();
+        var pending = connecting.SeedPendingDestination();
+        await connecting.Router.HandleMessageAsync(Photo(pending, pending.VerificationCode!), CancellationToken.None);
+        Assert.IsFalse(pending.IsVerified, "A code written on a photo is not a reply to the code request.");
+        Assert.IsNull(connecting.MatrixClient.LastReply);
+    }
+
+    [TestMethod]
+    public async Task WithChatOffAPhotoGetsAPlainReply()
+    {
+        var context = new TestContext();
+        context.ConfigureMatrix();
+        var destination = context.SeedVerifiedDestination();
+
+        await context.Router.HandleMessageAsync(Photo(destination), CancellationToken.None);
+
+        StringAssert.Contains(context.MatrixClient.LastReply, "can't look up photos here");
     }
 
     private static readonly Guid SavedWork = Guid.Parse("4b0c6f1e-2f3a-4d5b-9c8d-7e6f5a4b3c2d");

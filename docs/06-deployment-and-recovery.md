@@ -567,6 +567,12 @@ Photos are never stored. The browser sends a smaller copy without embedded
 details such as location. Some browsers cannot open an iPhone's HEIC photos;
 choosing a JPEG works everywhere.
 
+Members can also send a photo to the bot when **Matrix chat** is on; see
+[Matrix messaging](#matrix-messaging-message-the-librarian). If photos are not
+set up, the bot asks for the title instead. The homeserver must support Matrix
+1.11 or later (authenticated media). Photos are answered in turn with other chat
+messages, so a slow model also delays replies to other members.
+
 ## Matrix messaging (Message the Librarian)
 
 Members see this feature as **Message the Librarian**; administrator pages call it
@@ -611,6 +617,9 @@ can send **5 codes in any 15 minutes**; after that the page says the limit is
 reached and how long to wait, and the newest code already received still works.
 Only sends that reach the homeserver count, and a restart clears the count.
 **Disconnect messaging** removes the connection.
+
+With Matrix chat on, a member can send a photo of a book cover to find the book.
+One photo per book works best. Photos in encrypted conversations cannot be read.
 
 Once linked, notifications arrive as chat messages. A "did your book arrive?"
 question after a Kindle send can be answered by replying `yes` or `no` in chat

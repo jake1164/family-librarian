@@ -271,13 +271,15 @@ public enum CoverIdentificationStatus
 /// The outcome of looking at a cover. <see cref="Choices"/> are records from the real catalog search, never the model's own
 /// words: a model's reading of a picture identifies nothing until a verified lookup agrees.
 /// </summary>
+/// <param name="SomeSourcesUnavailable">The cover was identified, but not every catalog source answered.</param>
 /// <param name="Query">The search text that found <see cref="Choices"/>; null unless the cover was identified.</param>
 public sealed record CoverIdentificationResult(
-    CoverIdentificationStatus Status, IReadOnlyList<ConversationChoiceRef> Choices, string? Reason = null, string? Query = null);
+    CoverIdentificationStatus Status, IReadOnlyList<ConversationChoiceRef> Choices, string? Reason = null, string? Query = null,
+    bool SomeSourcesUnavailable = false);
 
 /// <summary>
 /// Reads the title and author off a cover photo with an optional vision model, then insists on a catalog lookup (alpha.6 M4-5).
-/// The picture is checked first, goes only to the vision role under the sender's interactive budget, and is never stored. It is
+/// The picture is checked and stripped of embedded details first, goes only to the vision role under the sender's interactive budget, and is never stored. It is
 /// treated as private as any file-derived detail: it can only go to a cloud model with the separate cloud-excerpt opt-in.
 /// Receiving pictures is the transport's job, not this class's.
 /// </summary>
@@ -302,11 +304,12 @@ public sealed class CoverIdentificationService(IModelExecutionPolicy policy, ICo
             return new(CoverIdentificationStatus.InvalidImage, [], check.Reason);
         }
 
+        var picture = CoverImageMetadata.Strip(image!, check.MimeType!);
         var execution = await policy.ExecuteAsync(
             new ModelExecutionRequest(
                 ModelRole.VisionCoverIdentification, ModelBudgetClass.InteractiveChat, userId,
                 [new ModelChatMessage("system", SystemPrompt),
-                 new ModelChatMessage("user", "Read the title and author on this cover.", [new ModelImage(check.MimeType!, image!)])],
+                 new ModelChatMessage("user", "Read the title and author on this cover.", [new ModelImage(check.MimeType!, picture)])],
                 JsonObjectOutput: true, MaxOutputTokens: MaxOutputTokens, IncludesFileDerivedDetail: true),
             CoverHintParser.Parse, cancellationToken);
         if (!execution.Succeeded)
@@ -327,7 +330,7 @@ public sealed class CoverIdentificationService(IModelExecutionPolicy policy, ICo
         if (workflow is not null) await workflow.ObserveAsync(execution.UsageRecordId, ModelWorkflowEffect.CoverSearchCompleted, cancellationToken);
         if (found.Choices.Count > 0)
         {
-            return new(CoverIdentificationStatus.Identified, found.Choices, Query: query);
+            return new(CoverIdentificationStatus.Identified, found.Choices, Query: query, SomeSourcesUnavailable: found.SomeSourcesUnavailable);
         }
 
         // A source that did not answer says nothing about the book.

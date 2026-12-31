@@ -146,6 +146,8 @@ internal sealed class QuestionConversation : IConversationTurnExecutor
     public int Calls { get; private set; }
     public Task<ConversationTurnResult?> RunMatrixTurnAsync(MatrixInboundMessage message, string text, CancellationToken cancellationToken)
     { Calls++; return Task.FromResult<ConversationTurnResult?>(null); }
+    public Task<ConversationTurnResult?> RunMatrixPhotoAsync(MatrixInboundMessage message, Func<CancellationToken, Task<byte[]?>> fetch, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     public Task<bool> StillAuthorizedAsync(MatrixInboundMessage message, CancellationToken cancellationToken) => Task.FromResult(true);
     public Task MarkDeliveredAsync(ConversationEventKey key, CancellationToken cancellationToken) => Task.CompletedTask;
 }

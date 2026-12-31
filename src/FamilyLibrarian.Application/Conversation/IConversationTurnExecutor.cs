@@ -16,6 +16,13 @@ public interface IConversationTurnExecutor
     Task<ConversationTurnResult?> RunMatrixTurnAsync(MatrixInboundMessage message, string text, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The same for a photo of a book cover. <paramref name="fetch"/> is called only once the sender is authenticated, the message is
+    /// new and photos can be read, so a replayed or refused photo is neither downloaded nor shown to a model.
+    /// </summary>
+    Task<ConversationTurnResult?> RunMatrixPhotoAsync(
+        MatrixInboundMessage message, Func<CancellationToken, Task<byte[]?>> fetch, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Whether the message's room link and sender are still verified and the linked account can still use chat, read now and in a
     /// scope of its own. The adapter asks it after a turn and before sending, because a turn can take as long as a catalog source
     /// does; a reply is not sent into a room whose link or account changed while it was being prepared.
