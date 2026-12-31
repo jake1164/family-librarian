@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using FamilyLibrarian.Application.Catalog;
 using FamilyLibrarian.Application.ModelGateway;
 using FamilyLibrarian.Application.ModelTesting;
 using FamilyLibrarian.Domain.ModelGateway;
@@ -270,13 +271,15 @@ public enum CoverIdentificationStatus
 /// The outcome of looking at a cover. <see cref="Choices"/> are records from the real catalog search, never the model's own
 /// words: a model's reading of a picture identifies nothing until a verified lookup agrees.
 /// </summary>
-public sealed record CoverIdentificationResult(CoverIdentificationStatus Status, IReadOnlyList<ConversationChoiceRef> Choices, string? Reason = null);
+/// <param name="Query">The search text that found <see cref="Choices"/>; null unless the cover was identified.</param>
+public sealed record CoverIdentificationResult(
+    CoverIdentificationStatus Status, IReadOnlyList<ConversationChoiceRef> Choices, string? Reason = null, string? Query = null);
 
 /// <summary>
 /// Reads the title and author off a cover photo with an optional vision model, then insists on a catalog lookup (alpha.6 M4-5).
 /// The picture is checked first, goes only to the vision role under the sender's interactive budget, and is never stored. It is
 /// treated as private as any file-derived detail: it can only go to a cloud model with the separate cloud-excerpt opt-in.
-/// Receiving pictures from a transport is deliberately not wired here.
+/// Receiving pictures is the transport's job, not this class's.
 /// </summary>
 public sealed class CoverIdentificationService(IModelExecutionPolicy policy, IConversationTools tools, IModelWorkflowObserver? workflow = null)
 {
@@ -319,10 +322,17 @@ public sealed class CoverIdentificationService(IModelExecutionPolicy policy, ICo
 
         // Verification: only what the real catalog returns for the model's reading is ever surfaced.
         var query = hint.Author is { } author ? $"{hint.Title} {author}" : hint.Title;
+        if (query.Length > CatalogSearchLimits.MaximumQueryLength) query = query[..CatalogSearchLimits.MaximumQueryLength].TrimEnd();
         var found = await tools.SearchBooksAsync(query, MaxChoices, cancellationToken);
         if (workflow is not null) await workflow.ObserveAsync(execution.UsageRecordId, ModelWorkflowEffect.CoverSearchCompleted, cancellationToken);
-        return found.Choices.Count == 0
-            ? new(CoverIdentificationStatus.NotIdentified, [], "Nothing in the catalog matched that cover.")
-            : new(CoverIdentificationStatus.Identified, found.Choices);
+        if (found.Choices.Count > 0)
+        {
+            return new(CoverIdentificationStatus.Identified, found.Choices, Query: query);
+        }
+
+        // A source that did not answer says nothing about the book.
+        return found.SomeSourcesUnavailable
+            ? new(CoverIdentificationStatus.Unavailable, [], "The catalog didn't answer, so the cover couldn't be checked. Try again shortly.")
+            : new(CoverIdentificationStatus.NotIdentified, [], "Nothing in the catalog matched that cover.");
     }
 }

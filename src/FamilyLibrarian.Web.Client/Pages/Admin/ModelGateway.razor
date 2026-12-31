@@ -154,12 +154,12 @@
                             <SettingSwitch Value="settings.AllowCloudExcerpts" Color="Color.Warning" Disabled="@(busy || !settings.AllowCloud)"
                                            Changing="@(change => SetPermissionAsync(change, new(AllowCloudExcerpts: change.Value), "Sending file details to cloud models"))"
                                            ConfirmTitle="Send file details to cloud models?" ConfirmYes="Allow sending"
-                                           ConfirmOn="Details read from downloaded files, including bounded book excerpts, can be sent to a cloud model."
-                                           Label="Also allow details read from downloaded files (embedded titles, headings, language tags and bounded book excerpts) to be sent to a cloud model" />
+                                           ConfirmOn="Details read from downloaded files, including bounded book excerpts, and cover photos people take can be sent to a cloud model."
+                                           Label="Also allow details read from downloaded files (embedded titles, headings, language tags and bounded book excerpts) and people's cover photos to be sent to a cloud model" />
                             <MudText Typo="Typo.caption">
                                 The second switch is separate and off by default. Without it, a cloud model reviewing a file sees only the names and
-                                outcomes of the checks, never anything read out of the file. Local validation models can receive file details and bounded
-                                book excerpts. Excerpt text is never stored. Which models
+                                outcomes of the checks, never anything read out of the file, and a cloud model cannot be used for cover photos. Local validation models can receive file details and bounded
+                                book excerpts. Excerpt text and cover photos are never stored. Which models
                                 count as "cloud" is your decision per role: a name is never taken as proof that a model is local.
                             </MudText>
 
@@ -590,7 +590,7 @@
         "ConversationResponse" => "Rewords replies. Never decides anything.",
         "CandidateAmbiguityAssessment" => "Adds a note to candidates the matcher could not tell apart. Shown to administrators only; it never changes the match.",
         "ArtifactValidationAssessment" => "Adds a note to a file's recorded evidence. Shown to administrators only; it never lifts a hold.",
-        "VisionCoverIdentification" => "Needs a vision-capable model. A suggestion is only a lead: it must be confirmed against a metadata lookup.",
+        "VisionCoverIdentification" => "Lets people search with a photo of a book cover on the Search page. Needs a vision-capable model. A suggestion is only a lead: it must be confirmed against a metadata lookup.",
         "SearchGuidance" => "Suggests bounded title, author or series searches when fixed searches find no acceptable copy. Every result is checked against the requested book.",
         "CandidateTriage" => "May veto a candidate, break a tie, or recognize a corroborated author variant. Source confidence and file validation still apply. Off by default.",
         "ArtifactValidationDecision" => "May hold an otherwise matching provider file on grounded concerns. Releasing an eligible hold needs the separate permission above. Off by default.",

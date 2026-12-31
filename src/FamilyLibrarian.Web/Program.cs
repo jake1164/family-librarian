@@ -183,6 +183,16 @@ builder.Services.AddRateLimiter(options =>
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             }));
+    // Each cover photo is a model call and a catalog search, so a member gets far fewer of them than chat messages.
+    options.AddPolicy(CoverPhotoEndpoints.RateLimitPolicy, httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "anonymous",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = CoverPhotoEndpoints.PhotosPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
     options.AddFixedWindowLimiter(InteractionLinkEndpoints.GlobalRateLimitPolicy, limiterOptions =>
     {
         limiterOptions.PermitLimit = Math.Max(redemptionAttemptsPerMinute * 20, 100);
@@ -327,6 +337,7 @@ app.MapSmtpSettingsEndpoints();
 app.MapMatrixSettingsEndpoints();
 app.MapMatrixIdentityLinkEndpoints();
 app.MapConversationEndpoints();
+app.MapCoverPhotoEndpoints();
 app.MapChatSettingsEndpoints();
 app.MapModelTestEndpoints();
 app.MapModelGatewayEndpoints();

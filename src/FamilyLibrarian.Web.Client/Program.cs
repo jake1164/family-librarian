@@ -44,6 +44,7 @@ builder.Services.AddScoped<AntiforgeryTokenProvider>();
 builder.Services.AddScoped<AccountsApiClient>();
 builder.Services.AddScoped<FamilyLibrarian.Web.Client.Acquisition.AcquisitionLimitsApiClient>();
 builder.Services.AddScoped<CatalogApiClient>();
+builder.Services.AddScoped<CoverPhotoApiClient>();
 builder.Services.AddScoped<CatalogBrowseApiClient>();
 builder.Services.AddScoped<CatalogDiscoveryApiClient>();
 builder.Services.AddScoped(sp => new CatalogSearchState(sp.GetRequiredService<AuthenticationStateProvider>()));

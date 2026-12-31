@@ -1,0 +1,113 @@
+@implements IDisposable
+@using Microsoft.AspNetCore.Components.Forms
+@inject CoverPhotoApiClient Photos
+
+@if (available == true)
+{
+    <MudFileUpload @ref="upload" T="IBrowserFile" Accept="image/*" OnFilesChanged="IdentifyAsync" Disabled="@(Disabled || isReading)">
+        <CustomContent>
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.PhotoCamera"
+                       Class="cover-photo-button align-self-start"
+                       Disabled="@(Disabled || isReading)"
+                       OnClick="@(() => context.OpenFilePickerAsync())">
+                @(isReading ? "Reading the cover…" : "Use a cover photo")
+            </MudButton>
+        </CustomContent>
+        <SelectedTemplate></SelectedTemplate>
+    </MudFileUpload>
+    <div role="status">
+        @if (message is not null)
+        {
+            <MudText Typo="Typo.body2" Class="cover-photo-message mt-1">@message</MudText>
+        }
+    </div>
+}
+else if (available == false)
+{
+    <AuthorizeView Roles="Admin">
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="cover-photo-setup">
+            Searching by cover photo is off. To use it, turn on <strong>Identify books from cover images</strong> in
+            <MudLink Typo="Typo.caption" Href="admin/model-gateway">AI models</MudLink>.
+        </MudText>
+    </AuthorizeView>
+}
+
+@code {
+    private const string Failed = "The photo couldn't be read just now. Try again, or search by title.";
+
+    private readonly CancellationTokenSource disposal = new();
+    private MudFileUpload<IBrowserFile>? upload;
+    private CancellationTokenSource? reading;
+    private bool? available;
+    private bool isReading;
+    private string? message;
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>Raised with a search text the catalog has already answered.</summary>
+    [Parameter] public EventCallback<string> OnIdentified { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { available = await Photos.IsAvailableAsync(disposal.Token); }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>Drops a photo still being read, so its answer cannot replace a search the person has since typed.</summary>
+    public void Cancel()
+    {
+        reading?.Cancel();
+        message = null;
+    }
+
+    private async Task IdentifyAsync(InputFileChangeEventArgs args)
+    {
+        if (args.FileCount == 0 || isReading)
+        {
+            return;
+        }
+
+        isReading = true;
+        message = null;
+        using var current = CancellationTokenSource.CreateLinkedTokenSource(disposal.Token);
+        reading = current;
+        string? query = null;
+        try
+        {
+            var answer = await Photos.IdentifyAsync(args.File, current.Token);
+            current.Token.ThrowIfCancellationRequested();
+            query = answer.Query;
+            message = query is null ? answer.Message ?? Failed : null;
+        }
+        catch (OperationCanceledException) { }
+        catch (HttpRequestException)
+        {
+            message = Failed;
+        }
+        finally
+        {
+            reading = null;
+            isReading = false;
+        }
+
+        if (disposal.IsCancellationRequested)
+        {
+            return;
+        }
+
+        // The search this starts can take a while; the button must not look busy until it ends.
+        StateHasChanged();
+
+        // Lets the same photo be chosen again.
+        if (upload is not null) await upload.ClearAsync();
+        if (query is not null) await OnIdentified.InvokeAsync(query);
+    }
+
+    public void Dispose()
+    {
+        disposal.Cancel();
+        disposal.Dispose();
+    }
+}

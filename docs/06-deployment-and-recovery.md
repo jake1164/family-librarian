@@ -546,6 +546,27 @@ For automated lab and test installations only, `Conversation__Enabled=true` with
 `Conversation__WebEnabled=true` or `Conversation__MatrixEnabled=true` presets the
 switches. These apply only until a choice is saved on the settings page.
 
+## Search by cover photo
+
+Members can choose **Use a cover photo** on the Search page to find a book from a
+picture of its cover. The button is hidden until an administrator sets it up.
+
+Open **Settings → AI models** (`/admin/model-gateway`), turn on **Identify books
+from cover images**, and choose a model that can read pictures. Chat does not
+need to be on.
+
+If the role uses a cloud model, the photo leaves your server. The button then
+also needs:
+
+- **Allow roles to use cloud models**;
+- the permission below it, which covers details from downloaded files and cover
+  photos; and
+- cloud daily request and token limits above zero.
+
+Photos are never stored. The browser sends a smaller copy without embedded
+details such as location. Some browsers cannot open an iPhone's HEIC photos;
+choosing a JPEG works everywhere.
+
 ## Matrix messaging (Message the Librarian)
 
 Members see this feature as **Message the Librarian**; administrator pages call it

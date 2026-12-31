@@ -4,6 +4,16 @@ All notable changes to Family Librarian are documented here. Newest release at t
 
 ## [Unreleased]
 
+### Changes
+
+- **Use a cover photo** on the Search page finds a book from a picture of its cover. The title and author are read from
+  the photo and searched like any typed search. It works with Chat off.
+  - It appears after an administrator turns on **Identify books from cover images** under **AI models**, using a model
+    that can read pictures. See [Search by cover photo](docs/06-deployment-and-recovery.md#search-by-cover-photo).
+  - Photos are never stored, and location details are removed before the photo leaves the browser.
+  - A cloud model also needs the existing permission to send file details to cloud models. That permission now says it
+    covers cover photos; if you already turned it on, it applies to them too.
+
 ## [v1.0.0-alpha.7.16] — 2026-12-30
 
 Sources you have used can now be removed, held ebooks can be downloaded for review, and the application moves to

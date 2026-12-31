@@ -30,6 +30,7 @@ public sealed class SearchLanguageTests
         var antiforgery = new AntiforgeryTokenProvider(http);
         context.Services.AddSingleton(new CatalogApiClient(http, antiforgery));
         context.Services.AddSingleton(new CatalogAvailabilityApiClient(http, antiforgery));
+        context.Services.AddSingleton(new CoverPhotoApiClient(http, antiforgery));
         var state = new CatalogSearchState
         {
             SearchText = "insurgent",

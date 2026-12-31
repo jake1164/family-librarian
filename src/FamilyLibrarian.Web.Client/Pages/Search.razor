@@ -18,7 +18,7 @@
     </div>
 
     <MudPaper Class="pa-4" Elevation="1">
-        <form role="search" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+        <form role="search" @onsubmit="SearchTypedTextAsync" @onsubmit:preventDefault>
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
                 <MudTextField @bind-Value="searchText"
                               Label="Title, author, or ISBN"
@@ -34,6 +34,9 @@
                 </MudButton>
             </MudStack>
         </form>
+        <div class="mt-3">
+            <CoverPhotoButton @ref="coverPhoto" Disabled="@isLoadingMore" OnIdentified="SearchFromCoverAsync" />
+        </div>
         <MudSwitch T="bool"
                    Class="search-other-languages"
                    Label="Include other languages"
@@ -225,6 +228,7 @@
     private CancellationTokenSource? availabilityCancellation;
     private CancellationTokenSource? searchCancellation;
     private Guid? activeSearchRunId;
+    private CoverPhotoButton? coverPhoto;
 
     protected override void OnInitialized()
     {
@@ -236,6 +240,18 @@
         hasMore = SearchState.HasMore;
         // Opening a book cancels whatever was still being checked; pick those up again on the way back.
         StartAvailabilityLoad(results);
+    }
+
+    private Task SearchTypedTextAsync()
+    {
+        coverPhoto?.Cancel();
+        return SearchAsync();
+    }
+
+    private Task SearchFromCoverAsync(string query)
+    {
+        searchText = query;
+        return SearchAsync();
     }
 
     private async Task SearchAsync()

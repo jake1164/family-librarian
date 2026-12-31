@@ -378,6 +378,17 @@ URL is a user-facing deep-link hint, never a credential-bearing download URL.
 
 ---
 
+### Search by cover photo
+
+A member can search with a photo of a book cover. A vision model reads only the
+title and author. That reading is a lead, never an identification: it becomes a
+search only when the catalog returns results for it, and the member picks the
+book and requests it as usual. When a source does not answer, the member is told
+the cover could not be checked, not that the book was not found.
+
+Photos are limited per member, count against the member's daily AI limit, and
+are never stored. The control is hidden from members while no model can be used.
+
 ### Search result language
 
 Catalog search shows English results and results whose source states no

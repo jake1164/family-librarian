@@ -180,6 +180,7 @@ public sealed class CoverIdentificationTests
 
         Assert.AreEqual(CoverIdentificationStatus.Identified, result.Status);
         Assert.AreEqual("lbo", result.Choices.Single().ExternalId);
+        Assert.AreEqual("The Light Between Oceans M. L. Stedman", result.Query);
         Assert.IsTrue(tools.Calls.Contains("search:The Light Between Oceans M. L. Stedman"));
         var request = model.Calls.Single().Request;
         Assert.IsNull(request.Tools);
@@ -200,7 +201,40 @@ public sealed class CoverIdentificationTests
 
         Assert.AreEqual(CoverIdentificationStatus.NotIdentified, result.Status);
         Assert.AreEqual(0, result.Choices.Count, "The model's reading is never surfaced as an identification.");
+        Assert.IsNull(result.Query);
         Assert.IsTrue(tools.Calls.Contains("search:A Book Nobody Wrote"));
+    }
+
+    [TestMethod]
+    public async Task ACatalogThatDidNotAnswerIsNotReportedAsNoMatch()
+    {
+        var (service, _, tools, _) = Make((_, _) => ScriptedModel.Ok(HintJson()));
+        tools.Results["The Light Between Oceans M. L. Stedman"] = new ConversationSearchResult([], true, []);
+
+        var result = await service.IdentifyAsync(Guid.NewGuid(), Png(600, 900), "image/png", CancellationToken.None);
+
+        Assert.AreEqual(CoverIdentificationStatus.Unavailable, result.Status);
+        Assert.IsNull(result.Query);
+    }
+
+    [TestMethod]
+    [DataRow(true, false, false, 0, true, DisplayName = "Local")]
+    [DataRow(false, false, false, 0, false, DisplayName = "Role off")]
+    [DataRow(true, true, false, 10, false, DisplayName = "Cloud without the opt-in")]
+    [DataRow(true, true, true, 0, false, DisplayName = "Cloud with no daily allowance")]
+    [DataRow(true, true, true, 10, true, DisplayName = "Cloud with both")]
+    public async Task PhotosAreOfferedOnlyWhenTheSettingsLetOneReachAModel(bool roleEnabled, bool cloud, bool excerpts, int cloudRequests, bool expected)
+    {
+        var settings = new ModelGatewaySettings(Now);
+        settings.Configure("http://litellm.example.test:4000", cloud, null, Now);
+        settings.SetAllowCloudExcerpts(excerpts, null, Now);
+        settings.ConfigureRole(ModelRole.VisionCoverIdentification, roleEnabled, cloud ? ModelPlacement.Cloud : ModelPlacement.Local, "local/vision", "cloud/vision", null, Now);
+        settings.ConfigureLimits(ModelExecutionLimits.Default with { CloudDailyRequests = cloudRequests, CloudDailyTokens = cloudRequests * 20_000 }, null, Now);
+        settings.SetEnabled(true, null, Now);
+
+        var availability = new CoverPhotoAvailability(new ModelRoleResolver(new FakeGatewayStore { Settings = settings }, new PassThroughProtector()));
+
+        Assert.AreEqual(expected, await availability.IsAvailableAsync(CancellationToken.None));
     }
 
     [TestMethod]
