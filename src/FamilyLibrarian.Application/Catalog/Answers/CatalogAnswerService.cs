@@ -245,6 +245,7 @@ public sealed class CatalogAnswerService(
 
     private Task<CatalogAnswer> FreshAsync(Run run, CancellationToken ct) => run.Request.Operation switch
     {
+        _ when run.Request is { Subject: null, Book: { } book } => ForBookAsync(run, book, ct),
         CatalogAnswerOperation.PublicationForTitle => TitleAsync(run, ct),
         CatalogAnswerOperation.AuthorWorks or CatalogAnswerOperation.AuthorSeries => AuthorAsync(run, ct),
         // Latest, upcoming and next release are publication questions that a selected series or a selected author can ask. The
@@ -324,6 +325,106 @@ public sealed class CatalogAnswerService(
         }
 
         return Evaluate(run, subject, await LoadAuthorAsync(run, subject, null, ct), null, ct);
+    }
+
+    /// <summary>
+    /// "This series", "this author": reads the book's own record again within the allowance and continues with the series or author it
+    /// states by id. One is the subject; several are offered; none is said plainly. A name is never matched.
+    /// </summary>
+    private async Task<CatalogAnswer> ForBookAsync(Run run, CatalogBookRef book, CancellationToken ct)
+    {
+        var seed = await ReadBookAsync(run, book, ct);
+        if (seed.Failure is { } failure) return Compose(run, failure.Outcome, reasons: failure.Reasons);
+        if (seed.Candidates is not [var record, ..]) return Compose(run, CatalogAnswerOutcome.NoVerifiedMatch, reasons: [CatalogAnswerCodes.BookRecordNotFound]);
+
+        var byAuthor = run.Request.Operation is CatalogAnswerOperation.AuthorWorks or CatalogAnswerOperation.AuthorSeries;
+        IReadOnlyList<CatalogAnswerChoice> stated;
+        if (byAuthor)
+        {
+            stated = AuthorsOf(record);
+            if (stated.Count == 0) return Compose(run, CatalogAnswerOutcome.Unsupported, reasons: [CatalogAnswerCodes.AuthorIdsUnavailable]);
+        }
+        else
+        {
+            var claims = await SeriesChoicesFromAsync(run, seed, book.Title, ct);
+            if (claims.Failure is { } unread) return Compose(run, unread.Outcome, reasons: unread.Reasons);
+            if (claims.Choices.Count == 0)
+            {
+                // A source that cannot state series has said nothing about this book; one that can has said it has none.
+                return claims.Gaps
+                    ? Compose(run, CatalogAnswerOutcome.Unsupported, reasons: [CatalogAnswerCodes.SeriesClaimsUnsupported])
+                    : Compose(run, CatalogAnswerOutcome.NoVerifiedMatch, reasons: [CatalogAnswerCodes.BookSeriesNotStated]);
+            }
+
+            stated = claims.Choices;
+        }
+
+        if (stated.Count == 1)
+        {
+            run.Request = run.Request with { Subject = stated[0].Reference, Book = null };
+            return await FreshAsync(run, ct);
+        }
+
+        var offered = stated.Take(options.MaxChoices).ToArray();
+        var scopeCode = byAuthor ? "author-choices" : "series-choices";
+        var truncated = stated.Count > offered.Length;
+        ct.ThrowIfCancellationRequested();
+        var kept = RetainWindow(
+            run, null, new Page([], [], false, false, truncated, null, [.. run.Reports], scopeCode, CatalogReadKind.Choices, seed.ProviderId, false), offered);
+        return Compose(
+            run, CatalogAnswerOutcome.Clarification, choices: offered,
+            qualifiers: truncated ? [CatalogAnswerCodes.ListNotExhaustive] : [],
+            reasons: kept is null ? [CatalogAnswerCodes.ContextNotRetained] : [],
+            coverage: new CatalogAnswerCoverage([.. run.Reports], scopeCode, false, false, truncated, run.Now),
+            context: kept is null ? null : ContextFor(run, null));
+    }
+
+    /// <summary>One budgeted read of one record by its own id, from the source that issued it and no other.</summary>
+    private async Task<SeedResult> ReadBookAsync(Run run, CatalogBookRef book, CancellationToken ct)
+    {
+        var active = await providers.FindActiveProviderAsync(book.ProviderId, ct);
+        if (active is null)
+        {
+            var reason = providers.IsRegistered(book.ProviderId) ? "source-disabled" : "source-removed";
+            run.Reports.Add(new CatalogSourceReport(book.ProviderId, CatalogSourceState.Unavailable, reason, null));
+            return Failed(CatalogAnswerOutcome.Unavailable, reason);
+        }
+
+        if (active is not IBudgetedBookMetadataProvider budgeted)
+        {
+            run.Reports.Add(new CatalogSourceReport(book.ProviderId, CatalogSourceState.Unsupported, CatalogAnswerCodes.NoEligibleSource, null));
+            return Failed(CatalogAnswerOutcome.Unsupported, CatalogAnswerCodes.NoEligibleSource);
+        }
+
+        if (Enter(run, book.ProviderId) is { } refused) return new SeedResult([], run.Now, book.ProviderId, false, false, true, refused);
+        var operation = run.Journey!.BeginOperation(DiscoveryOperation.GetBookDetails, book.ProviderId, null);
+        if (operation is null) return new SeedResult([], run.Now, book.ProviderId, false, false, true, JourneyEnded(run, book.ProviderId).Failure);
+        run.ProviderReads++;
+        run.LastProviderId = book.ProviderId;
+        var read = await budgeted.GetDetailsBudgetedAsync(book.ExternalId, operation, ct);
+        run.Usages.Add(read.Usage);
+        ct.ThrowIfCancellationRequested();
+        var answered = read.Outcome is DiscoveryOutcome.Ok or DiscoveryOutcome.Empty;
+        run.Reports.Add(new CatalogSourceReport(book.ProviderId, answered ? CatalogSourceState.Checked : StateOf(read.Outcome), FirstNote(read.Notes), null));
+        return new SeedResult(
+            read.Value is { } record && string.Equals(record.ExternalId, book.ExternalId, StringComparison.Ordinal) ? [record] : [],
+            read.ObservedAtUtc, book.ProviderId, false, false, !answered, answered ? null : new Failure(OutcomeOf(read.Outcome), read.Notes));
+    }
+
+    /// <summary>The people one record credits as its authors, by the source's own ids.</summary>
+    private static CatalogAnswerChoice[] AuthorsOf(BookCandidate record)
+    {
+        var found = new Dictionary<string, CatalogAnswerChoice>(StringComparer.Ordinal);
+        foreach (var credit in record.AuthorCredits)
+        {
+            if (!string.IsNullOrWhiteSpace(credit.Role) && !string.Equals(credit.Role.Trim(), "author", StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrWhiteSpace(credit.Name) || credit.Name.Trim().Length > CatalogSubjectRef.MaxLabelLength ||
+                !SourceRef.TryCreate(record.ProviderId, credit.SourceAuthorId, ExternalReferenceEntityType.Author, out var id)) continue;
+            found.TryAdd(CatalogAnswerEntry.KeyOf(id!), new CatalogAnswerChoice(
+                CatalogSubjectRef.FromSource(CatalogSubjectKind.Author, credit.Name, id!), record.Title, null, record.ProviderId, "credit-on-book-record"));
+        }
+
+        return [.. found.Values];
     }
 
     private async Task<CatalogAnswer> TitleAsync(Run run, CancellationToken ct)

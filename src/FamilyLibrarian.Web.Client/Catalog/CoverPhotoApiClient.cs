@@ -37,9 +37,12 @@ public sealed class CoverPhotoApiClient(
         }
     }
 
-    public async Task<CoverPhotoResponse> IdentifyAsync(IBrowserFile photo, CancellationToken cancellationToken = default)
+    /// <summary>What to say when <see cref="PrepareAsync"/> cannot open a picture.</summary>
+    public const string CannotOpen = "This browser couldn't open that picture. Try a JPEG or PNG photo.";
+
+    /// <summary>The photo redrawn as a smaller JPEG, or null when this browser cannot open it.</summary>
+    public async Task<byte[]?> PrepareAsync(IBrowserFile photo, CancellationToken cancellationToken = default)
     {
-        byte[] bytes;
         try
         {
             var wait = photo.ContentType is "image/jpeg" or "image/png" or "image/webp" ? CommonFormatWait : OtherFormatWait;
@@ -48,11 +51,19 @@ public sealed class CoverPhotoApiClient(
             await using var stream = smaller.OpenReadStream(MaxBytes, cancellationToken);
             using var buffer = new MemoryStream();
             await stream.CopyToAsync(buffer, cancellationToken);
-            bytes = buffer.ToArray();
+            return buffer.ToArray();
         }
         catch (Exception exception) when (exception is JSException or IOException or TimeoutException)
         {
-            return new CoverPhotoResponse(null, "This browser couldn't open that picture. Try a JPEG or PNG photo.");
+            return null;
+        }
+    }
+
+    public async Task<CoverPhotoResponse> IdentifyAsync(IBrowserFile photo, CancellationToken cancellationToken = default)
+    {
+        if (await PrepareAsync(photo, cancellationToken) is not { } bytes)
+        {
+            return new CoverPhotoResponse(null, CannotOpen);
         }
 
         using var content = new ByteArrayContent(bytes);

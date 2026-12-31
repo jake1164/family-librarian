@@ -223,7 +223,41 @@ public sealed class ConversationState
     /// <summary>Only main-series entries were asked for ("main series"), so the same filter continues on a follow-up.</summary>
     public bool AnswerMainOnly { get; set; }
 
+    /// <summary>
+    /// The book "this series" and "this author" are about, kept while the answers about it are being read. A question about anything
+    /// else drops it.
+    /// </summary>
+    public ConversationChoiceRef? AboutBook { get; set; }
+
+    /// <summary>
+    /// A question (one of <see cref="ConversationActions"/>) waiting for the person to say which book of the list it is about. It is
+    /// only ever a question: a request is never held here.
+    /// </summary>
+    public string? PendingAction { get; set; }
+
+    /// <summary>The number of books was asked for, so a choice made on the way to the answer still gets the count.</summary>
+    public bool AnswerCount { get; set; }
+
     public static ConversationState Empty() => new();
+
+    /// <summary>The same list, with a question waiting for one of its numbers.</summary>
+    public ConversationState WithPending(string action)
+    {
+        var copy = (ConversationState)MemberwiseClone();
+        copy.PendingAction = action;
+        return copy;
+    }
+
+    /// <summary>One book of this list on its own, under the same retained answer, so "it" is that book.</summary>
+    public ConversationState FocusedOn(int index) => new()
+    {
+        Phase = ConversationPhase.ChoosingBook,
+        Query = Query,
+        Choices = [Choices[index]],
+        AnswerContext = AnswerContext,
+        EntryChoices = index < EntryChoices.Count ? [EntryChoices[index]] : [],
+        FocusEntry = index < EntryChoices.Count ? EntryChoices[index] : null
+    };
 
     /// <summary>The same list with no further page: nothing more is held, and nothing is asked for again.</summary>
     public ConversationState WithoutMore()

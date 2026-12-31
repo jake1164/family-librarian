@@ -567,6 +567,10 @@ Photos are never stored. The browser sends a smaller copy without embedded
 details such as location. Some browsers cannot open an iPhone's HEIC photos;
 choosing a JPEG works everywhere.
 
+With **web chat** on, the same setting adds a camera button to **Chat**, where a
+member can write a question with the photo. The Search page and Chat share a limit
+of 10 photos a minute per member.
+
 Members can also send a photo to the bot when **Matrix chat** is on; see
 [Matrix messaging](#matrix-messaging-message-the-librarian). If photos are not
 set up, the bot asks for the title instead. The homeserver must support Matrix
@@ -618,7 +622,8 @@ reached and how long to wait, and the newest code already received still works.
 Only sends that reach the homeserver count, and a restart clears the count.
 **Disconnect messaging** removes the connection.
 
-With Matrix chat on, a member can send a photo of a book cover to find the book.
+With Matrix chat on, a member can send a photo of a book cover to find the book,
+with a question as its caption if they like: "how many books are in this series?".
 One photo per book works best. Photos in encrypted conversations cannot be read.
 
 Once linked, notifications arrive as chat messages. A "did your book arrive?"

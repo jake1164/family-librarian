@@ -480,7 +480,12 @@ internal sealed class ConversationHarness
 
     public ConversationService Service => new(
         User, Tools, Sessions, Events, Transaction, Limiter, Options,
-        new ConversationAvailabilityReader(ChatSettings, Options), Clock, AnswerService ?? Answers, AnswerContexts, Interpreter, Diagnostics, accounts: Accounts);
+        new ConversationAvailabilityReader(ChatSettings, Options), Clock, AnswerService ?? Answers, AnswerContexts, Interpreter, Diagnostics, accounts: Accounts, covers: Covers, questions: Questions);
+
+    /// <summary>Reads photos. Null unless a test sets it.</summary>
+    public CoverIdentificationService? Covers { get; set; }
+
+    public IBookQuestionReader? Questions { get; set; }
 
     public int EventCounter { get; private set; }
 

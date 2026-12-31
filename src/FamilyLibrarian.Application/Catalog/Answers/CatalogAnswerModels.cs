@@ -441,6 +441,8 @@ public static class CatalogAnswerCodes
     public const string ClassFilterApplied = "class-filter-applied";
     public const string AuthorIdsUnavailable = "author-ids-unavailable";
     public const string SeriesClaimsUnsupported = "series-claims-unsupported";
+    public const string BookRecordNotFound = "book-record-not-found";
+    public const string BookSeriesNotStated = "book-series-not-stated";
     public const string NoChoicesFound = "no-choices-found";
     public const string ContinuationUnavailable = "continuation-unavailable";
     public const string ContextWindowCut = "context-window-cut";

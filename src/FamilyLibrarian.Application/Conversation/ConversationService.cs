@@ -43,7 +43,8 @@ public sealed partial class ConversationService(
     IConversationDiagnostics? diagnostics = null,
     IModelWorkflowObserver? workflow = null,
     IUserAccountStore? accounts = null,
-    CoverIdentificationService? covers = null) : IConversationService
+    CoverIdentificationService? covers = null,
+    IBookQuestionReader? questions = null) : IConversationService
 {
     private const int MaxScopeKeyLength = 200;
     private const int MaxEventIdLength = 255;
@@ -80,7 +81,7 @@ public sealed partial class ConversationService(
         }
 
         // Read the message first (pure, bounded by the length check above) so control messages can skip the rate allowance.
-        // What was written with a photo is not a command, so it is not read as one.
+        // What was written with a photo is a question about that photo, never a command, so it is not read as one here.
         var parsed = turn.Photo is null ? ConversationParser.Parse(text) : new ParsedConversationMessage(ConversationCommandKind.Photo);
         using var lease = await limiter.TryEnterAsync(userId, cancellationToken, countsTowardLimit: CountsAsTurn(parsed));
         if (lease is null)
@@ -175,7 +176,7 @@ public sealed partial class ConversationService(
         else
         {
             plan = turn.Photo is { } photo
-                ? await PhotoPlanAsync(userId, photo, hasMessage: !string.IsNullOrWhiteSpace(turn.Text), session.State, cancellationToken)
+                ? await PhotoPlanAsync(userId, photo, turn.Text, session.State, transport, scopeKey, cancellationToken)
                 : await PlanAsync(parsed, session.State, transport, scopeKey, cancellationToken);
         }
 
@@ -366,6 +367,14 @@ public sealed partial class ConversationService(
                     return await OrderPickPlanAsync(state, parsed.Number!.Value, transport, scopeKey, cancellationToken);
                 }
 
+                // The list was shown to find out which book a question is about, so the number answers that.
+                if (state.PendingAction is { } waiting && parsed.Number is { } chosen && chosen >= 1 && chosen <= state.Choices.Count)
+                {
+                    return ListLive(state, transport, scopeKey)
+                        ? await BookActionPlanAsync(state.FocusedOn(chosen - 1), 0, waiting, null, transport, scopeKey, cancellationToken)
+                        : ExpiredChoicePlan(state);
+                }
+
                 return await PickPlanAsync(state, parsed.Number!.Value, parsed.Formats, transport, scopeKey, cancellationToken);
 
             case ConversationCommandKind.Request:
@@ -510,7 +519,8 @@ public sealed partial class ConversationService(
     /// <summary>One question to the shared answer service, with the principal re-read before any provider work.</summary>
     private async Task<(TurnPlan Plan, CatalogAnswer? Answer)> AskAsync(
         CatalogAnswerRequest request, CatalogAnswerFilter filter, string transport, string scopeKey, ConversationState state,
-        bool requestIntent, IReadOnlyList<RequestMediaType>? formats, CancellationToken cancellationToken, IReadOnlySet<string>? alreadyShown = null)
+        bool requestIntent, IReadOnlyList<RequestMediaType>? formats, CancellationToken cancellationToken, IReadOnlySet<string>? alreadyShown = null,
+        ConversationChoiceRef? about = null, bool count = false)
     {
         if (CallerOf(transport, scopeKey) is not { } caller)
         {
@@ -521,7 +531,7 @@ public sealed partial class ConversationService(
         if (await PrincipalWithdrawnAsync(cancellationToken)) return (WithdrawnPlan(), null);
 
         var answer = await answers.AnswerAsync(caller, request, cancellationToken);
-        return (await AnswerTurnPlanAsync(answer, filter, requestIntent, formats, state, transport, scopeKey, cancellationToken, alreadyShown), answer);
+        return (await AnswerTurnPlanAsync(answer, filter, requestIntent, formats, state, transport, scopeKey, cancellationToken, alreadyShown, about, count), answer);
     }
 
     /// <summary>
@@ -531,7 +541,8 @@ public sealed partial class ConversationService(
     /// </summary>
     private async Task<TurnPlan> AnswerTurnPlanAsync(
         CatalogAnswer answer, CatalogAnswerFilter filter, bool requestIntent, IReadOnlyList<RequestMediaType>? formats,
-        ConversationState previous, string transport, string scopeKey, CancellationToken cancellationToken, IReadOnlySet<string>? alreadyShown = null)
+        ConversationState previous, string transport, string scopeKey, CancellationToken cancellationToken, IReadOnlySet<string>? alreadyShown = null,
+        ConversationChoiceRef? about = null, bool count = false)
     {
         ArgumentNullException.ThrowIfNull(answer);
         var budget = BudgetFor(transport);
@@ -544,7 +555,9 @@ public sealed partial class ConversationService(
             AnswerOperation = answer.Operation,
             AnswerPosition = answer.Position,
             AnswerNovelOnly = filter.NovelOnly,
-            AnswerMainOnly = filter.MainOnly
+            AnswerMainOnly = filter.MainOnly,
+            AboutBook = about,
+            AnswerCount = count
         };
 
         // The largest count of numbered items whose state is kept whole. Fewer than that may be shown (a long line can use the budget),
@@ -626,7 +639,7 @@ public sealed partial class ConversationService(
             }
 
             var fit = Fit(Math.Min(options.MaxChoices, offerable.Count), Build);
-            rendered = ConversationAnswerText.ForAnswer(answer, budget, fit, alreadyShown);
+            rendered = ConversationAnswerText.ForAnswer(answer, budget, fit, alreadyShown, count);
             Build(rendered.Offered);
         }
 
@@ -691,7 +704,7 @@ public sealed partial class ConversationService(
         var shown = CallerOf(transport, scopeKey) is { } caller
             ? answerContexts.GetShown(caller, reference.RootId, clock.UtcNow)
             : new HashSet<string>(StringComparer.Ordinal);
-        var (plan, answer) = await AskAsync(request, filter, transport, scopeKey, state, requestIntent: false, state.FormatHint, cancellationToken, shown);
+        var (plan, answer) = await AskAsync(request, filter, transport, scopeKey, state, requestIntent: false, state.FormatHint, cancellationToken, shown, state.AboutBook);
         if (answer is null || answer.Outcome == CatalogAnswerOutcome.ContextExpired) return plan;
 
         if (ConversationAnswerText.PrimaryKeys(answer).Any(key => !shown.Contains(key))) return plan;
@@ -774,7 +787,8 @@ public sealed partial class ConversationService(
                 Filter = filter
             };
         }
-        var (plan, _) = await AskAsync(request, filter, transport, scopeKey, state, state.RequestIntent, state.FormatHint, cancellationToken);
+        var (plan, _) = await AskAsync(
+            request, filter, transport, scopeKey, state, state.RequestIntent, state.FormatHint, cancellationToken, about: state.AboutBook, count: state.AnswerCount);
         return plan;
     }
 
@@ -803,7 +817,8 @@ public sealed partial class ConversationService(
             Order = state.Orders[number - 1],
             Filter = filter
         };
-        var (plan, _) = await AskAsync(request, filter, transport, scopeKey, state, state.RequestIntent, state.FormatHint, cancellationToken);
+        var (plan, _) = await AskAsync(
+            request, filter, transport, scopeKey, state, state.RequestIntent, state.FormatHint, cancellationToken, about: state.AboutBook, count: state.AnswerCount);
         return plan;
     }
 
@@ -1043,6 +1058,11 @@ public sealed partial class ConversationService(
             return await NextAfterFocusPlanAsync(state, transport, scopeKey, cancellationToken);
         }
 
+        if (BookQuestionOf(parsed.Action) is { } question)
+        {
+            return await SeriesOrAuthorPlanAsync(question, parsed.Action!, state, transport, scopeKey, cancellationToken);
+        }
+
         if (FocusIndex(state) is not { } index)
         {
             return Keep(ConversationReply.Of(ConversationReplyKind.NotUnderstood,
@@ -1051,11 +1071,24 @@ public sealed partial class ConversationService(
                     : "Tell me a book to look for first."), state);
         }
 
+        return await BookActionPlanAsync(state, index, parsed.Action, parsed.Formats, transport, scopeKey, cancellationToken);
+    }
+
+    /// <summary>One of the fixed actions on one book of the list. The book is always one the reader was shown or chose.</summary>
+    private async Task<TurnPlan> BookActionPlanAsync(
+        ConversationState state, int index, string? action, IReadOnlyList<RequestMediaType>? formats, string transport, string scopeKey,
+        CancellationToken cancellationToken)
+    {
         var choice = state.Choices[index];
-        switch (parsed.Action)
+        if (BookQuestionOf(action) is { } question)
+        {
+            return await AboutBookPlanAsync(choice, question, action!, state, transport, scopeKey, cancellationToken);
+        }
+
+        switch (action)
         {
             case ConversationActions.Request:
-                return await PickPlanAsync(state, index + 1, parsed.Formats, transport, scopeKey, cancellationToken);
+                return await PickPlanAsync(state, index + 1, formats, transport, scopeKey, cancellationToken);
 
             case ConversationActions.Details:
                 return Keep(await DetailsReplyAsync(state, index + 1, transport, scopeKey, cancellationToken), state);
@@ -1081,6 +1114,106 @@ public sealed partial class ConversationService(
                     state, transport, scopeKey, cancellationToken);
         }
     }
+
+    private static CatalogAnswerOperation? BookQuestionOf(string? action) => action switch
+    {
+        ConversationActions.SeriesBooks or ConversationActions.SeriesCount => CatalogAnswerOperation.SeriesMembers,
+        ConversationActions.AuthorBooks => CatalogAnswerOperation.AuthorWorks,
+        ConversationActions.AuthorSeries => CatalogAnswerOperation.AuthorSeries,
+        _ => null
+    };
+
+    /// <summary>
+    /// "how many are in this series?", "what else has this author written?", typed. The series or author already being read is meant
+    /// first, then the book in focus, then the book the last answers were about. With several books on show the reader says which.
+    /// </summary>
+    private async Task<TurnPlan> SeriesOrAuthorPlanAsync(
+        CatalogAnswerOperation operation, string action, ConversationState state, string transport, string scopeKey, CancellationToken cancellationToken)
+    {
+        var kind = operation == CatalogAnswerOperation.SeriesMembers ? CatalogSubjectKind.Series : CatalogSubjectKind.Author;
+        if (CatalogAnswerContextRef.TryParse(state.AnswerContext, out var reference) && reference?.Subject is { } subject && subject.Kind == kind)
+        {
+            if (!ListLive(state, transport, scopeKey)) return ExpiredChoicePlan(state);
+            var request = new CatalogAnswerRequest { Operation = operation, Subject = subject, ContextRootId = reference.RootId, Order = reference.Order };
+            var (plan, _) = await AskAsync(
+                request, CatalogAnswerFilter.None, transport, scopeKey, state, requestIntent: false, formats: null, cancellationToken,
+                about: state.AboutBook, count: action == ConversationActions.SeriesCount);
+            return plan.State.Phase == ConversationPhase.Idle ? Keep(plan.Reply, state) : plan;
+        }
+
+        if (FocusIndex(state) is { } index)
+        {
+            return ListLive(state, transport, scopeKey)
+                ? await AboutBookPlanAsync(state.Choices[index], operation, action, state, transport, scopeKey, cancellationToken)
+                : ExpiredChoicePlan(state);
+        }
+
+        if (state.AboutBook is { } about)
+        {
+            return await AboutBookPlanAsync(about, operation, action, state, transport, scopeKey, cancellationToken);
+        }
+
+        return state.Choices.Count > 1
+            ? Keep(ConversationReply.Of(ConversationReplyKind.NotUnderstood,
+                $"Which book do you mean? Reply with its number and I'll {Promise(action)}."), state.WithPending(action))
+            : Keep(ConversationReply.Of(ConversationReplyKind.NotUnderstood,
+                "I don't know which book you mean. Tell me its title first, then ask again."), state);
+    }
+
+    /// <summary>
+    /// A question about the series or author of one known book. The book's own catalog record says which series or author that is. Only
+    /// when its source cannot say is the name the catalog showed looked up instead, and then the reader confirms the match. When
+    /// nothing can be listed the book stays in focus.
+    /// </summary>
+    private async Task<TurnPlan> AboutBookPlanAsync(
+        ConversationChoiceRef book, CatalogAnswerOperation operation, string action, ConversationState state, string transport, string scopeKey,
+        CancellationToken cancellationToken)
+    {
+        var aboutSeries = operation == CatalogAnswerOperation.SeriesMembers;
+        var author = book.Authors.Split(", ")[0].Trim();
+        async Task<(TurnPlan Plan, CatalogAnswer? Answer)> Ask(CatalogAnswerRequest request) => await AskAsync(
+            request, CatalogAnswerFilter.None, transport, scopeKey, state, requestIntent: false, formats: null, cancellationToken,
+            about: book, count: action == ConversationActions.SeriesCount);
+
+        if (!string.IsNullOrEmpty(book.ExternalId))
+        {
+            var (plan, answer) = await Ask(new CatalogAnswerRequest
+            {
+                Operation = operation,
+                Book = new CatalogBookRef(book.ProviderId, book.ExternalId, book.Title)
+            });
+            if (answer is null || plan.State.Phase != ConversationPhase.Idle) return plan;
+
+            // Busy, slow or failed sources say nothing about the book, and asking by name would only add to the load.
+            if (answer.Outcome is not (CatalogAnswerOutcome.Unsupported or CatalogAnswerOutcome.Unavailable or CatalogAnswerOutcome.NoVerifiedMatch))
+            {
+                return Keep(plan.Reply, state);
+            }
+        }
+
+        var name = aboutSeries ? book.SeriesName?.Trim() : author;
+        if (string.IsNullOrEmpty(name))
+        {
+            return Keep(ConversationReply.Of(ConversationReplyKind.Text, aboutSeries
+                ? $"The catalog doesn't show a series for “{book.Title}”. It may not be part of one, or the catalog may not list it."
+                : $"The catalog doesn't show who wrote “{book.Title}”, so I can't look up their books."), state);
+        }
+
+        var (named, _) = await Ask(new CatalogAnswerRequest { Operation = operation, Text = name });
+        return named.State.Phase == ConversationPhase.Idle ? Keep(named.Reply, state) : named;
+    }
+
+    /// <summary>What a waiting question will do once the reader says which book, as the end of "I'll ...".</summary>
+    private static string Promise(string action) => action switch
+    {
+        ConversationActions.SeriesBooks => "list the books in its series",
+        ConversationActions.SeriesCount => "count the books in its series",
+        ConversationActions.AuthorBooks => "list its author's books",
+        ConversationActions.AuthorSeries => "list its author's series",
+        ConversationActions.Next => "look for the next book",
+        ConversationActions.Availability => "check the library for it",
+        _ => "tell you about it"
+    };
 
     /// <summary>
     /// "what comes next?" about the book the last answer was about: the next strictly greater place in the retained series, read from
@@ -1166,11 +1299,13 @@ public sealed partial class ConversationService(
     }
 
     /// <summary>
-    /// A cover photo becomes the same numbered list a typed search gives, so picking, formats and requesting work as usual. A photo
-    /// that finds nothing leaves the current conversation as it was.
+    /// A cover photo becomes the same numbered list a typed search gives, so picking, formats and requesting work as usual. A question
+    /// sent with it is answered once the catalog confirms the book: at once when one record is clearly it, otherwise when the reader
+    /// picks. A request always waits for the reader's own pick. A photo that finds nothing leaves the conversation as it was.
     /// </summary>
     private async Task<TurnPlan> PhotoPlanAsync(
-        Guid userId, ConversationPhotoSource open, bool hasMessage, ConversationState state, CancellationToken cancellationToken)
+        Guid userId, ConversationPhotoSource open, string? text, ConversationState state, string transport, string scopeKey,
+        CancellationToken cancellationToken)
     {
         const string askForTitle = "Tell me the title, or the title and author, and I'll look it up.";
         var photo = covers is null ? new ConversationPhoto(null, Supported: false) : await open(cancellationToken);
@@ -1191,15 +1326,78 @@ public sealed partial class ConversationService(
             return Keep(ConversationReply.Of(kind, $"{result.Reason} {askForTitle}"), state);
         }
 
-        var note = hasMessage ? "I only looked at the photo, not the message you sent with it.\n" : "";
-        return ChoicesPlan(
-            result.Choices.Take(options.MaxChoices).ToArray(), result.Query!, formats: null, requestIntent: false, result.SomeSourcesUnavailable,
-            $"{note}I read “{result.Query}” on that cover and found these:");
+        var found = result.Choices.Take(options.MaxChoices).ToArray();
+        var question = await ReadPhotoQuestionAsync(userId, text, cancellationToken);
+        var lead = $"I read “{result.Query}” on that cover and found {(found.Length == 1 ? "this" : "these")}:";
+        TurnPlan List(IReadOnlyList<RequestMediaType>? formats, bool requestIntent, string opening, string? ask = null) =>
+            ChoicesPlan(found, result.Query!, formats, requestIntent, result.SomeSourcesUnavailable, opening, ask);
+
+        switch (question?.Action)
+        {
+            case null:
+                return List(null, false, "I wasn't sure what you were asking about this book. Try “list this series”, “what else has this author written?” or “do we have it?”.\n" + lead);
+
+            case ConversationActions.Find:
+                return List(null, false, lead);
+
+            case ConversationActions.Request:
+                return List(question.Formats, true, lead);
+
+            case { } action when result.ClearMatch is { } index && index < found.Length:
+                var book = found[index];
+                var about = new ConversationState { Phase = ConversationPhase.ChoosingBook, Query = ConversationState.Clip(result.Query), Choices = [book] };
+                var plan = await BookActionPlanAsync(about, 0, action, null, transport, scopeKey, cancellationToken);
+                var title = ConversationState.Ellipsize(book.Title, 120, "Untitled record");
+                return plan with
+                {
+                    Reply = plan.Reply.After(book.Authors.Length > 0
+                        ? $"That looks like “{title}” by {ConversationState.Ellipsize(book.Authors, 100, "an unnamed author")}."
+                        : $"That looks like “{title}”.")
+                };
+
+            case { } action:
+                var list = List(null, false, lead, $"Reply with the number of your book and I'll {Promise(action)}.");
+                return list with { State = list.State.WithPending(action) };
+        }
+    }
+
+    /// <summary>
+    /// What was written with a photo, as one of the fixed questions about that book; null when it cannot be told. Fixed wordings are
+    /// read first and an optional model reads the rest. The model sees only the message, and formats come only from its words.
+    /// </summary>
+    private async Task<ParsedConversationMessage?> ReadPhotoQuestionAsync(Guid userId, string? text, CancellationToken cancellationToken)
+    {
+        if (ConversationParser.ReadPhotoQuestion(text) is { } fixedReading) return fixedReading;
+        if (questions is null || ConversationParser.LooksLikeInstructions(text)) return null;
+
+        BookQuestionReading? reading;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            reading = await questions.ReadAsync(userId, text!, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            diagnostics?.StepCompleted(ConversationSteps.Interpreter, System.Diagnostics.Stopwatch.GetElapsedTime(started), "failed");
+            return null;
+        }
+
+        diagnostics?.StepCompleted(ConversationSteps.Interpreter, System.Diagnostics.Stopwatch.GetElapsedTime(started), reading?.Action ?? "none");
+        if (reading is null) return null;
+        if (workflow is not null)
+        {
+            await workflow.ObserveAsync(
+                reading.UsageRecordId, reading.Action is null ? ModelWorkflowEffect.Abstained : ModelWorkflowEffect.IntentUsed, cancellationToken);
+        }
+
+        return reading.Action is null
+            ? null
+            : new ParsedConversationMessage(ConversationCommandKind.Reference, Action: reading.Action, Formats: ConversationParser.FormatsNamed(text));
     }
 
     private static TurnPlan ChoicesPlan(
         IReadOnlyList<ConversationChoiceRef> found, string label, IReadOnlyList<RequestMediaType>? formats, bool requestIntent,
-        bool someSourcesUnavailable, string? lead)
+        bool someSourcesUnavailable, string? lead, string? ask = null)
     {
         var next = new ConversationState
         {
@@ -1219,9 +1417,13 @@ public sealed partial class ConversationService(
         }
 
         var hint = formats is { Count: > 0 } ? $" as {FormatList(formats)}" : "";
-        lines.Append(requestIntent
-            ? $"\nReply with a number to request it{hint}, or “details 2” for more."
-            : "\nReply with a number to pick one, “details 2” for more, or “request 2 audiobook”.");
+        // The example is a number the reader can see.
+        var example = choices.Length > 1 ? 2 : 1;
+        lines.Append(ask is not null
+            ? $"\n{ask}"
+            : requestIntent
+            ? $"\nReply with a number to request it{hint}, or “details {example}” for more."
+            : $"\nReply with a number to pick one, “details {example}” for more, or “request {example} audiobook”.");
         if (someSourcesUnavailable)
         {
             lines.Append("\n(Some catalog sources didn't respond, so this list may be incomplete.)");
@@ -1487,6 +1689,7 @@ public sealed partial class ConversationService(
         "• “the latest Expanse book”, “book 5 of The Expanse”, “what comes next?”\n" +
         "• “upcoming Murderbot books”, “when is <title> coming out?”\n" +
         "• “what has Becky Chambers written?” for an author's works\n" +
+        "• “list this series”, “how many are in this series?”, “what else has this author written?” about the last book\n" +
         "• “editions 1” lists a book's edition titles from its source\n" +
         "• “more” shows the next part of a long list\n" +
         "• “Do we have Dune?” checks the library\n" +

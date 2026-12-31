@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using FamilyLibrarian.Application.Catalog;
+using FamilyLibrarian.Application.Catalog.Identity;
 using FamilyLibrarian.Application.ModelGateway;
 using FamilyLibrarian.Application.ModelTesting;
 using FamilyLibrarian.Domain.ModelGateway;
@@ -272,10 +273,11 @@ public enum CoverIdentificationStatus
 /// words: a model's reading of a picture identifies nothing until a verified lookup agrees.
 /// </summary>
 /// <param name="SomeSourcesUnavailable">The cover was identified, but not every catalog source answered.</param>
+/// <param name="ClearMatch">The one choice whose title and author are the ones on the cover; null when a person has to say which it is.</param>
 /// <param name="Query">The search text that found <see cref="Choices"/>; null unless the cover was identified.</param>
 public sealed record CoverIdentificationResult(
     CoverIdentificationStatus Status, IReadOnlyList<ConversationChoiceRef> Choices, string? Reason = null, string? Query = null,
-    bool SomeSourcesUnavailable = false);
+    bool SomeSourcesUnavailable = false, int? ClearMatch = null);
 
 /// <summary>
 /// Reads the title and author off a cover photo with an optional vision model, then insists on a catalog lookup (alpha.6 M4-5).
@@ -330,12 +332,27 @@ public sealed class CoverIdentificationService(IModelExecutionPolicy policy, ICo
         if (workflow is not null) await workflow.ObserveAsync(execution.UsageRecordId, ModelWorkflowEffect.CoverSearchCompleted, cancellationToken);
         if (found.Choices.Count > 0)
         {
-            return new(CoverIdentificationStatus.Identified, found.Choices, Query: query, SomeSourcesUnavailable: found.SomeSourcesUnavailable);
+            return new(CoverIdentificationStatus.Identified, found.Choices, Query: query, SomeSourcesUnavailable: found.SomeSourcesUnavailable, ClearMatch: ClearMatch(hint, found.Choices));
         }
 
         // A source that did not answer says nothing about the book.
         return found.SomeSourcesUnavailable
             ? new(CoverIdentificationStatus.Unavailable, [], "The catalog didn't answer, so the cover couldn't be checked. Try again shortly.")
             : new(CoverIdentificationStatus.NotIdentified, [], "Nothing in the catalog matched that cover.");
+    }
+
+    /// <summary>
+    /// Exactly one record with the title and an author read off the cover. A cover with no legible author is clear only when the
+    /// catalog returned a single record, because many books share a title.
+    /// </summary>
+    private static int? ClearMatch(CoverHint hint, IReadOnlyList<ConversationChoiceRef> choices)
+    {
+        var title = CatalogIdentityPolicy.TitleKey(hint.Title);
+        if (title.Length == 0 || (hint.Author is null && choices.Count > 1)) return null;
+        var author = CatalogIdentityPolicy.AuthorKey(hint.Author ?? string.Empty);
+        var matches = Enumerable.Range(0, choices.Count).Where(index =>
+            CatalogIdentityPolicy.TitleKey(choices[index].Title) == title &&
+            (hint.Author is null || choices[index].Authors.Split(", ").Any(name => CatalogIdentityPolicy.AuthorKey(name) == author))).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 }

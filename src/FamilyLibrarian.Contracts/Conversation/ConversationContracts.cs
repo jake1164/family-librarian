@@ -8,6 +8,12 @@ namespace FamilyLibrarian.Contracts.Conversation;
 /// </summary>
 public sealed record ConversationMessageRequest(string Text, string? MessageId, string? ListId = null);
 
+/// <summary>
+/// A photo of a book cover, with what was written about it. The photo travels inside the JSON body, because a form upload can be
+/// buffered to disk. <paramref name="MessageId"/> works as it does for <see cref="ConversationMessageRequest"/>.
+/// </summary>
+public sealed record ConversationPhotoRequest(byte[] Photo, string? Text, string? MessageId);
+
 public sealed record ConversationChoiceResponse(int Number, string Title, string Authors, string? Detail);
 
 public sealed record ConversationRequestSummaryResponse(
@@ -43,6 +49,8 @@ public sealed record ConversationReplyResponse(
     Guid? RequestId,
     bool Replayed,
     IReadOnlyList<ConversationAnswerCardResponse> Answers,
-    string? ListId = null);
+    string? ListId = null,
+    string? Lead = null);
 
-public sealed record ConversationStatusResponse(bool Enabled, int MaxMessageLength);
+/// <param name="Photos">Whether a photo of a book can be read right now. False hides the control; no reason is given to members.</param>
+public sealed record ConversationStatusResponse(bool Enabled, int MaxMessageLength, bool Photos = false);

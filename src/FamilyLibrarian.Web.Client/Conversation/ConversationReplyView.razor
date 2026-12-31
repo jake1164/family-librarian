@@ -5,7 +5,11 @@
     <MudStack Spacing="2">
         @if (Reply.Answers.Count > 0)
         {
-            @* The card states the same facts as the text; showing both would repeat every line. *@
+            @* The card states the same facts as the text; showing both would repeat every line. Only the opening is not in it. *@
+            @if (!string.IsNullOrWhiteSpace(Reply.Lead))
+            {
+                <MudText Typo="Typo.body1">@Reply.Lead</MudText>
+            }
             @foreach (var card in Reply.Answers)
             {
                 <ConversationAnswerCardView Card="card" />

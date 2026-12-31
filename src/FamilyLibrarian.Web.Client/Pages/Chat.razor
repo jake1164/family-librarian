@@ -1,10 +1,13 @@
 @page "/chat"
 @attribute [Authorize]
 @using FamilyLibrarian.Contracts.Conversation
+@using FamilyLibrarian.Web.Client.Catalog
 @using FamilyLibrarian.Web.Client.Conversation
+@using Microsoft.AspNetCore.Components.Forms
 @using System.Diagnostics
 @implements IDisposable
 @inject ConversationApiClient Conversation
+@inject CoverPhotoApiClient Photos
 
 <PageTitle>Chat · Family Librarian</PageTitle>
 
@@ -59,16 +62,51 @@
         </MudStack>
 
         <form @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
-            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <div role="status">
+                @if (photo is not null)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="chat-photo-attached mb-2">
+                        <MudIcon Icon="@Icons.Material.Filled.PhotoCamera" Size="Size.Small" aria-hidden="true" />
+                        <MudText Typo="Typo.body2">Photo attached. Add a question if you like, such as “list this series”.</MudText>
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="@isSending" OnClick="@(() => photo = null)">Remove photo</MudButton>
+                    </MudStack>
+                }
+                else if (photoMessage is not null)
+                {
+                    <MudText Typo="Typo.body2" Class="chat-photo-message mb-2">@photoMessage</MudText>
+                }
+            </div>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                @if (status.Photos)
+                {
+                    <MudFileUpload @ref="upload" T="IBrowserFile" Accept="image/*" OnFilesChanged="AttachAsync" Disabled="@(isSending || isPreparing)">
+                        <CustomContent>
+                            <MudIconButton Icon="@Icons.Material.Filled.PhotoCamera" Color="Color.Primary" Class="chat-photo-button"
+                                           Disabled="@(isSending || isPreparing)" title="Attach a photo of a book"
+                                           aria-label="Attach a photo of a book"
+                                           OnClick="@(() => context.OpenFilePickerAsync())" />
+                        </CustomContent>
+                        <SelectedTemplate></SelectedTemplate>
+                    </MudFileUpload>
+                }
                 <MudTextField @bind-Value="draft" Label="Message" Variant="Variant.Outlined" Immediate="true"
                               MaxLength="@status.MaxMessageLength" Disabled="@isSending" AutoFocus="true"
                               Class="flex-grow-1" aria-label="Message to the librarian" />
                 <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary"
-                           Disabled="@(isSending || string.IsNullOrWhiteSpace(draft))">Send</MudButton>
+                           Disabled="@(isSending || isPreparing || (photo is null && string.IsNullOrWhiteSpace(draft)))">Send</MudButton>
                 <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.RestartAlt" Disabled="@(isSending || entries.Count == 0)"
                            OnClick="StartOverAsync">New conversation</MudButton>
             </MudStack>
         </form>
+        @if (!status.Photos)
+        {
+            <AuthorizeView Roles="Admin">
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="chat-photo-setup">
+                    Asking about a photo of a book is off. To use it, turn on <strong>Identify books from cover images</strong> in
+                    <MudLink Typo="Typo.caption" Href="admin/model-gateway">AI models</MudLink>.
+                </MudText>
+            </AuthorizeView>
+        }
     }
 </MudStack>
 
@@ -79,6 +117,11 @@
     private ConversationStatusResponse? status;
     private string draft = string.Empty;
     private bool isSending;
+    private readonly CancellationTokenSource disposal = new();
+    private MudFileUpload<IBrowserFile>? upload;
+    private byte[]? photo;
+    private string? photoMessage;
+    private bool isPreparing;
     private Stopwatch? stopwatch;
     private Timer? ticker;
 
@@ -96,21 +139,48 @@
 
     private Task SubmitAsync()
     {
+        if (isSending || isPreparing) return Task.CompletedTask;
         var text = draft.Trim();
+        var attached = photo;
+        if (text.Length == 0 && attached is null) return Task.CompletedTask;
         draft = string.Empty;
-        return text.Length == 0 ? Task.CompletedTask : SendAsync(text, null);
+        photo = null;
+        photoMessage = null;
+        return SendAsync(text, null, attached);
+    }
+
+    // The photo is made smaller here and waits for Send, so a question can be written with it.
+    private async Task AttachAsync(InputFileChangeEventArgs args)
+    {
+        if (args.FileCount == 0 || isPreparing || isSending) return;
+        isPreparing = true;
+        photoMessage = "Opening the photo…";
+        photo = null;
+        try
+        {
+            photo = await Photos.PrepareAsync(args.File, disposal.Token);
+            photoMessage = photo is null ? CoverPhotoApiClient.CannotOpen : null;
+            // Lets the same photo be chosen again.
+            if (upload is not null) await upload.ClearAsync();
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            isPreparing = false;
+        }
     }
 
     // A fresh id per message: a retry of the same message (not a repeat of the same words) is what the id protects.
-    private async Task SendAsync(string text, string? listId = null)
+    private async Task SendAsync(string text, string? listId = null, byte[]? attached = null)
     {
         if (isSending) return;
         isSending = true;
-        entries.Add(new Entry(text, null));
+        entries.Add(new Entry(attached is null ? text : $"[Photo] {text}".TrimEnd(), null));
         StartClock();
         try
         {
-            var reply = await Conversation.SendAsync(text, Guid.NewGuid().ToString("N"), listId);
+            var id = Guid.NewGuid().ToString("N");
+            var reply = attached is null ? await Conversation.SendAsync(text, id, listId) : await Conversation.SendPhotoAsync(attached, text, id);
             entries.Add(reply is null
                 ? new Entry(null, Fallback("Chat isn't available right now. Please sign in again or use search."), stopwatch?.Elapsed)
                 : new Entry(null, reply, stopwatch?.Elapsed));
@@ -133,6 +203,8 @@
         if (isSending) return;
         isSending = true;
         entries.Clear();
+        photo = null;
+        photoMessage = null;
         StartClock();
         try
         {
@@ -167,7 +239,12 @@
             ? $"{elapsed.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} s"
             : $"{elapsed.TotalSeconds.ToString("0", System.Globalization.CultureInfo.InvariantCulture)} s";
 
-    public void Dispose() => ticker?.Dispose();
+    public void Dispose()
+    {
+        ticker?.Dispose();
+        disposal.Cancel();
+        disposal.Dispose();
+    }
 
     private static ConversationReplyResponse Fallback(string text) => new("Unavailable", text, [], [], [], null, false, []);
 }

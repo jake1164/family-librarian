@@ -19,7 +19,7 @@ public sealed class CoverPhotoEndpointTests
     private const string Route = "/api/v1/catalog/cover-photo/";
     private const string HobbitReply = "{\"schema\":\"cover-identification/1\",\"legible\":true,\"title\":\"The Hobbit\",\"author\":null}";
 
-    private sealed class VisionModel(string reply) : IModelClient
+    internal sealed class VisionModel(string reply) : IModelClient
     {
         public List<ModelRequest> Requests { get; } = [];
 
@@ -36,7 +36,7 @@ public sealed class CoverPhotoEndpointTests
         services.AddSingleton(model);
     });
 
-    private static async Task<HttpClient> SignInAsync(FamilyLibrarianAppFactory factory, string email, string password, bool withToken = true)
+    internal static async Task<HttpClient> SignInAsync(FamilyLibrarianAppFactory factory, string email, string password, bool withToken = true)
     {
         var client = factory.CreateClient();
         using var login = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest { Email = email, Password = password });
@@ -49,7 +49,7 @@ public sealed class CoverPhotoEndpointTests
         return client;
     }
 
-    private static async Task EnableVisionAsync(FamilyLibrarianAppFactory factory)
+    internal static async Task EnableVisionAsync(FamilyLibrarianAppFactory factory)
     {
         using var admin = await SignInAsync(factory, FamilyLibrarianAppFactory.AdminEmail, FamilyLibrarianAppFactory.AdminPassword);
         using var save = await admin.PutAsJsonAsync("/api/v1/admin/model-gateway/", new SaveModelGatewaySettingsRequest("http://example.test", false,

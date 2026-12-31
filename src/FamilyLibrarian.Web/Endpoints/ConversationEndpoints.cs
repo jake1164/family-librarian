@@ -1,5 +1,7 @@
 using FamilyLibrarian.Application.Conversation;
+using FamilyLibrarian.Application.ModelGateway;
 using FamilyLibrarian.Contracts.Conversation;
+using Microsoft.AspNetCore.Mvc;
 
 namespace FamilyLibrarian.Web.Endpoints;
 
@@ -15,6 +17,9 @@ internal static class ConversationEndpoints
     private const int MaxMessageIdLength = 100;
     private const int MaxListIdLength = 40;
 
+    /// <summary>The largest photo as base64 (a third larger), with room for the message.</summary>
+    public const int MaxPhotoRequestBytes = ModelExecutionPolicy.MaxImageBytes / 3 * 4 + 64 * 1024;
+
     public static void MapConversationEndpoints(this IEndpointRouteBuilder app)
     {
         var conversation = app.MapGroup("/api/v1/conversation")
@@ -23,11 +28,20 @@ internal static class ConversationEndpoints
 
         conversation.MapGet("/status", GetStatusAsync);
         conversation.MapPost("/messages", SendMessageAsync).RequireRateLimiting(RateLimitPolicy);
+
+        // The same allowance as the Search page's photos: both spend the same model.
+        conversation.MapPost("/photos", SendPhotoAsync)
+            .RequireRateLimiting(CoverPhotoEndpoints.RateLimitPolicy)
+            .WithMetadata(new RequestSizeLimitAttribute(MaxPhotoRequestBytes));
     }
 
     private static async Task<IResult> GetStatusAsync(
-        ConversationOptions options, IConversationAvailability availability, CancellationToken cancellationToken) =>
-        Results.Ok(new ConversationStatusResponse((await availability.GetAsync(cancellationToken)).Web, options.MaxInputCharacters));
+        ConversationOptions options, IConversationAvailability availability, CoverPhotoAvailability photos, CancellationToken cancellationToken)
+    {
+        var enabled = (await availability.GetAsync(cancellationToken)).Web;
+        return Results.Ok(new ConversationStatusResponse(
+            enabled, options.MaxInputCharacters, enabled && await photos.IsAvailableAsync(cancellationToken)));
+    }
 
     private static async Task<IResult> SendMessageAsync(
         ConversationMessageRequest request,
@@ -56,6 +70,35 @@ internal static class ConversationEndpoints
         var result = await conversation.HandleAsync(
             new ConversationTurn(ConversationTransports.Web, WebScopeKey, messageId, request.Text ?? string.Empty, listId), cancellationToken);
 
+        return Answer(result);
+    }
+
+    private static async Task<IResult> SendPhotoAsync(
+        ConversationPhotoRequest request,
+        IConversationAvailability availability,
+        CoverPhotoAvailability photos,
+        IConversationService conversation,
+        CancellationToken cancellationToken)
+    {
+        if (!(await availability.GetAsync(cancellationToken)).Web || !await photos.IsAvailableAsync(cancellationToken))
+        {
+            return Results.NotFound();
+        }
+
+        var messageId = string.IsNullOrWhiteSpace(request.MessageId) ? null : request.MessageId.Trim();
+        if (messageId is { Length: > MaxMessageIdLength })
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["messageId"] = ["The message id is too long."] });
+        }
+
+        var photo = new ConversationPhoto(request.Photo ?? []);
+        return Answer(await conversation.HandleAsync(
+            new ConversationTurn(ConversationTransports.Web, WebScopeKey, messageId, request.Text ?? string.Empty, Photo: _ => Task.FromResult(photo)),
+            cancellationToken));
+    }
+
+    private static IResult Answer(ConversationTurnResult result)
+    {
         var response = ToResponse(result);
         return result.Reply.Kind switch
         {
@@ -84,5 +127,6 @@ internal static class ConversationEndpoints
                 group.Lines.Select(line => new ConversationAnswerLineResponse(line.Title, line.Authors, line.Facts, line.Href)).ToArray())).ToArray(),
             card.Notes,
             card.Href)).ToArray(),
-        result.Reply.ListId);
+        result.Reply.ListId,
+        result.Reply.Lead);
 }

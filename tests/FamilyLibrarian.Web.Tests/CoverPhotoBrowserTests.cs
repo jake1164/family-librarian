@@ -37,15 +37,14 @@ public sealed class CoverPhotoBrowserTests
         }
         """;
 
-    private sealed class VisionModel : IModelClient
+    private sealed class VisionModel(string reply = "{\"schema\":\"cover-identification/1\",\"legible\":true,\"title\":\"The Hobbit\",\"author\":null}") : IModelClient
     {
         public List<ModelImage> Images { get; } = [];
 
         public Task<ModelResponse> CompleteAsync(ModelConnection connection, ModelRequest request, CancellationToken cancellationToken)
         {
             Images.AddRange(request.Messages.SelectMany(message => message.Images ?? []));
-            return Task.FromResult(new ModelResponse(true, ModelFailureKind.None, null,
-                "{\"schema\":\"cover-identification/1\",\"legible\":true,\"title\":\"The Hobbit\",\"author\":null}", [], "stop", "test/vision", new(10, 10, 20), 1));
+            return Task.FromResult(new ModelResponse(true, ModelFailureKind.None, null, reply, [], "stop", "test/vision", new(10, 10, 20), 1));
         }
     }
 
@@ -54,6 +53,81 @@ public sealed class CoverPhotoBrowserTests
     {
         var detail = Encoding.ASCII.GetBytes("Exif\0\0" + PrivateDetail);
         return [0xFF, 0xD8, 0xFF, 0xE1, 0, (byte)(detail.Length + 2), .. detail, .. jpeg.AsSpan(2)];
+    }
+
+    private static async Task EnableVisionAsync(IServiceProvider services)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var settings = new ModelGatewaySettings(DateTimeOffset.UtcNow);
+        settings.Configure("http://example.test", false, null, DateTimeOffset.UtcNow);
+        settings.ConfigureRole(ModelRole.VisionCoverIdentification, true, ModelPlacement.Local, "test/vision", null, null, DateTimeOffset.UtcNow);
+        settings.SetEnabled(true, null, DateTimeOffset.UtcNow);
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        database.Add(settings);
+        await database.SaveChangesAsync();
+    }
+
+    private static async Task SignInAsync(IPage page, Uri address)
+    {
+        await page.GotoAsync(address.ToString());
+        await page.GetByLabel("Email", new() { Exact = true }).FillAsync(WebTestFixture.UserEmail);
+        await page.GetByLabel("Password", new() { Exact = true }).FillAsync(WebTestFixture.UserPassword);
+        await page.GetByRole(AriaRole.Button, new() { Name = "Sign in", Exact = true }).ClickAsync();
+    }
+
+    [TestMethod]
+    [DataRow(1280)]
+    [DataRow(390)]
+    public async Task APhotoAttachedInTheChatWaitsForItsQuestionAndIsAnswered(int width)
+    {
+        if (Environment.GetEnvironmentVariable(OptInVariable) != "1")
+            Assert.Inconclusive($"Set {OptInVariable}=1 for the isolated cover photo browser acceptance test.");
+
+        await using var fixture = WebTestFixture.Require(await WebTestFixture.CreateAsync());
+        var model = new VisionModel(ChatPhotoEndpointTests.LanternReply);
+        await using var original = new FamilyLibrarianAppFactory(fixture.ConnectionString, services =>
+            ChatPhotoEndpointTests.Configure(services, model, new ScriptedDiscoveryProvider(books: [ChatPhotoEndpointTests.Lantern()])));
+        await using var factory = original.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
+        factory.UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
+        using var client = factory.CreateClient();
+        await EnableVisionAsync(factory.Services);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new()
+        {
+            Headless = true,
+            ExecutablePath = Environment.GetEnvironmentVariable("FAMILY_LIBRARIAN_E2E_CHROMIUM_EXECUTABLE")
+        });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
+        await SignInAsync(page, new Uri(client.BaseAddress!, "/chat"));
+        var button = page.GetByRole(AriaRole.Button, new() { Name = "Attach a photo of a book" });
+        await Assertions.Expect(button).ToBeVisibleAsync();
+        var photo = WithExif(Convert.FromBase64String(await page.EvaluateAsync<string>(PhonePhotoScript)));
+
+        async Task ChooseAsync()
+        {
+            var chooser = await page.RunAndWaitForFileChooserAsync(() => button.ClickAsync());
+            await chooser.SetFilesAsync(new FilePayload { Name = "cover.jpg", MimeType = "image/jpeg", Buffer = photo });
+            await Assertions.Expect(page.Locator(".chat-photo-attached")).ToBeVisibleAsync(new() { Timeout = 30_000 });
+        }
+
+        await ChooseAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "Remove photo" }).ClickAsync();
+        await Assertions.Expect(page.Locator(".chat-photo-attached")).ToHaveCountAsync(0);
+        await ChooseAsync();
+        Assert.IsEmpty(model.Images, "Nothing is sent until Send.");
+        Assert.IsFalse(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth > window.innerWidth"), "The page scrolls sideways.");
+        await page.GetByLabel("Message to the librarian").FillAsync("list all the books in this series");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Send", Exact = true }).ClickAsync();
+
+        var log = page.GetByRole(AriaRole.Log);
+        await Assertions.Expect(log).ToContainTextAsync("That looks like “The Lantern Road” by Mara Quill.", new() { Timeout = 30_000 });
+        await Assertions.Expect(log).ToContainTextAsync("Member Two");
+        await Assertions.Expect(page.Locator(".chat-photo-attached")).ToHaveCountAsync(0);
+        var sent = model.Images.Single();
+        var check = CoverImageInspector.Inspect(sent.Bytes, sent.MimeType);
+        Assert.AreEqual((true, 2048, 1536), (check.IsValid, check.Width, check.Height));
+        Assert.IsFalse(Encoding.Latin1.GetString(sent.Bytes).Contains(PrivateDetail, StringComparison.Ordinal), "Embedded details never leave the browser.");
+        Assert.IsFalse(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth > window.innerWidth"), "The page scrolls sideways.");
     }
 
     [TestMethod]
@@ -75,16 +149,7 @@ public sealed class CoverPhotoBrowserTests
         await using var factory = original.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
         factory.UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
         using var client = factory.CreateClient();
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            var settings = new ModelGatewaySettings(DateTimeOffset.UtcNow);
-            settings.Configure("http://example.test", false, null, DateTimeOffset.UtcNow);
-            settings.ConfigureRole(ModelRole.VisionCoverIdentification, true, ModelPlacement.Local, "test/vision", null, null, DateTimeOffset.UtcNow);
-            settings.SetEnabled(true, null, DateTimeOffset.UtcNow);
-            var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            database.Add(settings);
-            await database.SaveChangesAsync();
-        }
+        await EnableVisionAsync(factory.Services);
 
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new()
@@ -93,10 +158,7 @@ public sealed class CoverPhotoBrowserTests
             ExecutablePath = Environment.GetEnvironmentVariable("FAMILY_LIBRARIAN_E2E_CHROMIUM_EXECUTABLE")
         });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
-        await page.GotoAsync(new Uri(client.BaseAddress!, "/search").ToString());
-        await page.GetByLabel("Email", new() { Exact = true }).FillAsync(WebTestFixture.UserEmail);
-        await page.GetByLabel("Password", new() { Exact = true }).FillAsync(WebTestFixture.UserPassword);
-        await page.GetByRole(AriaRole.Button, new() { Name = "Sign in", Exact = true }).ClickAsync();
+        await SignInAsync(page, new Uri(client.BaseAddress!, "/search"));
         var button = page.GetByRole(AriaRole.Button, new() { Name = "Use a cover photo" });
         await Assertions.Expect(button).ToBeVisibleAsync();
 

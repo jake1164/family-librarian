@@ -386,12 +386,29 @@ search only when the catalog returns results for it, and the member picks the
 book and requests it as usual. When a source does not answer, the member is told
 the cover could not be checked, not that the book was not found.
 
-A photo sent to the bot in Matrix chat is handled the same way and answered with
-the usual numbered list. It is accepted only from the linked member in their own
-conversation. Text sent with it is never read as a command, so it cannot confirm
-a delivery, answer an acquisition question or complete a connection. A photo that
-finds nothing leaves the current conversation as it was, and one delivered twice
-is read and answered once.
+A photo can also be sent in chat: to the bot in Matrix, or with the attach button
+in web Chat. In Matrix it is accepted only from the linked member in their own
+conversation. The reply is the usual numbered list. A photo that finds nothing
+leaves the current conversation as it was, and one delivered twice is read and
+answered once.
+
+Text sent with a photo is only ever a question about the book on it: its series,
+how many books the series has, its author's books or series, the next book,
+whether the library has it, its details, or a request. It cannot confirm a
+delivery, answer an acquisition question or complete a connection. Common wording
+is read by fixed rules. Anything else goes to the text model, if one is set up,
+which may only choose from that same list. The text is never sent with the
+picture, so words printed on a cover cannot choose the action.
+
+- If exactly one catalog record has the title and author on the cover, the
+  question is answered at once and the reply names the book it assumed.
+- Otherwise the member picks the book by number and the question is then answered.
+- A request always waits for the member to pick the book.
+
+Series and author answers come from the catalog, starting from that book's own
+record and never from a model. A count says how many books the catalog lists, or
+how many it could see when the list may be incomplete. The same questions can be
+typed about any book already being discussed.
 
 Embedded details such as location are removed before a model sees the photo. Only
 its rotation is kept. Photos count against the member's daily AI limit and are

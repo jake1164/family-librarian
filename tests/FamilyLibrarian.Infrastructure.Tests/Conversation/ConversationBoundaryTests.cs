@@ -43,9 +43,10 @@ public sealed class ConversationBoundaryTests
 
     /// <summary>
     /// The only conversation types that may reach a model, and only through the governed execution policy (alpha.6 M4-5). The
-    /// engine itself never does: it sees the optional <see cref="IBookIntentInterpreter"/> and nothing model-shaped.
+    /// engine itself never does: it sees the optional <see cref="IBookIntentInterpreter"/> and <see cref="IBookQuestionReader"/> and nothing model-shaped.
     /// </summary>
-    private static readonly HashSet<Type> MayUseTheModelExecutionPolicy = [typeof(ModelBookIntentInterpreter), typeof(CoverIdentificationService)];
+    private static readonly HashSet<Type> MayUseTheModelExecutionPolicy =
+        [typeof(ModelBookIntentInterpreter), typeof(ModelBookQuestionReader), typeof(CoverIdentificationService)];
 
     /// <summary>
     /// The only conversation types that may report what a model call led to, through the workflow observer. It records effect flags

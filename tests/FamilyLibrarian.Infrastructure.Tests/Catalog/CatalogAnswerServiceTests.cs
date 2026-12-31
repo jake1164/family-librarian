@@ -206,8 +206,16 @@ public sealed class CatalogAnswerServiceTests
             return BudgetedRead.Found(new BookCandidateSearchPage(SearchHits(query), false), budget.Usage, now);
         }
 
-        public Task<BudgetedRead<BookCandidate>> GetDetailsBudgetedAsync(string externalId, IDiscoveryBudget budget, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("Not used by the answer service.");
+        public Func<string, BookCandidate?> Details { get; set; } = _ => null;
+
+        public async Task<BudgetedRead<BookCandidate>> GetDetailsBudgetedAsync(string externalId, IDiscoveryBudget budget, CancellationToken cancellationToken)
+        {
+            var (ok, stop) = await BeginAsync(DiscoveryOperation.GetBookDetails, budget, paged: false, cancellationToken);
+            var now = new DateTimeOffset(2026, 11, 17, 12, 0, 0, TimeSpan.Zero);
+            if (!ok) return BudgetedRead.NotAnswered<BookCandidate>(DiscoveryOutcome.Failed, budget.Usage, now, [stop!]);
+            if (ForcedOutcome is { } forced && forced is not DiscoveryOutcome.Ok) return BudgetedRead.NotAnswered<BookCandidate>(forced, budget.Usage, now, [DiscoveryCodes.ProviderError]);
+            return Details(externalId) is { } found ? BudgetedRead.Found(found, budget.Usage, now) : BudgetedRead.Empty<BookCandidate>(budget.Usage, now);
+        }
 
         public async Task<BudgetedRead<WorkEditionTitlePage>> GetWorkEditionTitlesAsync(
             SourceRef work, IDiscoveryBudget budget, CancellationToken cancellationToken)
@@ -876,6 +884,89 @@ public sealed class CatalogAnswerServiceTests
             AuthorCredits = credits,
             SourceKind = ExternalReferenceEntityType.Work
         };
+
+    // =========================================================================== questions about one book's own series and author
+
+    private static CatalogAnswerRequest AboutBook(CatalogAnswerOperation operation, string id = "w2", string provider = "fiction") =>
+        new() { Operation = operation, Book = new CatalogBookRef(provider, id, "Birch") };
+
+    [TestMethod]
+    public async Task ABooksOwnRecordNamesTheSeriesSoItIsListedWithoutAskingAnyone()
+    {
+        var rig = new Rig(configure: source => source.Details = id => Hit(id, "Birch", new BookAuthorCredit("A. Writer", null, "A1")));
+
+        var answer = await rig.Ask(AboutBook(CatalogAnswerOperation.SeriesMembers));
+
+        Assert.AreEqual(SagaSeries, answer.Subject!.Native);
+        CollectionAssert.AreEqual(new[] { "Alder", "Birch", "Cedar" }, answer.Entries.Select(entry => entry.Title).ToArray());
+        Assert.AreEqual(2, rig.Source.TotalReads, "The record by its id, then the series: no search by name.");
+        Assert.AreEqual(0, rig.Source.Reads(DiscoveryOperation.SearchBooks));
+
+        var again = await rig.Ask(new CatalogAnswerRequest
+        {
+            Operation = CatalogAnswerOperation.SeriesMembers, Subject = answer.Subject, ContextRootId = answer.Context!.RootId, Order = answer.Context.Order
+        });
+        Assert.HasCount(3, again.Entries);
+        Assert.AreEqual(2, rig.Source.TotalReads, "A follow-up is answered from what is held.");
+    }
+
+    [TestMethod]
+    public async Task ABooksOwnRecordNamesItsAuthorAndOtherContributorsAreNotTheAuthor()
+    {
+        var rig = new Rig(configure: source =>
+        {
+            source.Details = id => Hit(id, "Birch", new BookAuthorCredit("A. Writer", null, "A1"), new BookAuthorCredit("Reads Aloud", "narrator", "N1"));
+            source.Works = WriterWorks;
+        });
+
+        var answer = await rig.Ask(AboutBook(CatalogAnswerOperation.AuthorWorks));
+
+        Assert.AreEqual(WriterAuthor, answer.Subject!.Native);
+        Assert.IsNotEmpty(answer.Entries);
+
+        rig.Source.Details = id => Hit(id, "Birch", new BookAuthorCredit("A. Writer", null, "A1"), new BookAuthorCredit("B. Writer", "Author", "A2"));
+        var two = await rig.Ask(AboutBook(CatalogAnswerOperation.AuthorWorks));
+        Assert.AreEqual(CatalogAnswerOutcome.Clarification, two.Outcome);
+        CollectionAssert.AreEqual(new[] { "A. Writer", "B. Writer" }, two.Choices.Select(choice => choice.Reference.Label).ToArray());
+        Assert.IsNotNull(two.Context, "The offered people can be picked by number.");
+    }
+
+    [TestMethod]
+    public async Task ABookWhoseRecordStatesNoSeriesIsReadOnceMoreAndThenSaidPlainly()
+    {
+        var rig = new Rig(configure: source => source.Details = id => Hit(id, "Birch") with { Series = [] });
+
+        var none = await rig.Ask(AboutBook(CatalogAnswerOperation.SeriesMembers));
+        Assert.AreEqual(CatalogAnswerOutcome.NoVerifiedMatch, none.Outcome);
+        CollectionAssert.Contains(none.Reasons.ToArray(), CatalogAnswerCodes.BookSeriesNotStated);
+        Assert.AreEqual(1, rig.Source.Reads(DiscoveryOperation.FindSeriesForBook));
+
+        rig.Source.Claims = () => [new BookSeriesClaim(new SeriesRef("The Saga", SagaSeries), null)];
+        Assert.HasCount(3, (await rig.Ask(AboutBook(CatalogAnswerOperation.SeriesMembers))).Entries);
+
+        rig.Source.Claims = () => [new BookSeriesClaim(new SeriesRef("The Saga", SagaSeries), null),
+            new BookSeriesClaim(new SeriesRef("The Wider World", new SourceRef("fiction", "S2", ExternalReferenceEntityType.Series)), null)];
+        Assert.AreEqual(CatalogAnswerOutcome.Clarification, (await rig.Ask(AboutBook(CatalogAnswerOperation.SeriesMembers))).Outcome);
+    }
+
+    [TestMethod]
+    public async Task ARecordThatCannotBeReadIsNeverReplacedByAnother()
+    {
+        var rig = new Rig(configure: source => source.Details = _ => Hit("w9", "Another Book"));
+
+        var other = await rig.Ask(AboutBook(CatalogAnswerOperation.SeriesMembers));
+        CollectionAssert.Contains(other.Reasons.ToArray(), CatalogAnswerCodes.BookRecordNotFound);
+
+        Assert.AreEqual(CatalogAnswerOutcome.Unavailable, (await rig.Ask(AboutBook(CatalogAnswerOperation.SeriesMembers, provider: "gone"))).Outcome);
+
+        rig.Source.Details = id => Hit(id, "Birch", new BookAuthorCredit("A. Writer"));
+        var noId = await rig.Ask(AboutBook(CatalogAnswerOperation.AuthorSeries));
+        Assert.AreEqual(CatalogAnswerOutcome.Unsupported, noId.Outcome);
+        CollectionAssert.Contains(noId.Reasons.ToArray(), CatalogAnswerCodes.AuthorIdsUnavailable);
+
+        rig.Source.ForcedOutcome = DiscoveryOutcome.TimedOut;
+        Assert.AreEqual(CatalogAnswerOutcome.TimedOut, (await rig.Ask(AboutBook(CatalogAnswerOperation.SeriesMembers))).Outcome);
+    }
 
     [TestMethod]
     public async Task APublicationQuestionNamingAnAuthorOffersThatAuthorFirstAndItsSeriesAfterThem()

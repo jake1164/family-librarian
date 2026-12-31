@@ -135,12 +135,14 @@ internal static class ConversationAnswerText
     /// identity keys an earlier page showed: they are not shown again, and everything else is, in the answer's own order.
     /// </summary>
     public static Rendered ForAnswer(
-        CatalogAnswer answer, int maxLength, int maxNumbered = ConversationState.MaxSubjectChoices, IReadOnlySet<string>? alreadyShown = null)
+        CatalogAnswer answer, int maxLength, int maxNumbered = ConversationState.MaxSubjectChoices, IReadOnlySet<string>? alreadyShown = null,
+        bool count = false)
     {
         ArgumentNullException.ThrowIfNull(answer);
         var seen = alreadyShown ?? NothingShown;
         var pageable = IsPageable(answer.Operation) && answer.Choices.Count == 0;
-        var headline = Headline(answer) + (seen.Count > 0 ? " (continued)" : string.Empty);
+        var headline = (count ? CountHeadline(answer) : null) ?? Headline(answer);
+        headline += (seen.Count > 0 ? " (continued)" : string.Empty);
 
         var items = new List<Item>();
         var number = 0;
@@ -381,6 +383,8 @@ internal static class ConversationAnswerText
         CatalogAnswerCodes.ClassFilterApplied => "Entries whose kind of book is unknown were left out of the filtered list.",
         CatalogAnswerCodes.AuthorIdsUnavailable => "That source gives no author ids, so I can't tell two people of the same name apart.",
         CatalogAnswerCodes.SeriesClaimsUnsupported => "That source doesn't state which series its books belong to.",
+        CatalogAnswerCodes.BookRecordNotFound => "I couldn't read that book's own catalog record.",
+        CatalogAnswerCodes.BookSeriesNotStated => "The catalog doesn't show a series for that book.",
         CatalogAnswerCodes.NoChoicesFound => "I couldn't find anything to choose from.",
         CatalogAnswerCodes.ContinuationUnavailable => "There's no next page to read from that list.",
         CatalogAnswerCodes.ContextWindowCut => "The list was longer than I can keep for follow-ups, so it is not offered any further.",
@@ -452,6 +456,24 @@ internal static class ConversationAnswerText
         "status-date-conflict" => "Status and date disagree:",
         _ => "Also seen:"
     };
+
+    /// <summary>
+    /// "How many books are in it?": the number the catalog lists, never the size of the series. Records listed apart are not counted,
+    /// and a list that was not read to its end says there may be more. Null when there is nothing to count.
+    /// </summary>
+    private static string? CountHeadline(CatalogAnswer answer)
+    {
+        if (answer.Operation != CatalogAnswerOperation.SeriesMembers || answer.Entries.Count == 0 || answer.Subject is not { } series ||
+            answer.Outcome is not (CatalogAnswerOutcome.Answered or CatalogAnswerOutcome.Qualified))
+        {
+            return null;
+        }
+
+        var books = answer.Entries.Count == 1 ? "1 book" : $"{answer.Entries.Count} books";
+        return answer.Coverage.ExhaustedInCheckedScope
+            ? $"The catalog lists {books} in {series.Label}:"
+            : $"I can see {books} in {series.Label} so far, and there may be more:";
+    }
 
     private static string Headline(CatalogAnswer answer)
     {

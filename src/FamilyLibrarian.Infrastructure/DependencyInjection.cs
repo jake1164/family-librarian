@@ -373,6 +373,7 @@ public static class DependencyInjection
         services.AddScoped<IConversationTools, ConversationBookTools>();
         services.AddScoped<IConversationService, ConversationService>();
         services.AddScoped<IBookIntentInterpreter, ModelBookIntentInterpreter>();
+        services.AddScoped<IBookQuestionReader, ModelBookQuestionReader>();
         services.AddScoped<CoverIdentificationService>();
         services.AddScoped<CoverPhotoAvailability>();
         services.AddScoped<IConversationTurnExecutor, ConversationTurnExecutor>();

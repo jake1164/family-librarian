@@ -11,6 +11,7 @@ using FamilyLibrarian.Domain.ModelGateway;
 using FamilyLibrarian.Infrastructure.Communications;
 using FamilyLibrarian.Infrastructure.Persistence;
 using FamilyLibrarian.Web.Tests.Harness;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -148,7 +149,7 @@ public sealed class MatrixPhotoHostTests
         homeserver.Deliver(user, "$p1", PhotoMessage());
         await PollAsync(factory);
 
-        StringAssert.StartsWith(homeserver.Sent.Single(), "I read “The Hobbit” on that cover and found these:\n1. The Hobbit");
+        StringAssert.StartsWith(homeserver.Sent.Single(), "I read “The Hobbit” on that cover and found this:\n1. The Hobbit");
         var seen = model.Requests.Single().Messages[1].Images!.Single().Bytes;
         Assert.IsFalse(Encoding.Latin1.GetString(seen).Contains(PrivateDetail, StringComparison.Ordinal), "Where it was taken never reaches the model.");
         CollectionAssert.AreEqual(CoverPhotoEndpointTests.Jpeg(5_000), seen);
@@ -191,7 +192,9 @@ public sealed class MatrixPhotoHostTests
         homeserver.Photo = PhotoWithLocation();
         homeserver.Deliver(user, "$p3", PhotoMessage("request it"));
         await PollAsync(factory);
-        StringAssert.StartsWith(homeserver.Sent[^1], "I only looked at the photo, not the message you sent with it.");
+        StringAssert.Contains(homeserver.Sent[^1], "Reply with a number to request it");
+        await using var scope = factory.Services.CreateAsyncScope();
+        Assert.AreEqual(0, await scope.ServiceProvider.GetRequiredService<AppDbContext>().BookRequests.CountAsync(), "What is written on a photo never requests by itself.");
     }
 
     [TestMethod]

@@ -16,6 +16,12 @@ public sealed record CatalogAnswerRequest
     /// <summary>The name or title typed, used only to find choices (or, for a title lookup, the title to check). Never identity.</summary>
     public string? Text { get; init; }
 
+    /// <summary>
+    /// The book whose own series or author is asked about, when no <see cref="Subject"/> is selected yet. The subject is then the one
+    /// that exact record states, so nothing is matched by name; several stated ones are offered as choices.
+    /// </summary>
+    public CatalogBookRef? Book { get; init; }
+
     /// <summary>The position asked for (<see cref="CatalogAnswerOperation.Position"/>), or an anchor position for <see cref="CatalogAnswerOperation.AfterAnchor"/>.</summary>
     public decimal? Position { get; init; }
 
@@ -36,6 +42,9 @@ public sealed record CatalogAnswerRequest
     /// <summary>An explicit later choice of one source when offering choices; null lets the service pick one eligible source.</summary>
     public string? ProviderId { get; init; }
 }
+
+/// <summary>One source's record of a book. The provider and id are its identity; the title is display text.</summary>
+public sealed record CatalogBookRef(string ProviderId, string ExternalId, string Title);
 
 /// <summary>Deadlines and display bounds. Defaults are the reviewed Phase 4 values, not provider promises.</summary>
 public sealed record CatalogAnswerOptions

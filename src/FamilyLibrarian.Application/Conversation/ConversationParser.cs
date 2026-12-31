@@ -59,6 +59,21 @@ public static class ConversationActions
 
     /// <summary>For an author question: the series they are credited on.</summary>
     public const string Series = "series";
+
+    /// <summary>For a reference: the books of the series the book in focus belongs to.</summary>
+    public const string SeriesBooks = "series-books";
+
+    /// <summary>For a reference: how many books that series has in the catalog.</summary>
+    public const string SeriesCount = "series-count";
+
+    /// <summary>For a reference: the works of the author of the book in focus.</summary>
+    public const string AuthorBooks = "author-books";
+
+    /// <summary>For a reference: the series of the author of the book in focus.</summary>
+    public const string AuthorSeries = "author-series";
+
+    /// <summary>For a photo: only which book it is.</summary>
+    public const string Find = "find";
 }
 
 /// <summary>A parsed message. Only the fields that apply to <see cref="Kind"/> are set.</summary>
@@ -220,8 +235,68 @@ public static partial class ConversationParser
             return new(ConversationCommandKind.Reference, Action: ConversationActions.Details);
         }
 
-        return NextPattern().IsMatch(bare) ? new(ConversationCommandKind.Reference, Action: ConversationActions.Next) : null;
+        if (NextPattern().IsMatch(bare))
+        {
+            return new(ConversationCommandKind.Reference, Action: ConversationActions.Next);
+        }
+
+        return ReadBookQuestion(bare) is { } action ? new(ConversationCommandKind.Reference, Action: action) : null;
     }
+
+    /// <summary>"this series", "this author": a question about the book in focus, named only by pointing at it.</summary>
+    private static string? ReadBookQuestion(string bare)
+    {
+        var text = bare.Replace('\u2019', '\'');
+        return SeriesCountPattern().IsMatch(text) ? ConversationActions.SeriesCount
+            : NextInSeriesPattern().IsMatch(text) ? ConversationActions.Next
+            : SeriesBooksPattern().IsMatch(text) ? ConversationActions.SeriesBooks
+            : ThisAuthorSeriesPattern().IsMatch(text) ? ConversationActions.AuthorSeries
+            : ThisAuthorBooksPattern().IsMatch(text) ? ConversationActions.AuthorBooks
+            : null;
+    }
+
+    /// <summary>
+    /// What was written with a photo of a book, read as a question about that book: always a
+    /// <see cref="ConversationCommandKind.Reference"/>, never any other command. Null when the fixed wordings do not cover it.
+    /// </summary>
+    public static ParsedConversationMessage? ReadPhotoQuestion(string? text)
+    {
+        var bare = Normalize(text).ToLowerInvariant().Replace('\u2019', '\'');
+        bare = PoliteEndPattern().Replace(PoliteStartPattern().Replace(bare, string.Empty).TrimEnd('?', '!', '.', ' '), string.Empty).TrimEnd('?', '!', '.', ',', ' ');
+        if (bare.Length == 0 || PhotoFindPattern().IsMatch(bare))
+        {
+            return new(ConversationCommandKind.Reference, Action: ConversationActions.Find);
+        }
+
+        if (ReadReference(bare) is { } reference)
+        {
+            return reference;
+        }
+
+        if (PhotoRequestPattern().Match(bare) is { Success: true } request)
+        {
+            return new(ConversationCommandKind.Reference, Action: ConversationActions.Request, Formats: FormatOf(request), RequestIntent: true);
+        }
+
+        return PhotoAvailabilityPattern().IsMatch(bare) ? new(ConversationCommandKind.Reference, Action: ConversationActions.Availability)
+            : PhotoSeriesPattern().IsMatch(bare) ? new(ConversationCommandKind.Reference, Action: ConversationActions.SeriesBooks)
+            : null;
+    }
+
+    /// <summary>The formats a message names in so many words, or null. The person's own words are the only thing that chooses one.</summary>
+    public static IReadOnlyList<RequestMediaType>? FormatsNamed(string? text)
+    {
+        var lower = Normalize(text).ToLowerInvariant();
+        var audio = AudioWordPattern().IsMatch(lower);
+        var ebook = EbookWordPattern().IsMatch(lower);
+        return audio && ebook ? [RequestMediaType.Ebook, RequestMediaType.Audiobook]
+            : audio ? [RequestMediaType.Audiobook]
+            : ebook ? [RequestMediaType.Ebook]
+            : null;
+    }
+
+    /// <summary>True for a prompt-style instruction.</summary>
+    public static bool LooksLikeInstructions(string? text) => InjectionPattern().IsMatch(Normalize(text).ToLowerInvariant());
 
     private static IReadOnlyList<RequestMediaType>? FormatOf(Match match) =>
         match.Groups["fmt"].Success ? ParseFormats(match.Groups["fmt"].Value) : null;
@@ -535,6 +610,52 @@ public static partial class ConversationParser
 
     [GeneratedRegex(@"^(?:and\s+)?(?:(?:what|which)(?:'s| is)?\s+(?:book\s+)?(?:comes?\s+)?(?:out\s+)?(?:next|after\s+(?:it|that|this))|(?:what(?:'s| is)\s+)?(?:the\s+)?next(?:\s+(?:one|book|novel))?)$")]
     private static partial Regex NextPattern();
+
+    private const string AskFor =
+        @"(?:(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(?:list|show|give|tell|find|get|see)\s+(?:me\s+)?|what(?:'s|\s+is|\s+are)?\s+|which\s+|(?:is|are)\s+there\s+(?:any\s+)?)?(?:all\s+(?:of\s+)?)?(?:the\s+)?";
+
+    private const string ThisSeries = @"(?:this|that|its|the|the\s+same)\s+(?:whole\s+|entire\s+)?series";
+
+    private const string ThisAuthor = @"(?:this|that|the|the\s+same|same)\s+(?:author|writer)";
+
+    [GeneratedRegex(@"^(?:(?:(?:can|could)\s+you\s+)?tell\s+me\s+)?(?:how\s+many\s+(?:(?:other|more|total)\s+)?(?:(?:books|novels|titles|volumes)\s+)?(?:(?:are|are\s+there|there\s+are)\s+)?in\s+(?:" + ThisSeries + @"|it)|how\s+many\s+(?:books|novels|titles|volumes)\s+does\s+(?:" + ThisSeries + @"|it)\s+have|how\s+long\s+is\s+" + ThisSeries + @"|(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:total\s+)?(?:number|count)\s+of\s+(?:books|novels|titles|volumes)\s+in\s+" + ThisSeries + ")$")]
+    private static partial Regex SeriesCountPattern();
+
+    [GeneratedRegex(@"^(?:what(?:'s|\s+is|\s+comes)?\s+)?(?:the\s+)?next\s+(?:(?:one|book|novel)\s+)?in\s+" + ThisSeries + "$")]
+    private static partial Regex NextInSeriesPattern();
+
+    [GeneratedRegex("^(?:" + AskFor + @"(?:(?:other|remaining)\s+|rest\s+of\s+the\s+)?(?:books|novels|titles|volumes)\s+(?:(?:are|are\s+there|there\s+are)\s+)?(?:in|of|from)\s+" + ThisSeries + @"(?:\s+in\s+order)?|(?:(?:can|could)\s+you\s+)?(?:list|show)\s+(?:me\s+)?(?:all\s+(?:of\s+)?)?(?:the\s+rest\s+of\s+)?" + ThisSeries + @"(?:\s+in\s+order)?|(?:what(?:'s|\s+is)\s+)?the\s+rest\s+of\s+" + ThisSeries + @"|(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:reading\s+|series\s+)?order\s+(?:of|for)\s+" + ThisSeries + @"|(?:what|which)\s+series\s+is\s+(?:this|that|it)(?:\s+book)?(?:\s+(?:in|from|part\s+of))?|is\s+(?:this|that|it)(?:\s+book)?\s+(?:in|part\s+of)\s+a\s+series)$")]
+    private static partial Regex SeriesBooksPattern();
+
+    [GeneratedRegex("^(?:" + AskFor + @"(?:other\s+)?series\s+(?:(?:is|are)\s+(?:there\s+)?)?by\s+(?:" + ThisAuthor + @"|him|her|them)|(?:what|which)\s+(?:other\s+)?series\s+(?:has|have|did)\s+(?:" + ThisAuthor + @"|he|she|they)\s+(?:written|write|wrote)|" + AskFor + "(?:" + ThisAuthor + @"'s|his|her|their)\s+(?:other\s+)?series)$")]
+    private static partial Regex ThisAuthorSeriesPattern();
+
+    [GeneratedRegex("^(?:" + AskFor + @"(?:(?:(?:other|more)\s+)?(?:books|novels|works|titles)|more|anything\s+else|else)\s+(?:(?:is|are)\s+(?:there\s+)?)?(?:by|from)\s+(?:" + ThisAuthor + @"|him|her|them)|(?:what|which|how\s+many)\s+(?:(?:else|(?:other\s+)?(?:books|novels|works))\s+)?(?:has|have|did|does)\s+(?:" + ThisAuthor + @"|he|she|they)\s+(?:written|write|wrote|published|publish|have)|" + AskFor + "(?:" + ThisAuthor + @"'s|his|her|their)\s+(?:other\s+)?(?:books|novels|works))$")]
+    private static partial Regex ThisAuthorBooksPattern();
+
+    [GeneratedRegex(@"^(?:(?:hi|hey|hello|please|pls|ok|okay)\b[,!. ]*){1,3}")]
+    private static partial Regex PoliteStartPattern();
+
+    [GeneratedRegex(@"[,. ]*\b(?:please|pls|thanks|thank\s+you|thx)$")]
+    private static partial Regex PoliteEndPattern();
+
+    [GeneratedRegex(@"^(?:(?:what|which)(?:'s|\s+is)?\s+(?:(?:book|title)\s+)?(?:is\s+)?(?:this|that|it)(?:\s+(?:book|one|called))?|(?:(?:can|could)\s+you\s+)?(?:find|identify|search(?:\s+for)?|look\s+up|look\s+for)\s+(?:me\s+)?" + Pronoun + @"|(?:do\s+you\s+)?know\s+" + Pronoun + @"|who\s+wrote\s+" + Pronoun + @"|who(?:'s|\s+is)\s+the\s+author|" + Pronoun + ")$")]
+    private static partial Regex PhotoFindPattern();
+
+    [GeneratedRegex(@"^(?:(?:(?:can|could|may)\s+(?:i|we|you)\s+(?:please\s+)?)?(?:get|have|request|order|add)\s+(?:me\s+)?|i(?:'d|\s+would)?\s+(?:like|want|need)\s+(?:to\s+(?:get|request)\s+)?)?(?:as\s+)?(?:(?:the|an?)\s+)?(?<fmt>ebook|e-book|epub|audiobook|audio book|audio|both)(?:\s+(?:version|copy|format))?(?:\s+(?:of|for)\s+" + Pronoun + ")?$")]
+    private static partial Regex PhotoRequestPattern();
+
+    [GeneratedRegex(@"^(?:(?:do|did)\s+(?:we|i)\s+(?:already\s+)?(?:have|own)|have\s+(?:we|i)\s+(?:already\s+)?got)\s+" + Pronoun + @"(?:\s+(?:already|yet))?(?:\s+in\s+(?:the|our)\s+(?:library|collection))?$")]
+    private static partial Regex PhotoAvailabilityPattern();
+
+    [GeneratedRegex(@"^(?:the\s+)?(?:(?:whole|entire|full|rest\s+of\s+the)\s+)?series$")]
+    private static partial Regex PhotoSeriesPattern();
+
+    [GeneratedRegex(@"\b(?:audio\s?books?|audio|both)\b")]
+    private static partial Regex AudioWordPattern();
+
+    [GeneratedRegex(@"\b(?:e-?books?|epub|both)\b")]
+    private static partial Regex EbookWordPattern();
 
     [GeneratedRegex(@"^(?:when|what\s+(?:day|date))\s+(?:is|does|will|was|did)\s+(?<q>.+?)\s+(?:(?:coming|come)\s+out|(?:going\s+to\s+)?(?:be\s+)?(?:released|published)|out|due|release)$", RegexOptions.IgnoreCase)]
     private static partial Regex WhenPattern();

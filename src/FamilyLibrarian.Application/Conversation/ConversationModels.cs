@@ -96,8 +96,12 @@ public sealed record ConversationReply(
     IReadOnlyList<string> SuggestedReplies,
     Guid? RequestId = null,
     IReadOnlyList<ConversationAnswerCard>? Answers = null,
-    string? ListId = null)
+    string? ListId = null,
+    string? Lead = null)
 {
+    /// <summary>Opens the reply with a sentence of its own. It is in the text too, so a transport without cards needs nothing else.</summary>
+    public ConversationReply After(string lead) => this with { Lead = lead, Text = $"{lead}\n{Text}" };
+
     public static ConversationReply Of(ConversationReplyKind kind, string text, params string[] suggestedReplies) =>
         new(kind, text, [], [], suggestedReplies);
 }
